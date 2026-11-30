@@ -195,10 +195,12 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 ### 4.2 Authenticator 与 Message-Authenticator
 
 - Access / Accounting / CoA/Disconnect 及响应按各自 RFC 规则校验 Authenticator。
-- `message_authenticator.go` 三种模式：`disabled` / `warn` / `enforce`，配置键 `radius.RequireMessageAuthenticator`，默认 `warn`；
+- `message_authenticator.go` 三种模式：`disabled` / `warn` / `enforce`，配置键 `radius.RequireMessageAuthenticator`，
+  **默认 `enforce`（D5）**；缺配置 / 未知值 fail-closed 到 `enforce`，`warn` 仅作迁移观察模式。
   含 `verifyMessageAuthenticator` / `verifyResponseMessageAuthenticator` / `addResponseMessageAuthenticator`。
-- EAP-Message 报文必须遵守 RFC 3579 的 MA 要求。
-- 已做 BlastRADIUS 防护（MA 校验）；已纠正计费认证器计算（置零）、EAP 请求不代理。
+- EAP-Message 报文必须遵守 RFC 3579 的 MA 要求；即使显式 `warn`，EAP 请求也强制要求 MA。
+- 已做 BlastRADIUS 防护（MA 校验）；代理上游响应缺少 / 错误 MA 时 fail-closed，不把 UNKNOWN 响应当成功回 NAS；
+  已纠正计费认证器计算（置零）、EAP 请求不代理。
 
 ### 4.3 Secret 分类与生命周期（冻结决策）
 
@@ -262,10 +264,12 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 
 - `RadiusOnline` 为在线会话，`RadiusAccounting` 为话单；Start/Stop 由 handler 写入。
 - `RadiusOnline` 已加 `ProxyUpstream` / `ProxyRealm` 列（**未写值**，预留会话溯源）。
-- **Stop-Missing / 乱序 / NAS 重启对账已实现**（`internal/billing/reconciliation.go`）：
-  周期任务每 5 分钟运行；无 Stop 的在线会话用三处累计计数器的最大值合成 Stop 话单并删除在线行；
-  Accounting-On 的 RFC 2869 Event-Timestamp 触发 NAS 范围对账；死信按 10 分钟静默窗口重放。
-  写操作在事务内且以 `recon-stop:<session>` 唯一键幂等。
+- **Stop-Missing / 乱序 / NAS 重启对账已实现**（`internal/billing/reconciliation.go`；D1 修正）：
+  周期任务每 5 分钟运行；无 Stop 的在线会话用三处累计计数器的最大值写入
+  `radius_session_reconcile_marker`（状态 `STOP_MISSING`），同时落一条 `StatusType=0` 的原始审计标记，
+  **不再合成 Stop 话单、不再改写 `radius_accounting`、不删除在线行**——该会话保留为离线候选，
+  只有真实 NAS Accounting-Stop 才能关闭。Accounting-On 的 RFC 2869 Event-Timestamp 触发 NAS 范围对账；
+  死信按 10 分钟静默窗口重放。写操作在事务内，以 marker 唯一键与 `recon-stop:<session>` 幂等。
 - 原始报文在正常 handler 成功后标记 `consumed=true`；失败/遗留由死信恢复处理。
 - Usage 是计量事实，不是扣费指令；计费扣减见第 8 节。
 
@@ -361,6 +365,7 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 
 ### 8.2 未完成
 
+- ~~对账合成 Stop（D1）~~：**D1 已修正**（见 6.2）：只写 `STOP_MISSING` 离线候选标记，不合成 Stop、不关闭会话。
 - ~~按会话增量计费的正常 Accounting 路径接线（澄清 3，商业化必需）~~：**D3 已完成**（见 6.3）：
   正常路径已接线并通过单测，待真实设备与账单联调。
 - 预付/后付账期结算、发票、欠费停机策略的自动执行（当前账务可扣费但未有完整信用控制周期）。
@@ -628,8 +633,8 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 | 功能域 | 状态 | 已有实现 | 缺失 / 待验证 |
 |---|---|---|---|
-| RADIUS Access | 已实现，待验收 | 9 阶段管线、PAP/CHAP、策略、限流、MA；**全接入类型统一入站**（澄清 7）；出站代理统一 PAP 收紧（D2） | 设备互通、属性矩阵、并发压测；出站 PAP 待运营商 AAA 互通验证 |
-| Accounting / Session | 已实现，待设备联调 | Start/Interim/Stop、RFC 合规、去重、话单、Stop-Missing/乱序/NAS 重启/死信对账；**按会话增量计费正常路径已接线（D3）** | 报表导出、多实例并发验收、账单侧联调 |
+| RADIUS Access | 已实现，待验收 | 9 阶段管线、PAP/CHAP、策略、限流、MA；**全接入类型统一入站**（澄清 7）；出站代理统一 PAP 收紧（D2）；MA 默认 `enforce` + EAP 强制 / 代理响应核验（D5） | 设备互通、属性矩阵、并发压测；出站 PAP 与 MA 策略待运营商 AAA / NAS 互通验证 |
+| Accounting / Session | 已实现，待设备联调 | Start/Interim/Stop、RFC 合规、去重、话单、Stop-Missing/乱序/NAS 重启/死信对账；**缺失 Stop 只标 STOP_MISSING、不合成 Stop（D1）**；按会话增量计费正常路径已接线（D3） | 报表导出、多实例并发验收、账单侧联调；离线候选与真实 Stop 的运营处置流程待确认 |
 | 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、**出站仅 PAP** 凭据转换、DAS 中继；replicate 异步旁路语义明确（7.3）；**上游下线按模式选择 DM/Stop（D4）** | 主动健康检查、EAP 代理、多实例会话；设备联调 |
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS/PWD | SIM/AKA/FAST/TEAP、OTP、真实客户端互通 |
 | 计费 / 账务 | 部分实现 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎及正常 Accounting 路径已接线（D3） | 账期结算、发票、欠费自动停机策略；账单侧联调与并发压测 |
@@ -681,3 +686,4 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 2026-11-27 | 代码基准 `ab2175ba…` **不变**（本次仅文档提交，未改代码） | **业务规则澄清 7 条（用户确认，明确暂不开发）**：① 明确一次 Access-Request 中 `role=replicate` 异步抄送副本的触发点、目标、复制内容、附加 `Class`、`2s` fire-and-forget、不参与认证决策（新增 7.3，并纠正项目说明时序图误写为写 DB）；② 冻结"本项目 → 上游 RADIUS / 代拨 / 运营商 AAA **统一 PAP**、不使用 CHAP/MSCHAPv2"，如实标注代码仍会原样复制非 PAP 属性、待收紧；③ 冻结"**Accounting 按会话增量计费为必需能力（非可选）**"，如实标注 `ChargeSession` 引擎已实现但正常 Accounting 路径未接线、仅死信重放调用（新增 6.3）；④ 冻结"**CoA/强制下线也要给上游发**，按上游对接模式选择：CoA/DM → Disconnect-Request，仅 RADIUS → Accounting-Stop(2)"，标注待开发（新增 9.3）；⑤ 确认 Portal V2 方向：本项目监听 50100、报文**发往 NAS UDP 2000**；⑥ **边界修正**：DHCP/DNS/DHCPv6/Captive 引流由 **NAS 给用户推送**、**Portal Web 登录页 URL 在 NAS 配置**，仓库内模块降级为边界外参考实现、默认关闭、不纳入商业化交付面（本轮不删代码、不接线）；⑦ 明确链路 `NAS → 本项目 RADIUS → 外部代拨网关（外部系统）`，**代拨不限拨号用户**，IPoE/PPPoE/EAP/Portal 全接入类型均可把校园账号转换为运营商账号送上游 AAA，以 CoA 或 RADIUS 协议对接。更新第 2.1/2.3/3/5.2/6.3/7/8/9/10/11/16/17/18/19 节；同步 `docs/PROJECT-GUIDE.md`、`docs/dial-gateway-integration.md`、`docs/portal-v2-integration.md`、`README.md`、文档地图与 `.env.example` 注释。 |
 | 2026-11-27 | 代码基准 `ab2175ba…` **不变**（本次仅文档提交，未改代码） | **新增唯一有效协议规范手册** [`docs/PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md)：参考用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》，保留证据等级体系并拆分为 `PROJECT-JAVA`（参考范式）与 `PROJECT-GO`（本仓库现状）；新增第 2 节协议族/端口辨析（2000、50100、Type 52、Type 80 四类高危混淆）、第 5 节三族 Portal 协议边界、第 7 节 FreeRADIUS 3.2.x 到 Go 侧阶段映射、第 8 节已知偏差 D1–D9（合成 Stop、出站未收紧 PAP、增量计费未接线、上游下线模式选择、MA 默认 warn、重复请求/可靠投递、Portal 头长度 Profile、MAC-Trigger/NAS Portal Client 未实现、Secret 生命周期）、第 9 节开发审查清单（含本文第 1.3 节基线强制规则）。同步 `PROJECT-GUIDE.md`、`README.md`、双语文档地图与 `portal-v2-integration.md` 索引。**本轮未改动代码、未运行编译/测试/联调**；偏差仅登记，后续开发按第 1.3 节对照推进。 |
 | 2026-11-30 | 代码基准 `3f3020a7ed36b255de818f3e14349fd102ef45aa`（本次为文档收口） | **按偏差表推进 D2 / D3 / D4**：① 出站代理统一 PAP（`internal/radiusd/proxy/pap.go`：剥离 CHAP/MS-CHAP/State/EAP 与 Microsoft VSA，仅重建 PAP `User-Password`；EAP / 无映射 CHAP fail-closed；replicate 旁路不受限）；② 正常 Accounting 路径按会话增量计费（`internal/radiusd/acct_charge.go` + `ResolveChargeTarget`，Interim / Stop 按 delta 扣费、累计值持久化、失败不置 `consumed` 由死信重放）；③ 上游强制下线按 `radius_upstream.disconnect_mode` 选择 DM(3799) 或 Accounting-Stop(1813)（`proxy/upstream_disconnect.go` + `adminapi/proxy_relay.go` + PANABIT 联动 + 前端字段，30 秒进程内去重）。新增 / 更新对应单测；更新第 5.2 / 6.3 / 7.2 / 8.1 / 8.2 / 9.3 / 11.2 / 15 / 18 / 19 节及 `docs/PROTOCOL-SPEC.md`、`docs/PROJECT-GUIDE.md`、`docs/dial-gateway-integration.md`。**真实设备 / 运营商 AAA 互通与账单侧联调待验证**，跨重启上游 Stop 重投仍未纳入 `radius_coa_task`。 |
+| 2026-11-30 | 代码基准 `3f3020a` 之后的 D1 / D5 工作树改动（待提交） | **协议偏差 D1 / D5 收敛**：① D1 对账不再合成 Stop，新增 `radius_session_reconcile_marker`（`STOP_MISSING`）与 `StatusType=0` 原始审计标记，在线会话保留为离线候选，真实 Stop 才关闭；② D5 MA 默认 `enforce`、未知值 fail-closed、EAP 强制 MA、代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS。新增 / 更新 billing、adminapi、domain、radiusd、proxy 单测；更新第 4.2 / 6.2 / 8.2 / 18 节与 `docs/PROTOCOL-SPEC.md` D1 / D5。**D6 / D7 / D8 / D9 及商业化能力仍待实现。** |

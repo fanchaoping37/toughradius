@@ -27,15 +27,15 @@ const (
 	deadLetterMinAge = 10 * time.Minute
 	replayOperator   = "reconcile"
 	// stopMissingMarkerPrefix is the deterministic RFC 5080-style dedup key
-	// used for synthetic Stop records written by reconciliation. radius_acct_record
-	// has a unique index on dedup_key, so this doubles as a cross-run lock.
+	// for the raw audit marker. It is NOT a Stop: marker.StatusType stays 0.
+	// The authoritative idempotency guard is radius_session_reconcile_marker.
 	stopMissingMarkerPrefix = "recon-stop:"
 )
 
 // ReconcileResult summarizes one reconciliation pass.
 type ReconcileResult struct {
 	Scanned            int      `json:"scanned"`
-	ClosedMissingStop  int      `json:"closed_missing_stop"`
+	MarkedStopMissing  int      `json:"marked_stop_missing"`
 	RepairedOutOfOrder int      `json:"repaired_out_of_order"`
 	Skipped            int      `json:"skipped"`
 	Replayed           int      `json:"replayed"`
@@ -58,17 +58,19 @@ func normalizeReconcileBatchSize(n int) int {
 }
 
 // ReconcileSessions scans radius_online rows whose AcctStartTime is older
-// than cutoff and closes sessions that never received an Acct-Status-Type=2
-// Stop (checked in both radius_accounting and radius_acct_record).
+// than cutoff and marks sessions that never received an Acct-Status-Type=2
+// Stop (checked in both radius_accounting and radius_acct_record) as
+// STOP_MISSING offline candidates.
 //
-// RadiusOnline has no status column, so the least invasive way to mark a
-// session stale/closed is the same one the Stop handler uses: delete the
-// online row and finalize the radius_accounting row as a Stop. No original
-// traffic value is lost — every counter is merged with max() from the online
-// row, the existing ledger rows and the raw packet ledger before writing.
+// A missing Stop is NOT synthesized: the online row is kept, the accounting
+// ledger is NOT finalized as Stop, and no CDR is created. The only durable
+// product is radius_session_reconcile_marker plus a raw audit marker whose
+// StatusType is deliberately 0. Only a real NAS Accounting-Stop may close
+// the session. Counters are merged with max() from the online row, the
+// existing ledger rows and the raw packet ledger before writing the marker.
 //
-// The stop time written here is the caller's cutoff, i.e. the reconciliation
-// boundary, not a fabricated NAS event time.
+// The detection time written here is the caller's cutoff, i.e. the
+// reconciliation boundary, never a fabricated NAS event time.
 func (e *Engine) ReconcileSessions(ctx context.Context, cutoff time.Time, batchSize int) (*ReconcileResult, error) {
 	result := newReconcileResult()
 	if cutoff.IsZero() {
@@ -92,7 +94,7 @@ func (e *Engine) ReconcileSessions(ctx context.Context, cutoff time.Time, batchS
 			result.Errors = append(result.Errors,
 				fmt.Sprintf("detect out-of-order for session %s: %v", session.AcctSessionId, detectErr))
 		}
-		closed, err := e.closeMissingStop(ctx, session, cutoff)
+		closed, err := e.markStopMissing(ctx, session, cutoff)
 		if err != nil {
 			result.Errors = append(result.Errors,
 				fmt.Sprintf("close missing stop for session %s: %v", session.AcctSessionId, err))
@@ -102,7 +104,7 @@ func (e *Engine) ReconcileSessions(ctx context.Context, cutoff time.Time, batchS
 			result.Skipped++
 			continue
 		}
-		result.ClosedMissingStop++
+		result.MarkedStopMissing++
 		if outOfOrder && detectErr == nil {
 			result.RepairedOutOfOrder++
 		}
@@ -190,7 +192,7 @@ func (e *Engine) HandleNASReboot(ctx context.Context, nasAddr string, rebootAt t
 				result.Errors = append(result.Errors,
 					fmt.Sprintf("detect out-of-order for session %s: %v", session.AcctSessionId, detectErr))
 			}
-			closed, err := e.closeMissingStop(ctx, session, rebootAt)
+			closed, err := e.markStopMissing(ctx, session, rebootAt)
 			if err != nil {
 				result.Errors = append(result.Errors,
 					fmt.Sprintf("reboot close for session %s: %v", session.AcctSessionId, err))
@@ -200,7 +202,7 @@ func (e *Engine) HandleNASReboot(ctx context.Context, nasAddr string, rebootAt t
 				result.Skipped++
 				continue
 			}
-			result.ClosedMissingStop++
+			result.MarkedStopMissing++
 			if outOfOrder && detectErr == nil {
 				result.RepairedOutOfOrder++
 			}
@@ -320,6 +322,18 @@ func stopExists(tx *gorm.DB, sessionID string) (bool, error) {
 	return count > 0, nil
 }
 
+// stopMissingMarkerExists reports whether reconciliation already marked this
+// session as a STOP_MISSING offline candidate. The dedicated marker table is
+// the cross-run idempotency guard; the raw audit marker alone is not queried
+// here because its StatusType is intentionally not an RFC Stop value.
+func stopMissingMarkerExists(tx *gorm.DB, sessionID string) (bool, error) {
+	var count int64
+	err := tx.Model(&domain.RadiusSessionReconcileMarker{}).
+		Where("acct_session_id = ?", sessionID).
+		Count(&count).Error
+	return count > 0, err
+}
+
 // sessionCounters holds the highest cumulative values seen for a session.
 type sessionCounters struct {
 	seconds    int64
@@ -366,10 +380,13 @@ func maxCounters(tx *gorm.DB, session *domain.RadiusOnline) (sessionCounters, er
 	return counters, nil
 }
 
-// closeMissingStop finalizes one session as a Stop-Missing reconciliation.
-// It returns true only when this call actually closed the session.
-func (e *Engine) closeMissingStop(ctx context.Context, session *domain.RadiusOnline, stopTime time.Time) (bool, error) {
-	closed := false
+// markStopMissing records one session as a STOP_MISSING offline candidate.
+// It never synthesizes an Acct-Status-Type=2 Stop, never finalizes the
+// accounting ledger as Stop, and never deletes the online row: only a real
+// NAS Accounting-Stop may close a session. It returns true only when this
+// call actually created the marker.
+func (e *Engine) markStopMissing(ctx context.Context, session *domain.RadiusOnline, detectedAt time.Time) (bool, error) {
+	marked := false
 	err := e.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Re-read inside the transaction: a real Stop handler may have run
 		// between the scan and this write.
@@ -387,104 +404,61 @@ func (e *Engine) closeMissingStop(ctx context.Context, session *domain.RadiusOnl
 		if stopped {
 			return nil
 		}
+		alreadyMarked, err := stopMissingMarkerExists(tx, session.AcctSessionId)
+		if err != nil {
+			return err
+		}
+		if alreadyMarked {
+			return nil
+		}
 
 		counters, err := maxCounters(tx, &current)
 		if err != nil {
 			return err
 		}
 
-		// Synthetic Stop marker. The unique dedup_key on radius_acct_record
-		// makes concurrent/repeated reconciliation safe.
-		marker := domain.RadiusAcctRecord{
+		marker := domain.RadiusSessionReconcileMarker{
 			ID:              common.UUIDint64(),
+			AcctSessionId:   session.AcctSessionId,
 			Username:        current.Username,
 			NasAddr:         current.NasAddr,
-			AcctSessionId:   session.AcctSessionId,
-			StatusType:      acctStatusStop,
-			EventTimestamp:  stopTime,
+			Status:          domain.SessionReconcileStatusStopMissing,
+			DetectedAt:      detectedAt,
 			AcctSessionTime: int(counters.seconds),
-			InputOctets:     counters.input,
-			OutputOctets:    counters.output,
+			InputTotal:      counters.input,
+			OutputTotal:     counters.output,
 			InputPackets:    int(counters.inPackets),
 			OutputPackets:   int(counters.outPackets),
-			RawAttrs:        `{"reason":"stop-missing","source":"radius_online"}`,
-			DedupKey:        stopMissingMarkerPrefix + session.AcctSessionId,
-			Consumed:        true, // synthetic, never replay as a dead letter
-			CreatedAt:       time.Now().UTC(),
+			Reason:          "missing real NAS Accounting-Stop; offline candidate only",
 		}
 		if err := tx.Create(&marker).Error; err != nil {
 			return err
 		}
 
-		stopFields := map[string]interface{}{
-			"acct_stop_time":      stopTime,
-			"event_timestamp":     stopTime,
-			"acct_status_type":    acctStatusStop,
-			"acct_session_time":   counters.seconds,
-			"acct_input_total":    counters.input,
-			"acct_output_total":   counters.output,
-			"acct_input_packets":  counters.inPackets,
-			"acct_output_packets": counters.outPackets,
-			"last_update":         time.Now().UTC(),
+		// Raw audit marker. StatusType stays 0 so stopExists never treats it
+		// as a real Stop; Consumed=true keeps it out of dead-letter replay.
+		audit := domain.RadiusAcctRecord{
+			ID:              common.UUIDint64(),
+			Username:        current.Username,
+			NasAddr:         current.NasAddr,
+			AcctSessionId:   session.AcctSessionId,
+			EventTimestamp:  detectedAt,
+			AcctSessionTime: int(counters.seconds),
+			InputOctets:     counters.input,
+			OutputOctets:    counters.output,
+			InputPackets:    int(counters.inPackets),
+			OutputPackets:   int(counters.outPackets),
+			RawAttrs:        `{"reason":"stop-missing","source":"radius_online","status":"STOP_MISSING"}`,
+			DedupKey:        stopMissingMarkerPrefix + session.AcctSessionId,
+			Consumed:        true,
+			CreatedAt:       time.Now().UTC(),
 		}
-		var ledgerCount int64
-		if err := tx.Model(&domain.RadiusAccounting{}).
-			Where("acct_session_id = ?", session.AcctSessionId).Count(&ledgerCount).Error; err != nil {
-			return err
-		}
-		if ledgerCount == 0 {
-			// No Start row survived: insert a standalone compensation CDR.
-			// Identity fields are copied from the online row.
-			cdr := domain.RadiusAccounting{
-				ID:                  common.UUIDint64(),
-				Username:            current.Username,
-				AcctSessionId:       session.AcctSessionId,
-				NasId:               current.NasId,
-				NasAddr:             current.NasAddr,
-				NasPaddr:            current.NasPaddr,
-				SessionTimeout:      current.SessionTimeout,
-				FramedIpaddr:        current.FramedIpaddr,
-				FramedNetmask:       current.FramedNetmask,
-				FramedIpv6Prefix:    current.FramedIpv6Prefix,
-				FramedIpv6Address:   current.FramedIpv6Address,
-				DelegatedIpv6Prefix: current.DelegatedIpv6Prefix,
-				MacAddr:             current.MacAddr,
-				NasPort:             current.NasPort,
-				NasClass:            current.NasClass,
-				NasPortId:           current.NasPortId,
-				NasPortType:         current.NasPortType,
-				ServiceType:         current.ServiceType,
-				AcctStartTime:       current.AcctStartTime,
-				AcctStopTime:        stopTime,
-				EventTimestamp:      stopTime,
-				AcctDelayTime:       current.AcctDelayTime,
-				AcctStatusType:      acctStatusStop,
-				DedupKey:            marker.DedupKey,
-				RawAttrs:            marker.RawAttrs,
-				AcctSessionTime:     int(counters.seconds),
-				AcctInputTotal:      counters.input,
-				AcctOutputTotal:     counters.output,
-				AcctInputPackets:    int(counters.inPackets),
-				AcctOutputPackets:   int(counters.outPackets),
-				LastUpdate:          time.Now().UTC(),
-			}
-			if err := tx.Create(&cdr).Error; err != nil {
-				return err
-			}
-		} else if err := tx.Model(&domain.RadiusAccounting{}).
-			Where("acct_session_id = ?", session.AcctSessionId).
-			Updates(stopFields).Error; err != nil {
-			// Update the existing Start row in place, exactly like StopHandler,
-			// preserving its original identity and dedup key.
+		if err := tx.Create(&audit).Error; err != nil {
 			return err
 		}
 
-		if err := tx.Where("acct_session_id = ?", session.AcctSessionId).
-			Delete(&domain.RadiusOnline{}).Error; err != nil {
-			return err
-		}
-		closed = true
+		marked = true
 		return nil
 	})
-	return closed, err
+	return marked, err
 }

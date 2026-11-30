@@ -44,21 +44,22 @@ const (
 )
 
 // MessageAuthenticatorMode resolves the configured radius.RequireMessageAuthenticator
-// setting, defaulting to MsgAuthModeWarn for any unrecognized value.
+// setting. Missing/unknown values fail closed to MsgAuthModeEnforce; warn is an
+// explicit migration/observation mode only.
 func (s *RadiusService) MessageAuthenticatorMode() string {
 	cfgMgr := s.appCtx.ConfigMgr()
 	if cfgMgr == nil {
-		return MsgAuthModeWarn
+		return MsgAuthModeEnforce
 	}
 	switch strings.ToLower(strings.TrimSpace(cfgMgr.GetString("radius", "RequireMessageAuthenticator"))) {
 	case MsgAuthModeDisabled:
 		return MsgAuthModeDisabled
-	case MsgAuthModeEnforce:
-		return MsgAuthModeEnforce
 	case MsgAuthModeWarn:
 		return MsgAuthModeWarn
+	case MsgAuthModeEnforce:
+		return MsgAuthModeEnforce
 	default:
-		return MsgAuthModeWarn
+		return MsgAuthModeEnforce
 	}
 }
 
@@ -270,9 +271,15 @@ func (s *AuthService) enforceMessageAuthenticator(ctx *AuthPipelineContext) (dis
 	if mode == MsgAuthModeDisabled || ctx.NAS == nil {
 		return false
 	}
+	// RFC 3579 makes Message-Authenticator mandatory for EAP. An explicit warn
+	// mode may relax non-EAP requests for migration, but never EAP requests.
+	effectiveMode := mode
+	if ctx.IsEAP && effectiveMode == MsgAuthModeWarn {
+		effectiveMode = MsgAuthModeEnforce
+	}
 
 	result := s.verifyMessageAuthenticator(ctx.Request.Packet, []byte(ctx.NAS.Secret))
-	drop, warnMissing := messageAuthDecision(mode, result)
+	drop, warnMissing := messageAuthDecision(effectiveMode, result)
 	if drop {
 		reason := "invalid message-authenticator"
 		if result == msgAuthAbsent {

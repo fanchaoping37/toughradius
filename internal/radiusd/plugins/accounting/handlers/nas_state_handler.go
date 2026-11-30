@@ -68,7 +68,7 @@ func (h *NasStateHandler) Handle(ctx *accounting.AccountingContext) error {
 					zap.String("namespace", "radius"),
 					zap.String("nas_ip", ctx.NASIP),
 					zap.Int("scanned", result.Scanned),
-					zap.Int("closed", result.ClosedMissingStop),
+					zap.Int("marked_stop_missing", result.MarkedStopMissing),
 					zap.Strings("errors", result.Errors),
 				)
 				return nil

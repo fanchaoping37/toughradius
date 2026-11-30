@@ -111,11 +111,11 @@ func TestMessageAuthDecision(t *testing.T) {
 	}
 }
 
-func TestStageMessageAuthenticatorWarnMode(t *testing.T) {
+func TestStageMessageAuthenticatorDefaultEnforceMode(t *testing.T) {
 	secret := []byte("correct-secret")
-	// nil ConfigMgr => warn mode.
+	// nil ConfigMgr => fail-closed enforce mode.
 	svc := &AuthService{RadiusService: &RadiusService{appCtx: &mockAppContext{}}}
-	require.Equal(t, MsgAuthModeWarn, svc.MessageAuthenticatorMode())
+	require.Equal(t, MsgAuthModeEnforce, svc.MessageAuthenticatorMode())
 	nas := &domain.NetNas{Secret: string(secret)}
 
 	t.Run("valid does not stop", func(t *testing.T) {
@@ -124,10 +124,10 @@ func TestStageMessageAuthenticatorWarnMode(t *testing.T) {
 		assert.False(t, ctx.IsStopped())
 	})
 
-	t.Run("absent does not stop in warn mode", func(t *testing.T) {
+	t.Run("absent is discarded by default", func(t *testing.T) {
 		ctx := &AuthPipelineContext{Request: &radius.Request{Packet: buildAccessRequest(t, secret, false)}, NAS: nas}
 		require.NoError(t, svc.stageMessageAuthenticator(ctx))
-		assert.False(t, ctx.IsStopped())
+		assert.True(t, ctx.IsStopped(), "missing Message-Authenticator must fail closed")
 	})
 
 	t.Run("mismatch silently discards", func(t *testing.T) {
@@ -141,10 +141,10 @@ func TestStageMessageAuthenticatorWarnMode(t *testing.T) {
 
 func TestAddResponseMessageAuthenticator(t *testing.T) {
 	secret := "correct-secret"
-	// mockAppContext returns a nil ConfigMgr, so the mode defaults to warn and
-	// signing is enabled.
+	// mockAppContext returns a nil ConfigMgr, which defaults to enforce;
+	// response signing is enabled in all non-disabled modes.
 	svc := &RadiusService{appCtx: &mockAppContext{}}
-	require.Equal(t, MsgAuthModeWarn, svc.MessageAuthenticatorMode())
+	require.Equal(t, MsgAuthModeEnforce, svc.MessageAuthenticatorMode())
 
 	req := radius.New(radius.CodeAccessRequest, []byte(secret))
 	req.Identifier = 9

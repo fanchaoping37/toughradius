@@ -219,9 +219,11 @@ CoA / Disconnect 用 RFC 5176 对应规则。响应必须以原始请求上下�
 - Authenticator 使用常量时间比较；日志不得输出 Secret、密码、完整认证器或可重放敏感报文。
 - 不支持或未确认的认证器 / 属性组合 **fail closed**。
 
-ToughRADIUS 现状：`internal/radiusd/message_authenticator.go` 提供 `disabled / warn / enforce` 三模式，
-配置键 `radius.RequireMessageAuthenticator`，**默认 `warn`**；已做 BlastRADIUS 防护与计费认证器置零计算、EAP 请求不代理。
-默认 `warn` 与"不明组合 fail closed"的规范目标存在差距 → 见偏差 D5。
+ToughRADIUS 现状（D5 已收敛）：`internal/radiusd/message_authenticator.go` 提供
+`disabled / warn / enforce` 三模式，配置键 `radius.RequireMessageAuthenticator`，**默认 `enforce`**；
+缺配置 / 未知值 fail-closed 到 `enforce`，`warn` 仅作显式迁移观察模式。EAP 请求在任何非 disabled 模式下
+强制要求 MA；代理上游 Access-Accept/Reject 缺 MA 或验签失败时不再回 NAS（UNKNOWN 不伪造成成功）。
+已做 BlastRADIUS 防护与计费认证器置零计算、EAP 请求不代理 → 见偏差 D5。
 
 ---
 
@@ -364,9 +366,9 @@ ToughRADIUS 现状：
   扣费失败不置 `consumed=true`，由 `RestoreDeadLetters` 以相同幂等键重放。`ResolveChargeTarget`
   为正常路径与死信重放共用。账单侧联调与并发压测待验证 → 见偏差 D3。
 
-**已知偏差**：`closeMissingStop` 会写一条 synthetic Stop 标记并把 `radius_accounting` 行 finalize 为 Stop，
-即**本项目当前会合成 Stop**，与本节第 8 条规范及 Java 参考手册 3.5 冲突 → 见偏差 D1。
-本轮仅登记，不改代码。
+**D1 已修正**：对账不再写 synthetic Stop，也不 finalize `radius_accounting`。缺失 Stop 只写
+`radius_session_reconcile_marker(status=STOP_MISSING)` 与一条 `StatusType=0` 的原始审计标记；
+在线会话保留为离线候选，只有真实 NAS Accounting-Stop 才关闭它与写 Stop 话单。详见偏差 D1。
 
 ### 4.6 CoA / Disconnect
 
@@ -534,7 +536,7 @@ Secret 来源与类型、错误码映射、重试与幂等语义。
 - 用 Portal Logout ACK 替代 RADIUS Accounting-Stop；
 - 用 MAC-Trigger Type 52 替代 Accounting-Stop；
 - 用 Disconnect-ACK 推断 Portal Web Session、ISP Dial Session 或所有网络链路均已关闭；
-- **用对账生成的 synthetic Stop 替代 NAS 真实 Accounting-Stop**（本项目当前偏差，见 D1）；
+- **用对账生成的 synthetic Stop 替代 NAS 真实 Accounting-Stop**（D1 已修正为 `STOP_MISSING` 离线候选标记，仍禁止）；
 - 混用上游 RADIUS、NAS RADIUS、Portal Client、MAC-Trigger 与 Web JWT Secret。
 
 ---
@@ -564,16 +566,16 @@ FreeRADIUS 使用模块化阶段与 request/reply/control 属性列表组织处�
 ## 8. 已知偏差与待对齐清单（开发前必读）
 
 本表把"规范应然 / 冻结约束"与"代码实然"的差距显式登记，供后续开发排期。
-**D2 / D3 / D4 已于 2026-11-30 接线（代码基准 `3f3020a`），仍待设备 / 账单侧联调；
-D1、D5–D9 状态不变。** 状态与验收口径以架构基线第 18/19 节为准。
+**D1 / D2 / D3 / D4 / D5 已于 2026-11-30 收敛并接线，仍待设备 / 账单侧联调；
+D6 / D7 / D8 / D9 状态不变。** 状态与验收口径以架构基线第 18/19 节为准。
 
 | 编号 | 偏差 | 规范 / 冻结依据 | 代码现状（PROJECT-GO） | 建议处理 | 基线章节 |
 |---|---|---|---|---|---|
-| D1 | 对账会**合成 Stop** | Java 参考手册 3.5、本文 4.5：缺失 Stop 只标 STOP_MISSING / 离线候选，真实 Stop 才关闭 Session | `internal/billing/reconciliation.go` 的 `closeMissingStop` 写 synthetic Stop 标记并把 `radius_accounting` finalize 为 Stop | 明确区分"对账标记"与"NAS 真实计费事实"；保留原流量值但不得把补偿记录冒充真实 Stop；重新定义会话关闭条件 | 6.2 / 6.3 |
+| D1 | 对账会**合成 Stop** | Java 参考手册 3.5、本文 4.5：缺失 Stop 只标 STOP_MISSING / 离线候选，真实 Stop 才关闭 Session | **已修正（2026-11-30）**：`markStopMissing` 写 `radius_session_reconcile_marker(status=STOP_MISSING)` + `StatusType=0` 原始审计标记；不改写 `radius_accounting`、不删在线行、不创建 Stop CDR | 运营侧确认离线候选处置流程；真实 Stop 到达后清理 marker 的策略待定 | 6.2 / 6.3 |
 | D2 | 出站未收紧为 PAP | 澄清 2：本项目 → 上游 / 代拨 / 运营商 AAA 统一 PAP，不用 CHAP / MSCHAPv2 | **已接线，待设备联调（2026-11-30）**：`proxy/pap.go` 在出站前解析凭据，剥离 CHAP-Password(3) / CHAP-Challenge(60) / State(24) / EAP-Message(79) 与 Microsoft VSA，仅重建 PAP `User-Password`；EAP 或无映射 CHAP fail-closed | 真实运营商 AAA 抓包验证；确认无挑战式属性残留 | 2.1 / 5.2 / 7.2 / 11.2 |
 | D3 | 会话增量计费未接线 | 澄清 3：Accounting 按会话增量计费**必需** | **已接线，待账单联调（2026-11-30）**：`acct_charge.go` 在正常 Accounting 路径 Interim / Stop 调用 `ChargeSession`；累计值持久化、幂等键复用、失败不置 consumed 由死信重放；单测覆盖 100s→200s 增量、重放不重复扣费与 Stop 补齐 | 账单侧金额核对与并发压测 | 6.3 / 8.1 |
 | D4 | 上游下线模式选择未实现 | 澄清 4：上游用 CoA → 发 DM；上游仅 RADIUS → 发 Accounting-Stop(2) | **已接线，待设备联调（2026-11-30）**：`radius_upstream.disconnect_mode` + 管理 API / 前端字段；`proxy/upstream_disconnect.go` 构造 RFC 2866 keyed Authenticator 的 Accounting-Stop；`adminapi/proxy_relay.go` 与 PANABIT 按模式分发，30 秒进程内去重 | 跨重启持久化重投纳入 `radius_coa_task`；运营商 AAA 实测 NAK / 超时语义 | 9.3 / 11.2 |
-| D5 | MA 默认非 fail-closed | 本文 3.5：不支持 / 未确认组合 fail closed | `message_authenticator.go` 默认 `warn` | 生产默认 `enforce`；EAP / DAS / 代理响应逐路径核验 MA 必填策略 | 4.2 |
+| D5 | MA 默认非 fail-closed | 本文 3.5：不支持 / 未确认组合 fail closed | **已收敛（2026-11-30）**：默认 `enforce`、未知值 fail-closed；EAP 强制 MA；代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS | 存量不发 MA 的 NAS 需显式改 `warn` 或升级；设备侧验证 | 4.2 |
 | D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | 计费侧 `DedupKey` 去重；认证侧精确响应缓存、Proxy-State 回送、独立 Outbox 与崩溃窗口未验证；会话状态多为进程内 | 补重复请求检测与响应材料持久化；多实例引入共享状态时不得序列化本机 UDP 资源 | 5.1 / 6.1 / 7.2 |
 | D7 | Portal 头长度 / Profile 未锁定 | 本文 5.1 / 5.2：16 字节头 + Profile 扩展 vs 本项目 32 字节头，字段布局不得互推 | `internal/portal/protocol.go` 固定 32 字节头；无 Profile 版本化配置 | 按 Vendor/Model/Version 引入 Profile；新设备必须有抓包样本与 Authenticator 输入顺序证据 | 10.2 / 10.3 |
 | D8 | MAC-Trigger / NAS Portal Client 未实现 | 本文 5.2 / 5.3、架构基线 10.3 | 仓库无对应实现；`internal/portal` 仅为华为/CMCC Portal V2 Server | 保持 `UNVERIFIED / 边界外`；如立项，另建独立协议包并按 5.4 证据门槛启用 | 10.3 / 11.1 |

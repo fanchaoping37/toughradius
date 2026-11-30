@@ -84,11 +84,11 @@ func (a *Application) SchedAccountingReconciliation() {
 	if err != nil {
 		zap.L().Warn("scheduled session reconciliation failed",
 			zap.String("namespace", "billing"), zap.Error(err))
-	} else if result.ClosedMissingStop > 0 || len(result.Errors) > 0 {
+	} else if result.MarkedStopMissing > 0 || len(result.Errors) > 0 {
 		zap.L().Info("scheduled session reconciliation",
 			zap.String("namespace", "billing"),
 			zap.Int("scanned", result.Scanned),
-			zap.Int("closed", result.ClosedMissingStop),
+			zap.Int("marked_stop_missing", result.MarkedStopMissing),
 			zap.Strings("errors", result.Errors))
 	}
 

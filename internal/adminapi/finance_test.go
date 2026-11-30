@@ -81,8 +81,8 @@ func TestFinanceLedgerAndRefund(t *testing.T) {
 	assert.Len(t, listed, 4, "two recharge entries plus two refund entries")
 }
 
-// TestFinanceReconciliationEndpoint closes a stale online session through the
-// operator API and produces a synthetic Stop record.
+// TestFinanceReconciliationEndpoint marks a stale online session as
+// STOP_MISSING through the operator API without synthesizing a Stop.
 func TestFinanceReconciliationEndpoint(t *testing.T) {
 	db := setupTestDB(t)
 	appCtx := setupTestApp(t, db)
@@ -112,11 +112,15 @@ func TestFinanceReconciliationEndpoint(t *testing.T) {
 
 	var online int64
 	require.NoError(t, db.Model(&domain.RadiusOnline{}).Where("acct_session_id = ?", "finance-stale-session").Count(&online).Error)
-	assert.Zero(t, online)
+	assert.Equal(t, int64(1), online, "STOP_MISSING stays as an offline candidate")
 
 	var marker domain.RadiusAcctRecord
 	require.NoError(t, db.Where("dedup_key = ?", "recon-stop:finance-stale-session").First(&marker).Error)
-	assert.Equal(t, 2, marker.StatusType)
+	assert.Equal(t, 0, marker.StatusType, "raw audit marker must not masquerade as an RFC Stop")
 	assert.Equal(t, int64(1024), marker.InputOctets)
 	assert.True(t, marker.Consumed)
+
+	var sessionMarker domain.RadiusSessionReconcileMarker
+	require.NoError(t, db.Where("acct_session_id = ?", "finance-stale-session").First(&sessionMarker).Error)
+	assert.Equal(t, domain.SessionReconcileStatusStopMissing, sessionMarker.Status)
 }

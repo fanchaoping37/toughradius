@@ -21,6 +21,7 @@ func testReconcileEngine(t *testing.T) (*Engine, *gorm.DB) {
 		&domain.RadiusAccounting{},
 		&domain.RadiusAcctRecord{},
 		&domain.RadiusAcctDedup{},
+		&domain.RadiusSessionReconcileMarker{},
 	))
 	return engine, db
 }
@@ -75,19 +76,20 @@ func TestReconcileSessionsSkipsExistingStop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.Scanned)
 	assert.Equal(t, 2, res.Skipped)
-	assert.Equal(t, 0, res.ClosedMissingStop)
+	assert.Equal(t, 0, res.MarkedStopMissing)
 	assert.Equal(t, int64(2), countRows(t, db, &domain.RadiusOnline{}))
 	assert.Empty(t, res.Errors)
 }
 
-func TestReconcileSessionsClosesMissingStop(t *testing.T) {
+func TestReconcileSessionsMarksStopMissing(t *testing.T) {
 	e, db := testReconcileEngine(t)
 	ctx := context.Background()
 	start := time.Now().UTC().Add(-2 * time.Hour)
 	cutoff := start.Add(90 * time.Minute)
 
 	insertOnlineSession(t, db, 1, "s-missing", "10.0.0.1", start)
-	// Start row carries lower counters: reconciliation must keep the max.
+	// Start row carries lower counters: reconciliation must keep the max in
+	// the marker without rewriting the Start CDR into a Stop.
 	require.NoError(t, db.Create(&domain.RadiusAccounting{
 		ID: 11, AcctSessionId: "s-missing", Username: "recon-user",
 		AcctStatusType: acctStatusStart, AcctStartTime: start,
@@ -98,30 +100,35 @@ func TestReconcileSessionsClosesMissingStop(t *testing.T) {
 	res, err := e.ReconcileSessions(ctx, cutoff, 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Scanned)
-	assert.Equal(t, 1, res.ClosedMissingStop)
+	assert.Equal(t, 1, res.MarkedStopMissing)
 	assert.Equal(t, 0, res.Skipped)
 
 	var online domain.RadiusOnline
-	assert.ErrorIs(t, db.Where("acct_session_id = ?", "s-missing").First(&online).Error, gorm.ErrRecordNotFound,
-		"stale session must no longer be online")
+	require.NoError(t, db.Where("acct_session_id = ?", "s-missing").First(&online).Error,
+		"STOP_MISSING is an offline candidate, not a closed session")
 
 	var cdr domain.RadiusAccounting
 	require.NoError(t, db.Where("acct_session_id = ?", "s-missing").First(&cdr).Error)
-	assert.Equal(t, acctStatusStop, cdr.AcctStatusType)
-	assert.Equal(t, cutoff.UTC().Unix(), cdr.AcctStopTime.UTC().Unix())
-	assert.Equal(t, 100, cdr.AcctSessionTime)
-	assert.Equal(t, int64(1000), cdr.AcctInputTotal, "original traffic values must be preserved")
-	assert.Equal(t, int64(2000), cdr.AcctOutputTotal)
-	assert.Equal(t, int64(1), countRows(t, db, &domain.RadiusAccounting{}))
+	assert.Equal(t, acctStatusStart, cdr.AcctStatusType, "reconciliation must not synthesize a Stop")
+	assert.True(t, cdr.AcctStopTime.IsZero())
+	assert.Equal(t, 50, cdr.AcctSessionTime, "original Start counters must be preserved")
 
-	var marker domain.RadiusAcctRecord
-	require.NoError(t, db.Where("dedup_key = ?", "recon-stop:s-missing").First(&marker).Error)
-	assert.Equal(t, acctStatusStop, marker.StatusType)
-	assert.True(t, marker.Consumed, "synthetic marker must not be replayed as a dead letter")
-	assert.Equal(t, int64(1000), marker.InputOctets)
+	var marker domain.RadiusSessionReconcileMarker
+	require.NoError(t, db.Where("acct_session_id = ?", "s-missing").First(&marker).Error)
+	assert.Equal(t, domain.SessionReconcileStatusStopMissing, marker.Status)
+	assert.Equal(t, cutoff.UTC().Unix(), marker.DetectedAt.UTC().Unix())
+	assert.Equal(t, 100, marker.AcctSessionTime)
+	assert.Equal(t, int64(1000), marker.InputTotal)
+	assert.Equal(t, int64(2000), marker.OutputTotal)
+
+	var audit domain.RadiusAcctRecord
+	require.NoError(t, db.Where("dedup_key = ?", "recon-stop:s-missing").First(&audit).Error)
+	assert.Equal(t, 0, audit.StatusType, "raw audit marker must not masquerade as an RFC Stop")
+	assert.True(t, audit.Consumed, "audit marker must not be replayed as a dead letter")
+	assert.Equal(t, int64(1000), audit.InputOctets)
 }
 
-func TestReconcileSessionsCreatesStandaloneCDR(t *testing.T) {
+func TestReconcileSessionsMarksStopMissingWithoutStartCDR(t *testing.T) {
 	e, db := testReconcileEngine(t)
 	ctx := context.Background()
 	start := time.Now().UTC().Add(-3 * time.Hour)
@@ -130,14 +137,15 @@ func TestReconcileSessionsCreatesStandaloneCDR(t *testing.T) {
 
 	res, err := e.ReconcileSessions(ctx, time.Now().UTC(), 0)
 	require.NoError(t, err)
-	assert.Equal(t, 1, res.ClosedMissingStop)
+	assert.Equal(t, 1, res.MarkedStopMissing)
+	assert.Zero(t, countRows(t, db, &domain.RadiusAccounting{}),
+		"no synthetic CDR may be created for a missing Stop")
 
-	var cdr domain.RadiusAccounting
-	require.NoError(t, db.Where("acct_session_id = ?", "s-no-start").First(&cdr).Error)
-	assert.Equal(t, acctStatusStop, cdr.AcctStatusType)
-	assert.Equal(t, "10.0.0.9", cdr.NasAddr)
-	assert.Equal(t, int64(2000), cdr.AcctOutputTotal)
-	assert.Equal(t, "recon-stop:s-no-start", cdr.DedupKey)
+	var marker domain.RadiusSessionReconcileMarker
+	require.NoError(t, db.Where("acct_session_id = ?", "s-no-start").First(&marker).Error)
+	assert.Equal(t, domain.SessionReconcileStatusStopMissing, marker.Status)
+	assert.Equal(t, "10.0.0.9", marker.NasAddr)
+	assert.Equal(t, int64(2000), marker.OutputTotal)
 }
 
 func TestDetectOutOfOrder(t *testing.T) {
@@ -188,14 +196,16 @@ func TestReconcileSessionsIsIdempotent(t *testing.T) {
 
 	first, err := e.ReconcileSessions(ctx, time.Now().UTC(), 0)
 	require.NoError(t, err)
-	assert.Equal(t, 1, first.ClosedMissingStop)
+	assert.Equal(t, 1, first.MarkedStopMissing)
 
 	second, err := e.ReconcileSessions(ctx, time.Now().UTC(), 0)
 	require.NoError(t, err)
-	assert.Equal(t, 0, second.Scanned)
-	assert.Equal(t, 0, second.ClosedMissingStop)
-	assert.Equal(t, int64(1), countRows(t, db, &domain.RadiusAccounting{}))
+	assert.Equal(t, 1, second.Scanned, "offline candidate remains visible as an online row")
+	assert.Equal(t, 1, second.Skipped)
+	assert.Equal(t, 0, second.MarkedStopMissing)
+	assert.Zero(t, countRows(t, db, &domain.RadiusAccounting{}))
 	assert.Equal(t, int64(1), countRows(t, db, &domain.RadiusAcctRecord{}))
+	assert.Equal(t, int64(1), countRows(t, db, &domain.RadiusSessionReconcileMarker{}))
 
 	// An out-of-order session is repaired once and reported.
 	insertOnlineSession(t, db, 2, "s-ooo-close", "10.0.0.1", start)
@@ -212,7 +222,7 @@ func TestReconcileSessionsIsIdempotent(t *testing.T) {
 	}).Error)
 	third, err := e.ReconcileSessions(ctx, time.Now().UTC(), 0)
 	require.NoError(t, err)
-	assert.Equal(t, 1, third.ClosedMissingStop)
+	assert.Equal(t, 1, third.MarkedStopMissing)
 	assert.Equal(t, 1, third.RepairedOutOfOrder)
 }
 
@@ -229,15 +239,18 @@ func TestHandleNASReboot(t *testing.T) {
 	res, err := e.HandleNASReboot(ctx, "10.0.0.2", rebootAt)
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.Scanned, "only sessions started before the Accounting-On time are scanned")
-	assert.Equal(t, 2, res.ClosedMissingStop)
-	assert.Equal(t, int64(2), countRows(t, db, &domain.RadiusOnline{}))
+	assert.Equal(t, 2, res.MarkedStopMissing)
+	assert.Equal(t, int64(4), countRows(t, db, &domain.RadiusOnline{}),
+		"STOP_MISSING sessions remain as offline candidates")
+	assert.Zero(t, countRows(t, db, &domain.RadiusAccounting{}),
+		"NAS reboot must not synthesize Stop CDRs")
 
 	for _, sessionID := range []string{"nas-before-1", "nas-before-2"} {
-		var cdr domain.RadiusAccounting
-		require.NoError(t, db.Where("acct_session_id = ?", sessionID).First(&cdr).Error)
-		assert.Equal(t, acctStatusStop, cdr.AcctStatusType)
-		assert.Equal(t, rebootAt.UTC().Unix(), cdr.AcctStopTime.UTC().Unix(),
-			"stop time comes from the caller's Accounting-On event time")
+		var marker domain.RadiusSessionReconcileMarker
+		require.NoError(t, db.Where("acct_session_id = ?", sessionID).First(&marker).Error)
+		assert.Equal(t, domain.SessionReconcileStatusStopMissing, marker.Status)
+		assert.Equal(t, rebootAt.UTC().Unix(), marker.DetectedAt.UTC().Unix(),
+			"detection time comes from the caller's Accounting-On event time")
 	}
 
 	var afterReboot domain.RadiusOnline
@@ -247,9 +260,12 @@ func TestHandleNASReboot(t *testing.T) {
 
 	again, err := e.HandleNASReboot(ctx, "10.0.0.2", rebootAt)
 	require.NoError(t, err)
-	assert.Equal(t, 0, again.Scanned)
+	assert.Equal(t, 2, again.Scanned)
+	assert.Equal(t, 2, again.Skipped)
+	assert.Equal(t, 0, again.MarkedStopMissing)
 	assert.Equal(t, int64(2), countRows(t, db, &domain.RadiusAcctRecord{}),
-		"one synthetic Stop marker per closed session")
+		"one raw audit marker per marked session")
+	assert.Equal(t, int64(2), countRows(t, db, &domain.RadiusSessionReconcileMarker{}))
 
 	_, err = e.HandleNASReboot(ctx, "10.0.0.2", time.Time{})
 	assert.Error(t, err, "a reboot time must be supplied, never fabricated")

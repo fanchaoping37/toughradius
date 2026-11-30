@@ -63,6 +63,17 @@ func (s *Service) ForwardAuth(ctx context.Context, orig *radius.Request, route *
 		)
 		return &forwardResult{Err: err, Upstream: up}
 	}
+	if err := verifyUpstreamMessageAuthenticator(resp, []byte(up.Secret)); err != nil {
+		app.IncRadiusMetric(app.MetricsRadiusProxyAuthFail)
+		zap.L().Warn("radius proxy upstream response message-authenticator invalid",
+			zap.String("namespace", "proxy"),
+			zap.String("upstream", up.Name),
+			zap.String("username", username),
+			zap.String("realm", route.Realm),
+			zap.Error(err),
+		)
+		return &forwardResult{Err: err, Upstream: up}
+	}
 
 	app.IncRadiusMetric(app.MetricsRadiusProxyAuthForward)
 	zap.L().Info("radius proxy auth forwarded",

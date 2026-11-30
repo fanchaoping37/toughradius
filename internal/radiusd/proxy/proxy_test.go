@@ -127,6 +127,9 @@ func TestForwardAuthCredentialTransform(t *testing.T) {
 		captured = p
 		capturedAddr = addr
 		resp := radius.New(radius.CodeAccessAccept, []byte("upsecret"))
+		if err := signMessageAuthenticator(resp, []byte("upsecret")); err != nil {
+			return nil, err
+		}
 		return resp, nil
 	}
 	s.mu.Lock()
@@ -162,6 +165,35 @@ func TestForwardAuthCredentialTransform(t *testing.T) {
 	pwd := rfc2865.UserPassword_GetString(captured)
 	if pwd != "carrierpwd" {
 		t.Errorf("mapped password = %q, want carrierpwd", pwd)
+	}
+}
+
+func TestForwardAuthRejectsUpstreamResponseWithoutMA(t *testing.T) {
+	s := newTestService()
+	s.exchange = func(ctx context.Context, p *radius.Packet, addr string) (*radius.Packet, error) {
+		// No Message-Authenticator: must never be relayed as a successful
+		// upstream authentication.
+		return radius.New(radius.CodeAccessAccept, []byte("upsecret")), nil
+	}
+	s.mu.Lock()
+	s.upstreams = map[int64]*domain.RadiusUpstream{
+		7: {ID: 7, Name: "carrier", Addr: "10.0.0.1", AuthPort: 1812, Secret: "upsecret", Role: domain.UpstreamRoleProxy, Status: "enabled"},
+	}
+	s.routes = []*domain.RadiusRealmRoute{
+		{Realm: "campus.edu", Strategy: "single", UpstreamIds: "7", Status: "enabled"},
+	}
+	s.loadedAt = timeNow()
+	s.mu.Unlock()
+
+	orig := radius.New(radius.CodeAccessRequest, []byte("nassecret"))
+	orig.Secret = []byte("nassecret")
+	_ = rfc2865.UserName_SetString(orig, "alice@campus.edu")
+	_ = rfc2865.UserPassword_SetString(orig, "campuspwd")
+
+	route := s.MatchRoute("alice@campus.edu")
+	res := s.ForwardAuth(context.Background(), &radius.Request{Packet: orig}, route, "alice@campus.edu")
+	if !errors.Is(res.Err, ErrUpstreamResponseMAInvalid) {
+		t.Fatalf("expected upstream MA failure, got %v", res.Err)
 	}
 }
 
