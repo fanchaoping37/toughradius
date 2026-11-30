@@ -23,6 +23,7 @@ import (
 	repogorm "github.com/talkincode/toughradius/v9/internal/radiusd/repository/gorm"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/vendors"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/vendors/huawei"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -76,6 +77,10 @@ type RadiusService struct {
 	// analytics section is disabled; writes are a no-op in that case.
 	Archive *analytics.Archive
 
+	// Secrets resolves managed secret://TYPE/ref values and rejects plaintext
+	// when TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true.
+	Secrets *secretvault.Provider
+
 	// New Repository Layer (v9 refactoring)
 	UserRepo       repository.UserRepository
 	SessionRepo    repository.SessionRepository
@@ -110,9 +115,24 @@ func NewRadiusService(appCtx app.AppContext) *RadiusService {
 		AccountingRepo: repogorm.NewGormAccountingRepository(db),
 		NasRepo:        repogorm.NewGormNasRepository(db),
 	}
+	vault, err := secretvault.New(db)
+	if err != nil {
+		zap.L().Error("managed secret vault initialization failed", zap.Error(err))
+		vault = nil
+	}
+	s.Secrets = vault
+	if vault != nil && vault.RequireManaged() && !vault.Available() {
+		zap.L().Error("managed secrets required but no master key is configured",
+			zap.String("env", secretvault.EnvMasterKeys))
+	}
 	s.Proxy = proxy.NewService(appCtx,
 		time.Duration(appCtx.Config().Radiusd.ProxyTimeout)*time.Second,
 		appCtx.Config().Radiusd.ProxyRetry)
+	if vault != nil {
+		s.Proxy.SetSecretResolver(func(ctx context.Context, configured, expectedType string) (string, error) {
+			return secretvault.ResolveConfigured(ctx, vault, configured, expectedType)
+		})
+	}
 	if provider, ok := appCtx.(interface{ Archive() *analytics.Archive }); ok {
 		s.Archive = provider.Archive()
 	}
@@ -155,8 +175,16 @@ func (s *RadiusService) GetNas(ip, identifier string) (nas *domain.NetNas, err e
 		}
 		return nil, err
 	}
-	s.nasCache.Set(cacheKey, nas)
-	return nas, nil
+	secret, err := secretvault.ResolveConfigured(context.Background(), s.Secrets, nas.Secret, domain.SecretTypeNASRADIUS)
+	if err != nil {
+		// Fail closed: an unresolvable managed secret must never fall back to a
+		// placeholder or to ciphertext as a shared secret.
+		return nil, radiuserrors.NewUnauthorizedNasError(ip, identifier, err)
+	}
+	resolved := *nas
+	resolved.Secret = secret
+	s.nasCache.Set(cacheKey, &resolved)
+	return &resolved, nil
 }
 
 // GetValidUser retrieves a user by username (or MAC address for MAC auth),

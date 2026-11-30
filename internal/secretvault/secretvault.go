@@ -1,0 +1,388 @@
+// Package secretvault implements managed shared-secret storage with AES-GCM
+// integrity, versioned rotation and an append-only audit ledger.
+//
+// It intentionally does not pretend to be an external KMS/HSM. The master key
+// ring is supplied through the environment; a production deployment can add a
+// remote provider without changing the domain tables or API contract.
+package secretvault
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/talkincode/toughradius/v9/internal/domain"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
+)
+
+const (
+	// EnvMasterKeys accepts "version:base64key,version:base64key".
+	EnvMasterKeys = "TOUGHRADIUS_SECRET_MASTER_KEYS"
+	// EnvMasterKey is the single-key fallback with version 1.
+	EnvMasterKey = "TOUGHRADIUS_SECRET_MASTER_KEY"
+	// EnvRequireManaged rejects plain secrets when set to true.
+	EnvRequireManaged = "TOUGHRADIUS_REQUIRE_MANAGED_SECRETS"
+
+	AlgorithmAES256GCM = "AES-256-GCM"
+	StatusActive       = "active"
+	StatusRetired      = "retired"
+	ReferencePrefix    = "secret://"
+)
+
+var (
+	ErrNoMasterKey       = errors.New("secretvault: no master key configured")
+	ErrInvalidMasterKey  = errors.New("secretvault: invalid master key")
+	ErrInvalidType       = errors.New("secretvault: invalid secret type")
+	ErrInvalidReference  = errors.New("secretvault: invalid secret reference")
+	ErrSecretNotFound    = errors.New("secretvault: secret not found")
+	ErrPlaintextDisabled = errors.New("secretvault: plaintext secrets are disabled")
+	ErrIntegrityFailed   = errors.New("secretvault: ciphertext integrity check failed")
+	ErrKeyVersionMissing = errors.New("secretvault: master key version not found")
+)
+
+var validTypes = map[string]bool{
+	domain.SecretTypeNASRADIUS:        true,
+	domain.SecretTypeUpstreamRADIUS:   true,
+	domain.SecretTypePortalNAS:        true,
+	domain.SecretTypePortalMACTrigger: true,
+	domain.SecretTypeWebJWT:           true,
+}
+
+// Provider stores and resolves managed secrets.
+type Provider struct {
+	db               *gorm.DB
+	keys             map[int][]byte
+	requirePlaintext bool
+}
+
+// New builds a provider from the environment. A missing key ring is not an
+// error by itself: legacy plaintext remains usable unless managed secrets are
+// explicitly required. Managed references and Store calls still fail closed.
+func New(db *gorm.DB) (*Provider, error) {
+	keys, err := loadKeyRing()
+	if err != nil {
+		return nil, err
+	}
+	return &Provider{
+		db:               db,
+		keys:             keys,
+		requirePlaintext: strings.EqualFold(strings.TrimSpace(os.Getenv(EnvRequireManaged)), "true"),
+	}, nil
+}
+
+func loadKeyRing() (map[int][]byte, error) {
+	keys := make(map[int][]byte)
+	combined := strings.TrimSpace(os.Getenv(EnvMasterKeys))
+	if combined != "" {
+		for _, item := range strings.Split(combined, ",") {
+			parts := strings.SplitN(strings.TrimSpace(item), ":", 2)
+			if len(parts) != 2 {
+				return nil, fmt.Errorf("%w: malformed key ring entry", ErrInvalidMasterKey)
+			}
+			version, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+			if err != nil || version <= 0 {
+				return nil, fmt.Errorf("%w: invalid key version", ErrInvalidMasterKey)
+			}
+			key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(parts[1]))
+			if err != nil || len(key) != 32 {
+				return nil, fmt.Errorf("%w: version %d must be base64 of 32 bytes", ErrInvalidMasterKey, version)
+			}
+			keys[version] = key
+		}
+	}
+	if single := strings.TrimSpace(os.Getenv(EnvMasterKey)); single != "" {
+		key, err := base64.StdEncoding.DecodeString(single)
+		if err != nil || len(key) != 32 {
+			return nil, fmt.Errorf("%w: %s must be base64 of 32 bytes", ErrInvalidMasterKey, EnvMasterKey)
+		}
+		if _, exists := keys[1]; !exists {
+			keys[1] = key
+		}
+	}
+	return keys, nil
+}
+
+// Available reports whether at least one master key is configured.
+func (p *Provider) Available() bool {
+	return p != nil && len(p.keys) > 0
+}
+
+// RequireManaged reports whether plaintext secrets are forbidden.
+func (p *Provider) RequireManaged() bool {
+	return p != nil && p.requirePlaintext
+}
+
+func (p *Provider) currentKeyVersion() (int, []byte, error) {
+	if p == nil || len(p.keys) == 0 {
+		return 0, nil, ErrNoMasterKey
+	}
+	versions := make([]int, 0, len(p.keys))
+	for version := range p.keys {
+		versions = append(versions, version)
+	}
+	sort.Ints(versions)
+	latest := versions[len(versions)-1]
+	return latest, p.keys[latest], nil
+}
+
+func aadFor(secretType, ref string, version int) []byte {
+	return []byte(fmt.Sprintf("toughradius/v1/%s/%s/%d", secretType, ref, version))
+}
+
+func fingerprint(plaintext string) string {
+	sum := sha256.Sum256([]byte(plaintext))
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *Provider) encrypt(secretType, ref string, version int, plaintext string) (nonce, ciphertext []byte, keyVersion int, err error) {
+	keyVersion, key, err := p.currentKeyVersion()
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	nonce = make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, nil, 0, err
+	}
+	ciphertext = gcm.Seal(nil, nonce, []byte(plaintext), aadFor(secretType, ref, version))
+	return nonce, ciphertext, keyVersion, nil
+}
+
+// Store creates or rotates a managed secret and appends an audit entry in the
+// same transaction. Only the fingerprint is exposed to callers.
+func (p *Provider) Store(ctx context.Context, secretType, ref, plaintext, actor, sourceIP string) (int, string, error) {
+	if !validTypes[secretType] {
+		return 0, "", ErrInvalidType
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.Contains(ref, "/") {
+		return 0, "", ErrInvalidReference
+	}
+	if plaintext == "" {
+		return 0, "", errors.New("secretvault: plaintext must not be empty")
+	}
+	if p == nil || p.db == nil {
+		return 0, "", ErrNoMasterKey
+	}
+
+	now := time.Now().UTC()
+	version := 1
+	action := "CREATE"
+	result := domain.CredentialSecret{}
+	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current domain.CredentialSecret
+		err := tx.Where("type = ? AND ref = ? AND status = ?", secretType, ref, StatusActive).First(&current).Error
+		switch {
+		case err == nil:
+			version = current.Version + 1
+			action = "ROTATE"
+			if err := tx.Model(&domain.CredentialSecret{}).Where("id = ?", current.ID).
+				Update("status", StatusRetired).Error; err != nil {
+				return err
+			}
+		case errors.Is(err, gorm.ErrRecordNotFound):
+		default:
+			return err
+		}
+
+		nonce, ciphertext, keyVersion, err := p.encrypt(secretType, ref, version, plaintext)
+		if err != nil {
+			return err
+		}
+		print := fingerprint(plaintext)
+		result = domain.CredentialSecret{
+			Type:        secretType,
+			Ref:         ref,
+			Version:     version,
+			KeyVersion:  keyVersion,
+			Algorithm:   AlgorithmAES256GCM,
+			Nonce:       nonce,
+			Ciphertext:  ciphertext,
+			Fingerprint: print,
+			Status:      StatusActive,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+		if err := tx.Create(&result).Error; err != nil {
+			return err
+		}
+		return tx.Create(&domain.CredentialSecretAudit{
+			Type:        secretType,
+			Ref:         ref,
+			Action:      action,
+			FromVersion: version - 1,
+			ToVersion:   version,
+			Fingerprint: print,
+			Actor:       actor,
+			SourceIP:    sourceIP,
+			CreatedAt:   now,
+		}).Error
+	})
+	if err != nil {
+		return 0, "", err
+	}
+	return version, result.Fingerprint, nil
+}
+
+// Resolve decrypts the active version of a managed secret.
+func (p *Provider) Resolve(ctx context.Context, secretType, ref string) (string, int, error) {
+	if !validTypes[secretType] {
+		return "", 0, ErrInvalidType
+	}
+	if p == nil || p.db == nil {
+		return "", 0, ErrSecretNotFound
+	}
+	var row domain.CredentialSecret
+	if err := p.db.WithContext(ctx).
+		Where("type = ? AND ref = ? AND status = ?", secretType, ref, StatusActive).
+		First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", 0, ErrSecretNotFound
+		}
+		return "", 0, err
+	}
+	key, ok := p.keys[row.KeyVersion]
+	if !ok || len(key) != 32 {
+		return "", 0, ErrKeyVersionMissing
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", 0, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", 0, err
+	}
+	if len(row.Nonce) != gcm.NonceSize() {
+		return "", 0, ErrIntegrityFailed
+	}
+	plaintext, err := gcm.Open(nil, row.Nonce, row.Ciphertext, aadFor(secretType, ref, row.Version))
+	if err != nil {
+		zap.L().Warn("managed secret integrity failure",
+			zap.String("type", secretType),
+			zap.String("ref", ref),
+			zap.Int("version", row.Version))
+		return "", 0, ErrIntegrityFailed
+	}
+	if fingerprint(string(plaintext)) != row.Fingerprint {
+		return "", 0, ErrIntegrityFailed
+	}
+	return string(plaintext), row.Version, nil
+}
+
+// SecretInfo is the metadata-only representation returned by the API.
+type SecretInfo struct {
+	Type        string `json:"type"`
+	Ref         string `json:"ref"`
+	Version     int    `json:"version"`
+	KeyVersion  int    `json:"key_version"`
+	Algorithm   string `json:"algorithm"`
+	Fingerprint string `json:"fingerprint"`
+	Status      string `json:"status"`
+}
+
+// List returns secret metadata only; ciphertext and plaintext never leave the
+// vault.
+func (p *Provider) List(ctx context.Context) ([]SecretInfo, error) {
+	if p == nil || p.db == nil {
+		return nil, ErrSecretNotFound
+	}
+	var rows []domain.CredentialSecret
+	if err := p.db.WithContext(ctx).Where("status = ?", StatusActive).
+		Order("type ASC, ref ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	infos := make([]SecretInfo, 0, len(rows))
+	for _, row := range rows {
+		infos = append(infos, SecretInfo{
+			Type:        row.Type,
+			Ref:         row.Ref,
+			Version:     row.Version,
+			KeyVersion:  row.KeyVersion,
+			Algorithm:   row.Algorithm,
+			Fingerprint: row.Fingerprint,
+			Status:      row.Status,
+		})
+	}
+	return infos, nil
+}
+
+// Audit returns the lifecycle ledger for one secret.
+func (p *Provider) Audit(ctx context.Context, secretType, ref string) ([]domain.CredentialSecretAudit, error) {
+	if !validTypes[secretType] {
+		return nil, ErrInvalidType
+	}
+	if p == nil || p.db == nil {
+		return nil, ErrSecretNotFound
+	}
+	var rows []domain.CredentialSecretAudit
+	if err := p.db.WithContext(ctx).
+		Where("type = ? AND ref = ?", secretType, ref).
+		Order("id DESC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// Reference builds the string used in NAS/upstream/Portal/Web configuration.
+func Reference(secretType, ref string) (string, error) {
+	if !validTypes[secretType] {
+		return "", ErrInvalidType
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.Contains(ref, "/") {
+		return "", ErrInvalidReference
+	}
+	return ReferencePrefix + secretType + "/" + ref, nil
+}
+
+// ParseReference parses secret://TYPE/ref.
+func ParseReference(value string) (secretType, ref string, ok bool) {
+	if !strings.HasPrefix(value, ReferencePrefix) {
+		return "", "", false
+	}
+	parts := strings.SplitN(strings.TrimPrefix(value, ReferencePrefix), "/", 2)
+	if len(parts) != 2 || !validTypes[parts[0]] || parts[1] == "" || strings.Contains(parts[1], "/") {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
+
+// ResolveConfigured resolves either a managed reference or legacy plaintext.
+// When managed secrets are required, plaintext is rejected fail-closed.
+func ResolveConfigured(ctx context.Context, p *Provider, configured, expectedType string) (string, error) {
+	configured = strings.TrimSpace(configured)
+	if configured == "" {
+		return "", errors.New("secretvault: empty secret")
+	}
+	if secretType, ref, ok := ParseReference(configured); ok {
+		if secretType != expectedType {
+			return "", fmt.Errorf("%w: expected %s, got %s", ErrInvalidType, expectedType, secretType)
+		}
+		value, _, err := p.Resolve(ctx, secretType, ref)
+		return value, err
+	}
+	if p != nil && p.requirePlaintext {
+		return "", ErrPlaintextDisabled
+	}
+	return configured, nil
+}

@@ -34,6 +34,15 @@ func NewAuthService(radiusService *RadiusService) *AuthService {
 }
 
 func (s *AuthService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
+	// Wrap every response path once: exact RFC 5080 replay, Proxy-State echo and
+	// response signing must apply equally to local auth, proxy, EAP and panic
+	// rejects. The claim happens before the pipeline so a retransmitted packet
+	// cannot run external side effects twice.
+	cache := newAuthResponseCache(s, w, r)
+	if wrapped := cache.Writer(); wrapped != nil {
+		w = wrapped
+	}
+
 	// Recover from unexpected panics only (programming errors)
 	// Normal errors should be handled via error return values
 	defer func() {
@@ -64,6 +73,9 @@ func (s *AuthService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
 	}()
 
 	if r == nil {
+		return
+	}
+	if cache.ClaimOrReplay() {
 		return
 	}
 

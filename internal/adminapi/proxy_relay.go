@@ -21,6 +21,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/radiusd"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/proxy"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"layeh.com/radius"
 )
@@ -61,6 +62,11 @@ func relayDisconnectUpstream(c echo.Context, session *domain.RadiusOnline) {
 	}
 
 	proxySvc := proxy.NewService(appCtx, upstreamRelayTimeout, 2)
+	if vault, err := secretvault.New(appCtx.DB()); err == nil {
+		proxySvc.SetSecretResolver(func(ctx context.Context, configured, expectedType string) (string, error) {
+			return secretvault.ResolveConfigured(ctx, vault, configured, expectedType)
+		})
+	}
 	route := proxySvc.MatchRoute(session.Username)
 	if route == nil {
 		return

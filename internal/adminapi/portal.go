@@ -8,8 +8,17 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portal"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
+
+func resolvePortalNASSecret(c echo.Context, configured string) (string, error) {
+	vault, err := secretvault.New(GetDB(c))
+	if err != nil {
+		return "", err
+	}
+	return secretvault.ResolveConfigured(c.Request().Context(), vault, configured, domain.SecretTypePortalNAS)
+}
 
 // Portal subsystem management API and the HTTP bridge for external login
 // pages. The login page itself lives outside ToughRADIUS; these endpoints
@@ -98,7 +107,11 @@ func CreatePortalNAS(c echo.Context) error {
 	}
 	if item.Status == "enabled" {
 		if svc := portal.GetActiveService(); svc != nil {
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr, Secret: item.Secret})
+			secret, err := resolvePortalNASSecret(c, item.Secret)
+			if err != nil {
+				return fail(c, http.StatusBadRequest, "INVALID_SECRET_REFERENCE", "Unable to resolve Portal NAS secret", err.Error())
+			}
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr, Secret: secret})
 		}
 	}
 	return ok(c, item)
@@ -144,7 +157,11 @@ func UpdatePortalNAS(c echo.Context) error {
 	}
 	if svc := portal.GetActiveService(); svc != nil {
 		if item.Status == "enabled" {
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr, Secret: item.Secret})
+			secret, err := resolvePortalNASSecret(c, item.Secret)
+			if err != nil {
+				return fail(c, http.StatusBadRequest, "INVALID_SECRET_REFERENCE", "Unable to resolve Portal NAS secret", err.Error())
+			}
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr, Secret: secret})
 		} else {
 			svc.Server.UnregisterNAS(item.Addr)
 		}

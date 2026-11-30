@@ -19,6 +19,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/radiusd"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 	"golang.org/x/sync/errgroup"
@@ -92,6 +93,18 @@ func main() {
 	}
 	defer application.Release()
 
+	// Resolve managed secrets before any JWT/Portal component captures them.
+	vault, err := secretvault.New(application.DB())
+	if err != nil {
+		log.Fatalf("initialize managed secret vault: %v", err)
+	}
+	webSecret, err := secretvault.ResolveConfigured(context.Background(), vault,
+		application.Config().Web.Secret, domain.SecretTypeWebJWT)
+	if err != nil {
+		log.Fatalf("resolve web JWT secret: %v", err)
+	}
+	application.Config().Web.Secret = webSecret
+
 	// Initialize web server and admin API with dependency injection
 	g.Go(func() error {
 		webserver.Init(application)
@@ -153,9 +166,14 @@ func main() {
 			log.Printf("load portal NAS devices failed: %v", err)
 		}
 		for _, nas := range portalNases {
+			secret, err := secretvault.ResolveConfigured(context.Background(), vault, nas.Secret, domain.SecretTypePortalNAS)
+			if err != nil {
+				log.Printf("resolve portal NAS %s secret failed: %v", nas.Name, err)
+				continue
+			}
 			if err := portalServer.RegisterNAS(&portal.NAS{
 				Addr:   net.JoinHostPort(nas.Addr, strconv.Itoa(nas.Port)),
-				Secret: nas.Secret,
+				Secret: secret,
 			}); err != nil {
 				log.Printf("register portal NAS %s failed: %v", nas.Name, err)
 			}

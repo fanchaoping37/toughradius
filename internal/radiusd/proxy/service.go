@@ -33,6 +33,11 @@ type Provider interface {
 	DB() *gorm.DB
 }
 
+// SecretResolver resolves a configured secret value. A value may be legacy
+// plaintext or a managed secret://TYPE/ref reference. The resolver is injected
+// so this package stays independent of the vault implementation.
+type SecretResolver func(ctx context.Context, configured, expectedType string) (string, error)
+
 // ErrEAPNotSupported reports that a request carries EAP-Message attributes,
 // which the proxy subsystem does not forward (v1 scope: PAP/CHAP/MSCHAPv2).
 var ErrEAPNotSupported = fmt.Errorf("proxy: eap requests are not forwarded")
@@ -56,6 +61,8 @@ type Service struct {
 	// configured with the service timeout and retry budget.
 	exchange func(ctx context.Context, packet *radius.Packet, addr string) (*radius.Packet, error)
 
+	resolveSecret SecretResolver
+
 	timeout time.Duration
 	retry   int
 }
@@ -76,6 +83,19 @@ func NewService(provider Provider, timeout time.Duration, retry int) *Service {
 		retry:     retry,
 	}
 	return s
+}
+
+// SetSecretResolver enables managed secret references for upstreams. It must
+// be set before the first route match; the cache is invalidated to force a
+// refresh with resolved credentials.
+func (s *Service) SetSecretResolver(resolver SecretResolver) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.resolveSecret = resolver
+	s.loadedAt = time.Time{}
+	s.mu.Unlock()
 }
 
 const cacheTTL = 30 * time.Second
@@ -114,7 +134,21 @@ func (s *Service) refresh() {
 
 	next := make(map[int64]*domain.RadiusUpstream, len(ups))
 	for _, u := range ups {
-		next[u.ID] = u
+		resolved := u
+		if s.resolveSecret != nil {
+			secret, err := s.resolveSecret(context.Background(), u.Secret, domain.SecretTypeUpstreamRADIUS)
+			if err != nil {
+				zap.L().Warn("proxy: resolve upstream secret failed",
+					zap.Int64("upstream_id", u.ID),
+					zap.String("name", u.Name),
+					zap.Error(err))
+				continue
+			}
+			copied := *u
+			copied.Secret = secret
+			resolved = &copied
+		}
+		next[u.ID] = resolved
 	}
 	s.upstreams = next
 	s.routes = routes

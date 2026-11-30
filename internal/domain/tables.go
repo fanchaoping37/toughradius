@@ -21,9 +21,12 @@ var Tables = []interface{}{
 	&RadiusRealmRoute{},
 	// Portal V2 protocol subsystem
 	&PortalNas{},
-	// Accounting record / RFC 5080 dedup cache / reconciliation markers
+	// Accounting record / RFC 5080 dedup caches / reconciliation markers
 	&RadiusAcctRecord{},
 	&RadiusAcctDedup{},
+	&RadiusAuthDedup{},
+	&CredentialSecret{},
+	&CredentialSecretAudit{},
 	&RadiusSessionReconcileMarker{},
 	// Billing and account assets
 	&BillingAccount{},
