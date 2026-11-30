@@ -156,7 +156,7 @@ sequenceDiagram
         A->>H: 按 Acct-Status-Type 分发
         Note over H: 1=Start 建在线会话<br/>3=Interim 刷新累计流量<br/>2=Stop 结算并写话单
         H->>DB: radius_online / radius_accounting
-        H->>B: 按会话增量计费（必需；当前正常路径待接线）
+        H->>B: 按会话增量计费（D3 已接线，待账单联调）
         A-->>NAS: Accounting-Response
     end
 ```
@@ -166,9 +166,9 @@ sequenceDiagram
 
 - **按会话增量计费是必需能力，不是可选开关**：Interim-Update / Stop 携带**累计**计数器，
   引擎以 `本次累计 − 上次累计` 的 delta 扣费，按 `Acct-Session-Id` 幂等，流量用 64 位合并值。
-  `billing.ChargeSession` 已实现并有单元测试，但**正常 Accounting 处理路径
-  （start/update/stop handler → `radius_acct.go`）尚未调用它**，当前仅死信重放调用；
-  状态为"引擎已实现、正常路径待接线"，属待开发项。详见基线第 6.3 节，本轮暂不开发。
+  `billing.ChargeSession` 与 `internal/radiusd/acct_charge.go` 已接入正常 Accounting 路径
+  （D3，Interim / Stop）；计费失败不置 `consumed=true`，由死信重放以相同幂等键重试。
+  状态为"已接线，待账单侧联调"，详见基线第 6.3 节。
 
 ### 4.3 代理转发 / 抄送 / 漫游 / 负载均衡
 
@@ -181,15 +181,16 @@ sequenceDiagram
 | 代理转发 | 上游 `role=proxy`，路由 `acct_mode=both/forward/local` | `auth_proxy_stage.go` / `acct_proxy.go` |
 | 抄送 | 上游 `role=replicate` | `replicateAuthRequest` / `acct_proxy.go` |
 
-运营商账号转换：`UserPrefix + 本地用户名 + UserSuffix` 重写用户名，`MappedPassword` 替换密码，
-出站**统一 PAP**，不使用 CHAP / MS-CHAPv2。**账号转换与接入方式解耦**：IPoE / PPPoE / EAP /
+运营商账号转换：`UserPrefix + 本地用户名 + UserSuffix` 重写用户名，`MappedPassword` 优先，
+出站前剥离 CHAP / MS-CHAP / State / EAP 属性与 Microsoft VSA，仅重建 **PAP** `User-Password`
+（D2，出站不使用 CHAP / MS-CHAPv2）。**账号转换与接入方式解耦**：IPoE / PPPoE / EAP /
 Portal Web 经 NAS 送来的认证均可命中 realm 路由，转换后送外部代拨网关 / 上游运营商 AAA。
 
-**给上游的强制下线（冻结策略，待开发）**：CoA / 踢线**也要给上游发一份**，按上游对接模式选择：
+**给上游的强制下线（D4 已接线，待设备联调）**：CoA / 踢线**也要给上游发一份**，按上游对接模式选择：
 上游用 CoA/DM → 发 `Disconnect-Request`（DM，3799）；上游只有 RADIUS → 发
-`Accounting-Request` with `Acct-Status-Type=Stop(2)`（1813）。当前代码只有 DM 路径
-（`proxy_relay.go` 的 `relayDisconnectUpstream`、PANABIT Stop 联动），按模式选择与 Stop 路径待开发；
-上游也可通过 3799 DAS 入站反向下发 CoA。详见基线第 9.3 节。
+`Accounting-Request` with `Acct-Status-Type=Stop(2)`（1813）。`radius_upstream.disconnect_mode`
+控制分发，`adminapi/proxy_relay.go` 与 PANABIT Stop 联动均已接线；连续重复 Stop 由 30 秒进程内去重抑制，
+跨重启持久化重投尚未纳入 `radius_coa_task`。上游也可通过 3799 DAS 入站反向下发 CoA。详见基线第 9.3 节。
 
 ### 4.4 CoA / 强制下线
 
@@ -208,12 +209,12 @@ sequenceDiagram
     NAS-->>CoA: ACK / NAK
     CoA-->>API: 结果
     API->>DB: 回写任务状态与 RTT
-    Note over API: 若是被代理会话，也要给上游发一份：<br/>按上游模式选 DM(3799) 或 Accounting-Stop(1813)<br/>当前仅 DM 路径，模式选择待开发
+    Note over API: 若是被代理会话，也要给上游发一份：<br/>按上游模式选 DM(3799) 或 Accounting-Stop(1813)<br/>D4 已接线，待设备联调
 ```
 
 任务先落库后发送，Identifier 固定，重启后可用同一 ID 重投；待补租约 fencing 与 UNKNOWN 状态。
 **上游下线用上游自己的 Secret，本地 NAS 下线用 NAS 自己的 Secret**，两者不得混用；
-按上游对接模式选择 DM / Accounting-Stop 为冻结需求、当前待开发（基线 9.3）。
+按上游对接模式选择 DM / Accounting-Stop 已接线（D4），跨重启持久化重投待补（基线 9.3）。
 
 ### 4.5 Portal Web 认证（华为/CMCC V2）
 
@@ -299,7 +300,7 @@ sequenceDiagram
     end
     A-->>N: Access-Accept/Reject (限速/VLAN/Class VSA)
     N->>A: Accounting-Request Start/Interim/Stop (1813)
-    A->>A: RFC 合规话单 + 按会话增量计费(必需, 正常路径待接线) + 去重
+    A->>A: RFC 合规话单 + 按会话增量计费(D3 已接线) + 去重
     A->>D: CoA / DM (3799) 或 RADIUS(认证/计费/Stop) 对接
     A->>N: CoA-Request / Disconnect (3799, 到期/踢线/改速)
 ```
@@ -309,14 +310,14 @@ sequenceDiagram
   `User-Name + User-Password`，**不使用 CHAP / MS-CHAPv2**；EAP 在本地终结后以 PAP 重构上游请求。
 - **认证**：需要运营商账号时用 `proxy_dispatch` 转换后转发（`radius_realm_route` 配置）。
 - **计费**：Start/Interim/Stop 落话单，`acct_mode` 决定本地/转发/两者；
-  按会话增量计费为**必需**能力（当前正常路径待接线，见 4.2）。
+  按会话增量计费为**必需**能力，正常路径已接线（D3，见 4.2）。
 - **控制与下线**：管理端或策略到期通过 `CoAService` 下发 CoA/DM（3799），任务先落库后发送；
-  **给上游的下线按对接模式选择 DM 或 Accounting-Stop**（冻结策略，当前待开发，见基线 9.3）。
+  **给上游的下线按对接模式选择 DM 或 Accounting-Stop**（D4 已接线，待设备联调，见基线 9.3）。
 - 对接属性清单、厂商差异（锐捷/Drcom/Panabit/电信/移动/联通/XuJing）见
   `docs/dial-gateway-integration.md`；代拨网关作为 RADIUS Client 时登记于 `net_nas`，
   作为上游 AAA 时登记于 `radius_upstream`。
 - 已补齐三类适配：① 上游请求侧 Filter-Id/VSA 注入与 DRCOM 属性裁剪（配置驱动，不硬编码运营商 IP）；
-  ② 上游拒绝原因按用户名缓存 5 分钟，只回显文案；③ PANABIT Stop 自动向上游 CoA 端口发 Disconnect。
+  ② 上游拒绝原因按用户名缓存 5 分钟，只回显文案；③ PANABIT Stop 按 `disconnect_mode` 向上游发 DM 或 Accounting-Stop。
 
 ### 4.8 支付、财务账本与运营对账
 
@@ -424,9 +425,10 @@ go run ./cmd/benchmark ...      # 压力测试
 前端依赖未安装，未执行 `npm run type-check`；真实设备互通、支付商户联调、压力测试与
 生产数据库迁移演练仍**未验收**。
 
-**2026-11-27 业务澄清轮**：本轮**仅更新文档、未改代码**，故不重复构建与测试。
-已冻结但尚未实现的能力——出站统一 PAP 收紧、按会话增量计费正常路径接线、
-给上游强制下线按模式选择 DM / Accounting-Stop——一律为**待开发**，不得计入已完成或已验证。
+**2026-11-27 业务澄清的当前归属**：7 条冻结语义继续有效；其中出站统一 PAP（D2）、
+按会话增量计费正常路径（D3）、给上游强制下线按模式选择 DM / Accounting-Stop（D4）
+已于 2026-11-30 接线并通过 `go build ./...`、`go test ./... -count=1` 与 Linux 交叉编译；
+真实设备 / 商户联调仍未验收，详见基线第 19 节。
 
 ---
 

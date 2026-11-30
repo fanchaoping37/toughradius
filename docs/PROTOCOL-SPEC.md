@@ -290,10 +290,13 @@ ToughRADIUS 现状：`internal/radiusd/message_authenticator.go` 提供 `disable
 > Java 参考手册 3.4「EAP 本地终止后做普通 PAP/CHAP 二次认证时，出站请求不带 EAP-Message」与本项目一致，
 > 但本项目进一步收紧为**出站仅 PAP**。
 
-**现状与偏差**：`internal/radiusd/proxy/client.go` 的 `buildUpstreamPacket` 目前只跳过
-`User-Password` / `Message-Authenticator` / `User-Name` 三类属性，**其余属性逐条原样复制**，
-包括 `CHAP-Password` 及 MS-CHAP 相关属性；凭据转换仅在检测到 PAP `User-Password` 时生效。
-即当前代码未按"统一 PAP"收紧 → 见偏差 D2（架构基线 7.2 已如实标注"待开发"）。
+**现状（D2 已接线，待设备联调）**：`internal/radiusd/proxy/client.go` 的 `buildUpstreamPacket`
+在构造出站 Access-Request 前调用 `pap.go::upstreamPAPPassword`：优先用 `MappedPassword`，
+其次读取入站 PAP `User-Password`；出站前剥离 `CHAP-Password(3)` / `CHAP-Challenge(60)` /
+`State(24)` / `EAP-Message(79)` 与 Microsoft VSA，仅重建 PAP `User-Password`。
+EAP 入站返回 `ErrEAPNotSupported`，仅有 CHAP / MS-CHAP 且无 `MappedPassword` 时
+返回 `ErrUpstreamPAPRequired`（fail-closed）；无凭据请求（如 MAC-only）允许转发但不注入密码。
+`role=replicate` 审计镜像仍逐属性复制，不属于认证出站。详见偏差 D2 与架构基线 7.2。
 
 ### 4.4 Proxy / Realm / 上游二次认证
 
@@ -353,9 +356,13 @@ ToughRADIUS 现状：
 - 会话对账（`internal/billing/reconciliation.go`）：Stop-Missing、`DetectOutOfOrder`、
   `HandleNASReboot`（依据 Accounting-On 事件时间）、`RestoreDeadLetters`；
   5 分钟周期 Worker + 运营 API（架构基线 6.2）。
-- **按会话增量计费为必需能力（澄清 3，架构基线 6.3）**：`internal/billing/engine.go` 的
-  `ChargeSession` 按累计计数器的 delta 扣费、幂等、赠品优先、乐观锁，引擎已有单测；
-  但**正常 Accounting 路径尚未接线**，目前仅 `RestoreDeadLetters` 调用 → 见偏差 D3。
+- **按会话增量计费为必需能力（澄清 3，架构基线 6.3；D3 已接线）**：
+  `internal/billing/engine.go` 的 `ChargeSession` 按累计计数器的 delta 扣费、幂等、赠品优先、乐观锁；
+  `internal/radiusd/acct_charge.go` 已在正常 Accounting 路径的异步 task（handler 成功之后）接线：
+  Interim-Update / Stop 按累计 `Acct-Session-Time` 与 Gigawords 合并后的 64 位流量调用 `ChargeSession`，
+  Start / Accounting-On / Off 跳过；无账户或无有效订阅返回 `ErrNoBillableTarget` 不产生死信；
+  扣费失败不置 `consumed=true`，由 `RestoreDeadLetters` 以相同幂等键重放。`ResolveChargeTarget`
+  为正常路径与死信重放共用。账单侧联调与并发压测待验证 → 见偏差 D3。
 
 **已知偏差**：`closeMissingStop` 会写一条 synthetic Stop 标记并把 `radius_accounting` 行 finalize 为 Stop，
 即**本项目当前会合成 Stop**，与本节第 8 条规范及 Java 参考手册 3.5 冲突 → 见偏差 D1。
@@ -380,9 +387,14 @@ ToughRADIUS 现状：
   `internal/radiusd/dynauth_server.go`：3799 入站 DAS，按来源 IP 匹配上游 Secret 校验 MA 后中继到 NAS（默认关闭）。
 - `internal/adminapi/proxy_relay.go` 的 `relayDisconnectUpstream`：管理端踢线时按转换后用户名向上游发 Disconnect；
   `internal/radiusd/acct_proxy.go`：PANABIT Stop 向上游 CoA 端口发 Disconnect。
-- **冻结策略（澄清 4，架构基线 9.3）**：给上游的强制下线必须按上游对接模式选择
-  ——上游支持 CoA/DM → 发 **Disconnect-Request**；上游只支持 RADIUS（无 3799）→ 发
-  **Accounting-Request with Acct-Status-Type=Stop(2)**。当前仅有 DM 路径，**模式选择与 Stop 路径未实现** → 见偏差 D4。
+- **冻结策略（澄清 4，架构基线 9.3；D4 已接线）**：给上游的强制下线按上游对接模式选择
+  ——`radius_upstream.disconnect_mode=coa`（默认）→ 发 **Disconnect-Request**；
+  `=radius` → 发 **Accounting-Request with Acct-Status-Type=Stop(2)** 到上游 `acct_port`。
+  `proxy/upstream_disconnect.go` 构造带 RFC 2866 keyed Authenticator 的 Stop，携带转换后用户名、
+  `Acct-Session-Id/Time`、64 位流量与 `Acct-Terminate-Cause=AdminReset(6)`；不携带 PAP / CHAP 凭据，
+  也不添加 MA（无 EAP 时 RFC 3579 不要求，且先算 MA 会破坏 keyed Authenticator）。
+  `adminapi/proxy_relay.go` 与 PANABIT Stop 联动均按模式分发，连续重复 Stop 由 30 秒进程内去重抑制；
+  **跨重启持久化重投尚未纳入 `radius_coa_task`**，真实互通待验证 → 见偏差 D4。
 - 冻结语义：上游 Secret 不得用于 NAS 出站动态授权；上游 Disconnect 要真正下线，
   必须用该会话 NAS 自己的 Secret。handoff 后结果未知不得自动重发 Disconnect。
 
@@ -552,14 +564,15 @@ FreeRADIUS 使用模块化阶段与 request/reply/control 属性列表组织处�
 ## 8. 已知偏差与待对齐清单（开发前必读）
 
 本表把"规范应然 / 冻结约束"与"代码实然"的差距显式登记，供后续开发排期。
-**本轮仅登记，不改代码**。状态与验收口径以架构基线第 18/19 节为准。
+**D2 / D3 / D4 已于 2026-11-30 接线（代码基准 `3f3020a`），仍待设备 / 账单侧联调；
+D1、D5–D9 状态不变。** 状态与验收口径以架构基线第 18/19 节为准。
 
 | 编号 | 偏差 | 规范 / 冻结依据 | 代码现状（PROJECT-GO） | 建议处理 | 基线章节 |
 |---|---|---|---|---|---|
 | D1 | 对账会**合成 Stop** | Java 参考手册 3.5、本文 4.5：缺失 Stop 只标 STOP_MISSING / 离线候选，真实 Stop 才关闭 Session | `internal/billing/reconciliation.go` 的 `closeMissingStop` 写 synthetic Stop 标记并把 `radius_accounting` finalize 为 Stop | 明确区分"对账标记"与"NAS 真实计费事实"；保留原流量值但不得把补偿记录冒充真实 Stop；重新定义会话关闭条件 | 6.2 / 6.3 |
-| D2 | 出站未收紧为 PAP | 澄清 2：本项目 → 上游 / 代拨 / 运营商 AAA 统一 PAP，不用 CHAP / MSCHAPv2 | `proxy/client.go` 的 `buildUpstreamPacket` 逐属性复制，仅跳过 User-Password / MA / User-Name；CHAP / MS-CHAP 属性原样转发 | 出站前剥离所有挑战式凭据属性，仅重建 PAP User-Password；非 PAP 入站请求按策略拒绝或明确不支持 | 2.1 / 5.2 / 7.2 / 11.2 |
-| D3 | 会话增量计费未接线 | 澄清 3：Accounting 按会话增量计费**必需** | `billing/engine.go` 的 `ChargeSession` 引擎已实现且有单测，但正常 Accounting 路径（start / update / stop handler → `radius_acct.go`）未调用，仅 `RestoreDeadLetters` 使用 | 在 Interim / Stop 处理链按 delta 调用 `ChargeSession`，复用幂等键，补齐正常路径测试 | 6.3 / 8.1 |
-| D4 | 上游下线模式选择未实现 | 澄清 4：上游用 CoA → 发 DM；上游仅 RADIUS → 发 Accounting-Stop(2) | 仅 `adminapi/proxy_relay.go` 的 DM 路径与 PANABIT Stop 的 DM 联动；无 `disconnect_mode` 配置与 Stop 路径 | 在 `radius_upstream` / 路由增加对接模式，按模式分发；失败只记日志/指标，不阻断本地计费 | 9.3 / 11.2 |
+| D2 | 出站未收紧为 PAP | 澄清 2：本项目 → 上游 / 代拨 / 运营商 AAA 统一 PAP，不用 CHAP / MSCHAPv2 | **已接线，待设备联调（2026-11-30）**：`proxy/pap.go` 在出站前解析凭据，剥离 CHAP-Password(3) / CHAP-Challenge(60) / State(24) / EAP-Message(79) 与 Microsoft VSA，仅重建 PAP `User-Password`；EAP 或无映射 CHAP fail-closed | 真实运营商 AAA 抓包验证；确认无挑战式属性残留 | 2.1 / 5.2 / 7.2 / 11.2 |
+| D3 | 会话增量计费未接线 | 澄清 3：Accounting 按会话增量计费**必需** | **已接线，待账单联调（2026-11-30）**：`acct_charge.go` 在正常 Accounting 路径 Interim / Stop 调用 `ChargeSession`；累计值持久化、幂等键复用、失败不置 consumed 由死信重放；单测覆盖 100s→200s 增量、重放不重复扣费与 Stop 补齐 | 账单侧金额核对与并发压测 | 6.3 / 8.1 |
+| D4 | 上游下线模式选择未实现 | 澄清 4：上游用 CoA → 发 DM；上游仅 RADIUS → 发 Accounting-Stop(2) | **已接线，待设备联调（2026-11-30）**：`radius_upstream.disconnect_mode` + 管理 API / 前端字段；`proxy/upstream_disconnect.go` 构造 RFC 2866 keyed Authenticator 的 Accounting-Stop；`adminapi/proxy_relay.go` 与 PANABIT 按模式分发，30 秒进程内去重 | 跨重启持久化重投纳入 `radius_coa_task`；运营商 AAA 实测 NAK / 超时语义 | 9.3 / 11.2 |
 | D5 | MA 默认非 fail-closed | 本文 3.5：不支持 / 未确认组合 fail closed | `message_authenticator.go` 默认 `warn` | 生产默认 `enforce`；EAP / DAS / 代理响应逐路径核验 MA 必填策略 | 4.2 |
 | D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | 计费侧 `DedupKey` 去重；认证侧精确响应缓存、Proxy-State 回送、独立 Outbox 与崩溃窗口未验证；会话状态多为进程内 | 补重复请求检测与响应材料持久化；多实例引入共享状态时不得序列化本机 UDP 资源 | 5.1 / 6.1 / 7.2 |
 | D7 | Portal 头长度 / Profile 未锁定 | 本文 5.1 / 5.2：16 字节头 + Profile 扩展 vs 本项目 32 字节头，字段布局不得互推 | `internal/portal/protocol.go` 固定 32 字节头；无 Profile 版本化配置 | 按 Vendor/Model/Version 引入 Profile；新设备必须有抓包样本与 Authenticator 输入顺序证据 | 10.2 / 10.3 |

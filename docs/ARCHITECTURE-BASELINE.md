@@ -1,10 +1,10 @@
 # ToughRADIUS 架构与开发基线
 
 > **当前唯一有效的架构与开发状态文档**
-> 更新日期：2026-11-27
+> 更新日期：2026-11-30
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`ab2175ba77bedf153d4f032064ce57a6fd1b1eea`（商业化闭环：支付验签、双分录/退款、会话对账、代拨适配、缓存/归档接线）
+> 基准提交：`3f3020a7ed36b255de818f3e14349fd102ef45aa`（D2 出站统一 PAP、D3 正常路径增量计费、D4 上游下线模式选择）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -12,10 +12,11 @@
 > 协议层另见唯一有效手册 [`docs/PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md)：与本文并列、维度不同，
 > 本文管架构状态与验收口径，协议手册管线上规范、业务流程与已知偏差。
 >
-> **2026-11-27 追加（本轮性质）**：本轮为**业务规则澄清的文档更新**（7 条冻结语义），
-> **未改动任何代码**，代码基准提交仍为 `ab2175ba77bedf153d4f032064ce57a6fd1b1eea`。
-> 凡冻结约束与当前代码现状不一致的，均在对应章节并列写明"冻结约束 / 代码现状 / 待开发"，
-> 按第 1.3 节"禁止夸大"处理，不把需求写成已实现。本轮明确**暂不开发**。
+> **2026-11-30 追加（本轮性质）**：本轮按 `docs/PROTOCOL-SPEC.md` 第 8 节偏差表推进
+> **D2 / D3 / D4** 三项开发（代码基准 `3f3020a…`）：① 出站代理统一 PAP；
+> ② 正常 Accounting 路径按会话增量计费接线；③ 上游强制下线按 `disconnect_mode`
+> 选择 DM 或 Accounting-Stop。三项均已落地、有单元测试并通过构建；
+> **尚未做真实设备 / 商户联调**，按第 1.3 节仍标"待验证"。2026-11-27 的 7 条业务冻结语义继续有效。
 
 ---
 
@@ -241,7 +242,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
   出站 `本项目 → 上游 RADIUS / 代拨网关 / 运营商 AAA` **冻结为统一 PAP**，不使用 CHAP / MS-CHAPv2。
   **接入方式无关**：IPoE、PPPoE、EAP、Portal 送来的认证一律进同一 9 阶段管线，均可在
   `proxy_dispatch` 做账号转换转发（EAP 在本地终结后以 PAP 重构上游请求，不做有状态 EAP 中继）。
-  代码现状与约束的差异见第 7.2 节，本轮暂不开发。
+  出站收紧已于本轮实现（`internal/radiusd/proxy/pap.go`，见 7.2），仍待设备联调。
 
 ---
 
@@ -275,11 +276,14 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 结合 `BillingSessionUsage` 与 `BillingAssetFlow` 防重复扣费；流量使用 Gigawords 合并后的 64 位值。
 这是商业化计费的**必需能力，不是可选开关**，验收时必须逐会话核对扣费金额与累计用量。
 
-**代码现状（如实标注，禁止夸大）**：`billing.Engine.ChargeSession` 已实现 delta 计费、累计用量持久化、
-会话级幂等（`internal/billing/engine.go`）并有单元测试；但**正常 Accounting 处理路径
-（`handlers/start_handler.go` / `update_handler.go` / `stop_handler.go` → `radius_acct.go`）尚未调用它**，
-当前仅 `RestoreDeadLetters`（死信重放）调用。因此状态为 **"引擎已实现、正常路径待接线"**，
-不得写成"已实现闭环"。本轮**暂不开发**，登记为待开发项（见第 8.2 / 18 节）。
+**代码现状（D3，2026-11-30）**：`billing.Engine.ChargeSession` 实现 delta 计费、累计用量持久化与会话级幂等；
+`internal/radiusd/acct_charge.go` 已在正常 Accounting 路径（`radius_acct.go` 异步 task，handler 成功之后）接线：
+Interim-Update / Stop 按累计 `Acct-Session-Time` 与 Gigawords 合并后的 64 位流量调用 `ChargeSession`；
+Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillableTarget`，不视为失败、不产生死信；
+扣费失败则不标记 `consumed=true`，交由 `RestoreDeadLetters` 以相同幂等键重放。
+`ResolveChargeTarget` 由正常路径与死信重放共用，避免同一会话选到不同套餐。
+已通过单测（100s→200s 累计增量、乱序重放不重复扣费、Stop 补齐），
+**账单/设备侧联调与并发压测待验证**，不得据此宣称生产就绪。
 
 ---
 
@@ -301,10 +305,10 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | 抄送（replicate） | 管线执行后把原始 Access-Request / Accounting-Request 逐属性复制、用该上游 Secret 重签，异步发往所有 `role=replicate` 上游；不等待响应、不参与认证决策（**详见 7.3**） | 已接线（旁路） |
 | 负载均衡 | realm=`*` 兜底路由 + round_robin / weight 池，横向分发到后端 RADIUS 节点 | 已接线 |
 | 代理转发 | `proxy_dispatch` 阶段命中路由即转发，Accept/Reject 原样回 NAS（重签密钥与 MA） | 已接线 |
-| 凭据转换（冻结：出站统一 PAP） | `UserPrefix+本地名+UserSuffix` 重写用户名、`MappedPassword` 设置 `User-Password`；**不使用 CHAP / MS-CHAPv2** | **部分实现**：PAP 路径已接线；非 PAP 请求仍按原属性复制转发，未按约束收紧（见下注） |
+| 凭据转换（冻结：出站统一 PAP） | `UserPrefix+本地名+UserSuffix` 重写用户名；出站前剥离 CHAP-Password(3) / CHAP-Challenge(60) / State(24) / EAP-Message(79) 与全部 Microsoft VSA，仅重建 PAP `User-Password`（优先 `MappedPassword`） | 已接线（D2，待设备联调；见下注） |
 | 漫游 | `user@realm` 按域匹配（大小写不敏感）到对应上游池 | 已接线 |
 | 接入方式无关的账号转换（澄清 7） | IPoE / PPPoE / EAP / Portal Web 经 NAS 送来的认证均可命中 realm 路由，转换后送外部代拨网关 / 上游运营商 AAA | 已接线（EAP 本地终结后以 PAP 重构上游请求） |
-| 上游强制下线（按对接模式选择，澄清 4） | 冻结策略：上游用 CoA/DM → 发 Disconnect-Request（DM）；上游只有 RADIUS → 发 Accounting-Request Stop | **待开发**：当前仅 DM 路径，未按上游模式选择、无 Stop 路径（见 9.3） |
+| 上游强制下线（按对接模式选择，澄清 4） | `radius_upstream.disconnect_mode=coa` → Disconnect-Request(3799)；`=radius` → Accounting-Stop(2) 到 `acct_port`；用户名按 realm 转换 | 已接线（D4，待设备联调；见 9.3） |
 | RADIUS 协议方式中继 | RFC 5176 DAS 入站（3799）校验密钥与 MA 后中继到 NAS | 已接线（默认关闭） |
 | 代拨请求侧属性注入 | Filter-Id 默认 `__PAIPPXY__`（PANABIT）/ `__DIALPROXY__`（XuJing）、DRCOM 属性裁剪、原始 VSA 十六进制注入 | 已接线（配置驱动，未硬编码运营商私有 IP） |
 | 上游拒绝原因缓存 | 按用户名缓存 5 分钟，仅回显 Reply-Message，不改变认证结果 | 已接线（进程内，多实例不共享） |
@@ -313,12 +317,12 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 
 上游/路由表 30 秒 TTL 缓存；心跳依赖 `radius.Client` 重传与超时，无主动健康检查。
 
-> **PAP 约束与代码现状（澄清 2，禁止夸大）**：`buildUpstreamPacket` 仅在原包携带 `User-Password`
-> 时改写凭据；复制属性时只跳过 `User-Password` / `Message-Authenticator` / `User-Name`，
-> 因此 CHAP-Password、MS-CHAP 等属性目前仍会被**原样复制转发**。`proxy_dispatch` 已跳过 EAP 请求，
-> 但未对 CHAP / MS-CHAPv2 请求做"拒绝进入上游转发 / 强制 PAP"的收紧。本轮**暂不开发**，
-> 登记为待开发项：转发前必须校验出站凭据为 PAP，非 PAP 请求 fail-closed（落本地或拒绝），
-> 不得把挑战式属性透传到运营商 AAA。
+> **PAP 约束落地说明（澄清 2 / D2）**：`internal/radiusd/proxy/pap.go` 在报文构造前解析出站凭据：
+> EAP → `ErrEAPNotSupported`；仅有 CHAP / MS-CHAP 且未配置 `MappedPassword` → `ErrUpstreamPAPRequired`
+> （fail-closed，由 `proxy_dispatch` 合成 Reject）；配置了 `MappedPassword` → 剥离挑战式属性后以
+> 运营商账号 + PAP 密码出站；无凭据请求（如 MAC-only）允许转发但不注入密码。
+> `role=replicate` 抄送副本仍逐属性复制，不受此约束（审计镜像，非认证转发）。
+> 已通过代理包单测，**真实运营商 AAA 互通待验证**。
 
 ### 7.3 一次 Access-Request 中的异步抄送副本（`role=replicate`）具体做什么（澄清 1）
 
@@ -342,9 +346,9 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 ### 8.1 已实现（`internal/billing`）
 
 - 多资产账户：`CashFen / TimeSeconds / GiftTimeSeconds / BytesQuota / GiftBytes / FrozenFen` + `Version` 乐观锁。
-- 扣费：赠品优先、5 次乐观锁重试、`IdempotentKey` 唯一键幂等；`ChargeSession` 已实现
-  **按会话累计增量（delta）计费**并有单元测试，但**正常 Accounting 路径尚未接线**（见第 6.3 节，
-  该项为商业化**必需**能力，状态为待开发，不得写成已闭环）。
+- 扣费：赠品优先、5 次乐观锁重试、`IdempotentKey` 唯一键幂等；`ChargeSession` 实现
+  **按会话累计增量（delta）计费**，并已在正常 Accounting 路径接线（Interim-Update / Stop，见第 6.3 节 D3）；
+  该项为商业化**必需**能力，单测已覆盖增量、重放幂等与 Stop 补齐，待真实设备 / 账单侧联调。
 - 规则：包月 `monthly`、包天 `daily`、时长 `time`、流量 `traffic`、阶梯 `tiered`、封顶 `capped`、组合 `combo`；
   支持优惠时段与累计阶梯（左闭右开、末档延用）。
 - 订单 / 支付回调 / 充值卡兑换 / 账单：`BillingOrder`、`BillingPayment`、`BillingCard`、`BillingCardBatch`。
@@ -357,9 +361,8 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 
 ### 8.2 未完成
 
-- **按会话增量计费的正常 Accounting 路径接线（澄清 3，商业化必需）**：`ChargeSession` 引擎已具备，
-  需在 Interim-Update / Stop handler 与 `radius_acct.go` 之间接入并按会话累计值扣费；
-  当前仅死信重放调用。本轮**暂不开发**，详见第 6.3 节。
+- ~~按会话增量计费的正常 Accounting 路径接线（澄清 3，商业化必需）~~：**D3 已完成**（见 6.3）：
+  正常路径已接线并通过单测，待真实设备与账单联调。
 - 预付/后付账期结算、发票、欠费停机策略的自动执行（当前账务可扣费但未有完整信用控制周期）。
 - ACADEMIC_TERM 学期周期需学校日历配置，不臆造起止时间。
 - 真实商户凭证与渠道回调联调；多实例 Redis 共享缓存已可配置，但渠道侧生产证书/密钥需部署时注入。
@@ -385,7 +388,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 - 属性白名单未建立；不接受任意厂商 VSA 透传变更。
 - handoff 后结果未知不得自动重发 Disconnect（Java 基线已实现此约束，Go 侧待补）。
 
-### 9.3 给上游的强制下线：按上游对接模式选择（澄清 4，冻结策略 + 待开发）
+### 9.3 给上游的强制下线：按上游对接模式选择（澄清 4；D4 已接线，待联调）
 
 **冻结需求**：CoA / 强制下线**不只是对本地 NAS 下发**，还必须**给上游发一份**。
 发什么由**上游使用的对接模式**决定：
@@ -403,13 +406,16 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 - 复用 `radius_coa_task` 落库后发送、固定 Identifier 重投；Stop 模式同样要幂等，
   避免重复 Stop 触发上游重复结算。
 
-**代码现状（禁止夸大）**：
-- 已有 `adminapi/proxy_relay.go:relayDisconnectUpstream`：管理端踢被代理会话时向上游 `coa_port`
-  发 `Disconnect-Request`（DM），best-effort，失败只记日志，不影响本地下线结果。
-- 已有 PANABIT Stop 联动：Stop 计费向选中上游 CoA 端口发 Disconnect。
-- **尚未实现**：按上游对接模式在 DM 与 Accounting-Stop 之间选择；没有 Stop 模式路径；
-  上游下线未纳入 `radius_coa_task` 的持久化与重投。
-- 本轮**暂不开发**，登记为待开发项（见第 18 节状态矩阵）。
+**代码现状（D4，2026-11-30）**：
+- `radius_upstream.disconnect_mode`（`coa` 默认 / `radius`）+ 管理 API CRUD、前端字段已落地；
+  `proxy.NormalizeDisconnectMode` 统一判定，未知值回退 `coa`，配置写入时 `oneof=coa radius` 校验。
+- `adminapi/proxy_relay.go:relayDisconnectUpstream` 按模式分发：`coa` 沿用 RFC 5176 Disconnect；
+  `radius` 经 `proxy.BuildUpstreamAcctStop` 构造带 RFC 2866 keyed Authenticator 的 Accounting-Stop，
+  发往上游 `acct_port`，携带转换后用户名、Acct-Session-Id/Time、流量、Terminate-Cause(6)。
+- PANABIT Stop 联动同样按模式选择 DM / Accounting-Stop。
+- 连续重复 Stop 由 30 秒进程内去重键抑制；**跨重启的持久化重投尚未纳入 `radius_coa_task`**，
+  上游真实互通与 NAK/超时语义待验证。Accounting-Stop 不携带 Message-Authenticator
+  （无 EAP 时 RFC 3579 不要求，且与 keyed Authenticator 存在循环依赖）。
 
 ---
 
@@ -498,13 +504,13 @@ ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / 心跳；REQ_CHALLENGE / REQ_AUTH / REQ_
 |---|---|---|---|
 | 接入侧认证受理 | NAS → 本项目 1812（**全接入类型**） | NAS / 代拨网关作为 RADIUS Client，标准 9 阶段管线；账号转换走 `proxy_dispatch` | 已接线，待设备联调 |
 | 计费受理 | NAS → 本项目 1813 | Start/Interim/Stop、RFC 合规、去重、话单；`acct_mode` 控制转发 | 已接线，待设备联调 |
-| 转发上游运营商 AAA | 本项目 → 外部代拨网关 1812/1813 | realm 路由 + **PAP** 凭据转换 + Filter-Id/VSA 注入 | 已接线（PAP 收紧待开发，见 7.2） |
+| 转发上游运营商 AAA | 本项目 → 外部代拨网关 1812/1813 | realm 路由 + **出站仅 PAP**（剥离 CHAP/MS-CHAP/EAP）+ Filter-Id/VSA 注入 | 已接线（D2，待设备联调） |
 | CoA/DM 下发 | 本项目 → 代拨网关 3799 | `CoAService` + `radius_coa_task` 落库重投 | 已接线 |
+| 上游强制下线 | 本项目 → 上游 3799 或 1813 | `disconnect_mode=coa` → DM；`=radius` → Accounting-Stop(2) | 已接线（D4，待设备联调） |
 | 反向 DAS | 网关/上游 → 本项目 3799 | `dynauth_server.go` 校验后中继到 NAS | 已接线（默认关闭） |
 | 上游请求侧 VSA 注入 | 本项目 → 运营商 AAA | `Filter-Id` 厂商默认值、DRCOM 属性裁剪、`dial_vendor_attrs_json` 原始 VSA 字节注入；锐捷 4881/156 等私有值由路由配置提供，不硬编码 | 已接线，待设备联调 |
 | 运营商拒绝原因短时缓存 | 本项目内部 | 按用户名缓存上游 Reply-Message 5 分钟，仅影响回显文案 | 已接线（进程内，多实例不共享） |
-| PANABIT Stop 自动 Disconnect | 本项目 → 上游 3799 | Stop 计费复用选中上游，向其 CoA 端口发 Disconnect | 已接线，待设备联调 |
-| **上游强制下线按模式选择** | 本项目 → 上游 3799 或 1813 | 冻结策略见 9.3（DM / Accounting-Stop） | **待开发**（本轮暂不开发） |
+| PANABIT Stop 联动 | 本项目 → 上游 3799 或 1813 | Stop 计费复用选中上游，按 `disconnect_mode` 发 DM 或 Accounting-Stop | 已接线（D4，待设备联调） |
 | **全接入类型统一转发** | 本项目内部 | 与接入方式无关的 realm 路由与账号转换 | 已接线（澄清 7） |
 
 **已删除**：`internal/pppoe`（Discovery/LCP/AF_PACKET）——属于独立代拨网关，不在本系统范围。
@@ -573,6 +579,9 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 二开环境变量（代理/Portal/引流/开放 API/支付/缓存/分析）已完整写入 `.env.example`。
 显式启用 Redis 或 ClickHouse 但连接失败时启动失败关闭，避免静默降级为单机状态。
 
+`radius_upstream.disconnect_mode`（`coa` / `radius`，默认 `coa`）是**数据库字段而非环境变量**：
+决定管理端踢被代理会话时给上游发 Disconnect-Request 还是 Accounting-Stop（见 9.3）。
+
 ---
 
 ## 16. FreeRADIUS 3.2.x 功能对照
@@ -615,19 +624,19 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 ---
 
-## 18. 当前状态矩阵（2026-11-27，基准 ab2175b）
+## 18. 当前状态矩阵（2026-11-30，基准 3f3020a）
 
 | 功能域 | 状态 | 已有实现 | 缺失 / 待验证 |
 |---|---|---|---|
-| RADIUS Access | 已实现，待验收 | 9 阶段管线、PAP/CHAP、策略、限流、MA；**全接入类型统一入站**（澄清 7） | 设备互通、属性矩阵、并发压测；**出站上游统一 PAP 收紧**（澄清 2，非 PAP 属性目前仍透传） |
-| Accounting / Session | 已实现，待设备联调 | Start/Interim/Stop、RFC 合规、去重、话单、Stop-Missing/乱序/NAS 重启/死信对账 | 报表导出、多实例并发验收；**按会话增量计费正常路径接线（澄清 3，商业化必需，见 6.3）** |
-| 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、凭据转换、DAS 中继；replicate 异步旁路语义明确（7.3） | 主动健康检查、EAP 代理、多实例会话；**上游下线按模式选择 DM/Stop（9.3）**、出站 PAP 收紧 |
+| RADIUS Access | 已实现，待验收 | 9 阶段管线、PAP/CHAP、策略、限流、MA；**全接入类型统一入站**（澄清 7）；出站代理统一 PAP 收紧（D2） | 设备互通、属性矩阵、并发压测；出站 PAP 待运营商 AAA 互通验证 |
+| Accounting / Session | 已实现，待设备联调 | Start/Interim/Stop、RFC 合规、去重、话单、Stop-Missing/乱序/NAS 重启/死信对账；**按会话增量计费正常路径已接线（D3）** | 报表导出、多实例并发验收、账单侧联调 |
+| 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、**出站仅 PAP** 凭据转换、DAS 中继；replicate 异步旁路语义明确（7.3）；**上游下线按模式选择 DM/Stop（D4）** | 主动健康检查、EAP 代理、多实例会话；设备联调 |
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS/PWD | SIM/AKA/FAST/TEAP、OTP、真实客户端互通 |
-| 计费 / 账务 | 部分实现 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎已实现 | 账期结算、发票、欠费自动停机策略；**按会话增量计费正常 Accounting 路径接线（6.3，必需）** |
-| CoA / Disconnect | 部分实现 | RFC 5176、任务持久化、固定 ID 重投、DAS 入站；管理端踢被代理会话时向上游发 DM | 租约 fencing、UNKNOWN 状态、审计导出、白名单；**给上游按对接模式选择 DM / Accounting-Stop（9.3）** |
+| 计费 / 账务 | 部分实现 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎及正常 Accounting 路径已接线（D3） | 账期结算、发票、欠费自动停机策略；账单侧联调与并发压测 |
+| CoA / Disconnect | 部分实现 | RFC 5176、任务持久化、固定 ID 重投、DAS 入站；管理端踢被代理会话可按上游模式发 DM 或 Accounting-Stop（D4） | 租约 fencing、UNKNOWN 状态、审计导出、白名单；跨重启持久化重投与设备联调 |
 | Portal V2 | 部分实现 | UDP 协议侧、**50100 监听 / NAS 2000 发送方向明确**（澄清 5）、auth_ticket、HTTP bridge | V3/H3C、MAC-Trigger、设备互通、多实例状态；登录页 URL 由 NAS 配置、本项目不托管（澄清 6） |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅为协议参考实现，默认关闭 | 不纳入商业化交付面；Portal Web 登录页 URL 在 NAS 上配置（11.1），本轮不删代码 |
-| 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 网关/NAS 认证计费受理、**全接入类型（IPoE/PPPoE/EAP/Portal）统一账号转换转发**（澄清 7）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 联动 | 真实设备抓包联调、CTCC/CMCC/CUCC 固定 IP 模板、DNS 抄送、**上游下线 DM/Stop 模式选择**、出站 PAP 收紧；契约见 `docs/dial-gateway-integration.md` |
+| 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 网关/NAS 认证计费受理、**全接入类型（IPoE/PPPoE/EAP/Portal）统一账号转换转发**（澄清 7）、**出站仅 PAP**（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、CTCC/CMCC/CUCC 固定 IP 模板、DNS 抄送、跨重启上游 Stop 重投；契约见 `docs/dial-gateway-integration.md` |
 | ~~PPPoE 拨号实现~~ | **已移出本系统** | 独立代拨聚合网关项目负责 | 本系统不实现 Discovery/LCP/AF_PACKET；`internal/pppoe` 已删除 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动 | 真实商户凭证与渠道回调联调 |
 | Redis / ClickHouse | 已接线，待部署验证 | Store 接口 + Redis 支付幂等快路径、MergeTree 话单归档、显式启用失败关闭 | DSN 注入、故障演练、多实例共享验收 |
@@ -642,20 +651,22 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 任何能力只有在**代码、数据库、权限、安全、审计、文档与必要验证**均有证据后才能标记"完成"。
 静态源码、接口契约、数据库表、监听端口或设计文档都不能单独证明业务闭环或生产就绪。
 
-**本轮验证结果**：
+**本轮验证结果（代码基准 `3f3020a`，2026-11-30 复验）**：
 
-1. `go build ./...` 与 `GOOS=linux GOARCH=amd64 go build ./...` 均通过。
-2. `go test ./... -count=1` **全量通过**（含 config、EAP SQLite、billing、radiusd 等包）。
+1. `go build ./...` 通过；`GOOS=linux GOARCH=amd64 go build ./...` 通过。
+2. `go test ./... -count=1` **全量通过**（含 config、EAP SQLite、billing、radiusd、proxy、adminapi 等包）；
+   D2 出站 PAP、D3 增量计费、D4 上游下线模式相关单测均已纳入并通过。
    此前 Windows 路径断言与 `path.IsAbs` 问题已修复：配置路径保持 workdir 的分隔符约定，
    配置中的 `/etc/...` 在 Windows 也识别为绝对路径；SQLite 使用 `filepath.IsAbs/Join`。
 3. 前端 `web/` 依赖未安装（无 `node_modules`），本轮未运行 `npm run type-check`；
-   新增 `finance.tsx` 与域路由字段需在依赖安装后完成前端构建验证。
+   `proxy.tsx` 的 `disconnect_mode` 字段与既有 `finance.tsx` 需依赖安装后完成构建验证。
 4. `coverage.out` 为陈旧产物，不可当全项目覆盖率。
+5. **未验收边界**：真实 NAS / 运营商 AAA 抓包互通、支付商户回调、压力测试、生产数据库迁移演练，
+   以及上游 Stop 跨重启持久化重投；按第 1.3 节不得把"单测通过"写成"生产就绪"。
 
-**本轮（2026-11-27 业务澄清）验证边界**：本轮**仅更新文档、未改动任何代码**，故不重复执行构建与
-测试；上述 1–4 条仍为最近一次代码验证结果（代码基准 `ab2175b`）。本轮冻结但尚未实现的需求
-（出站统一 PAP 收紧、按会话增量计费正常路径接线、上游下线按模式选择 DM / Accounting-Stop）
-一律为**待开发**，不得计入"已验证"或"已完成"。
+**2026-11-27 业务澄清的当前归属**：7 条冻结语义继续有效；其中 ② 出站 PAP、③ 增量计费、
+④ 上游下线模式选择已于本轮落地并有自动化验证，详见第 6.3 / 7.2 / 9.3 / 18 节；
+其余语义（replicate 旁路、Portal 方向、NAS 引流归属、全接入类型转发）保持原状态。
 
 ---
 
@@ -669,3 +680,4 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 2026-11-27 | `ab2175ba77bedf153d4f032064ce57a6fd1b1eea` | **商业化闭环**：微信/支付宝/一卡通渠道验签接线；双分录账本与退款冲正；Stop-Missing/乱序/NAS 重启/死信对账与周期 Worker；代拨 VSA 注入、拒绝原因缓存、PANABIT Stop 联动；Redis/ClickHouse 生产接线；财务 API 与前端审计页；`.env.example` 覆盖全部二开段；修复 Windows 路径测试。更新第 2.3/6.2/7/8/11/13/14/15/16/18/19 节。 |
 | 2026-11-27 | 代码基准 `ab2175ba…` **不变**（本次仅文档提交，未改代码） | **业务规则澄清 7 条（用户确认，明确暂不开发）**：① 明确一次 Access-Request 中 `role=replicate` 异步抄送副本的触发点、目标、复制内容、附加 `Class`、`2s` fire-and-forget、不参与认证决策（新增 7.3，并纠正项目说明时序图误写为写 DB）；② 冻结"本项目 → 上游 RADIUS / 代拨 / 运营商 AAA **统一 PAP**、不使用 CHAP/MSCHAPv2"，如实标注代码仍会原样复制非 PAP 属性、待收紧；③ 冻结"**Accounting 按会话增量计费为必需能力（非可选）**"，如实标注 `ChargeSession` 引擎已实现但正常 Accounting 路径未接线、仅死信重放调用（新增 6.3）；④ 冻结"**CoA/强制下线也要给上游发**，按上游对接模式选择：CoA/DM → Disconnect-Request，仅 RADIUS → Accounting-Stop(2)"，标注待开发（新增 9.3）；⑤ 确认 Portal V2 方向：本项目监听 50100、报文**发往 NAS UDP 2000**；⑥ **边界修正**：DHCP/DNS/DHCPv6/Captive 引流由 **NAS 给用户推送**、**Portal Web 登录页 URL 在 NAS 配置**，仓库内模块降级为边界外参考实现、默认关闭、不纳入商业化交付面（本轮不删代码、不接线）；⑦ 明确链路 `NAS → 本项目 RADIUS → 外部代拨网关（外部系统）`，**代拨不限拨号用户**，IPoE/PPPoE/EAP/Portal 全接入类型均可把校园账号转换为运营商账号送上游 AAA，以 CoA 或 RADIUS 协议对接。更新第 2.1/2.3/3/5.2/6.3/7/8/9/10/11/16/17/18/19 节；同步 `docs/PROJECT-GUIDE.md`、`docs/dial-gateway-integration.md`、`docs/portal-v2-integration.md`、`README.md`、文档地图与 `.env.example` 注释。 |
 | 2026-11-27 | 代码基准 `ab2175ba…` **不变**（本次仅文档提交，未改代码） | **新增唯一有效协议规范手册** [`docs/PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md)：参考用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》，保留证据等级体系并拆分为 `PROJECT-JAVA`（参考范式）与 `PROJECT-GO`（本仓库现状）；新增第 2 节协议族/端口辨析（2000、50100、Type 52、Type 80 四类高危混淆）、第 5 节三族 Portal 协议边界、第 7 节 FreeRADIUS 3.2.x 到 Go 侧阶段映射、第 8 节已知偏差 D1–D9（合成 Stop、出站未收紧 PAP、增量计费未接线、上游下线模式选择、MA 默认 warn、重复请求/可靠投递、Portal 头长度 Profile、MAC-Trigger/NAS Portal Client 未实现、Secret 生命周期）、第 9 节开发审查清单（含本文第 1.3 节基线强制规则）。同步 `PROJECT-GUIDE.md`、`README.md`、双语文档地图与 `portal-v2-integration.md` 索引。**本轮未改动代码、未运行编译/测试/联调**；偏差仅登记，后续开发按第 1.3 节对照推进。 |
+| 2026-11-30 | 代码基准 `3f3020a7ed36b255de818f3e14349fd102ef45aa`（本次为文档收口） | **按偏差表推进 D2 / D3 / D4**：① 出站代理统一 PAP（`internal/radiusd/proxy/pap.go`：剥离 CHAP/MS-CHAP/State/EAP 与 Microsoft VSA，仅重建 PAP `User-Password`；EAP / 无映射 CHAP fail-closed；replicate 旁路不受限）；② 正常 Accounting 路径按会话增量计费（`internal/radiusd/acct_charge.go` + `ResolveChargeTarget`，Interim / Stop 按 delta 扣费、累计值持久化、失败不置 `consumed` 由死信重放）；③ 上游强制下线按 `radius_upstream.disconnect_mode` 选择 DM(3799) 或 Accounting-Stop(1813)（`proxy/upstream_disconnect.go` + `adminapi/proxy_relay.go` + PANABIT 联动 + 前端字段，30 秒进程内去重）。新增 / 更新对应单测；更新第 5.2 / 6.3 / 7.2 / 8.1 / 8.2 / 9.3 / 11.2 / 15 / 18 / 19 节及 `docs/PROTOCOL-SPEC.md`、`docs/PROJECT-GUIDE.md`、`docs/dial-gateway-integration.md`。**真实设备 / 运营商 AAA 互通与账单侧联调待验证**，跨重启上游 Stop 重投仍未纳入 `radius_coa_task`。 |
