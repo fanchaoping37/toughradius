@@ -213,9 +213,11 @@ CoA / Disconnect 用 RFC 5176 对应规则。响应必须以原始请求上下�
 
 - Secret 由可信 NAS source identity 解析；**不能只用报文内 NAS-IP-Address / NAS-Identifier 选择 Secret**。
 - NAS RADIUS Secret、上游 RADIUS Secret、Portal NAS Secret、MAC-Trigger Secret、Web JWT Secret 各自独立。
-  ToughRADIUS 现状：架构基线 4.3 已冻结三类凭据分离（NAS / 上游 / 运营商账号密码），另列 Portal NAS Secret
-  与 Web JWT Secret；**MAC-Trigger Secret 未建模**（该协议族未实现）。生产 KMS/HSM、密文完整性验证与
-  轮换审计未完成 → 见偏差 D9。
+  ToughRADIUS 现状（D9 已接线）：五类类型已建模，支持 `secret://TYPE/ref` 托管引用；
+  `internal/secretvault` 以 AES-256-GCM 和类型/引用/版本 AAD 保护密文完整性，
+  `credential_secret` / `credential_secret_audit` 记录版本与轮换审计；
+  `TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 时拒绝明文。外部 KMS/HSM 仍属部署期替换点，
+  MAC-Trigger 协议族本身仍在边界外。详见偏差 D9。
 - Authenticator 使用常量时间比较；日志不得输出 Secret、密码、完整认证器或可重放敏感报文。
 - 不支持或未确认的认证器 / 属性组合 **fail closed**。
 
@@ -251,8 +253,10 @@ ToughRADIUS 现状（D5 已收敛）：`internal/radiusd/message_authenticator.g
 - 入口：`internal/radiusd/radius_auth.go`；MA 校验见 3.5；VSA 解析见 `internal/radiusd/plugins/vendorparsers/`；
   响应属性增强（Session-Timeout / Filter-Id / Class / 限速 / VLAN）由响应增强器下发。
 - 认证与计费扣费**异步解耦**：认证结果不等待账务事务（架构基线 5.2）。
-- 计费侧有 `DedupKey` 去重（`plugins/accounting/packet.go`）；**认证侧重复请求的精确响应缓存与
-  外部副作用一次性语义未验证** → 见偏差 D6。
+- 计费侧有 `DedupKey` 去重（`plugins/accounting/packet.go`）；**D6 已接线**：
+  `internal/radiusd/auth_response_cache.go` 在 `ServeRADIUS` 统一包装响应写出，
+  `radius_auth_dedup` 原子占位后重发直接回送缓存响应，不重跑管线或外部副作用；
+  Proxy-State 按请求顺序回送后再重算 MA（见偏差 D6）。多实例共享会话状态仍待验收。
 - Java 参考手册中的 Grant Gate、授权快照、Identity Normalization 属于 PROJECT-JAVA，本项目无同名组件，
   不得据其名称推断本项目已实现。
 
@@ -566,8 +570,8 @@ FreeRADIUS 使用模块化阶段与 request/reply/control 属性列表组织处�
 ## 8. 已知偏差与待对齐清单（开发前必读）
 
 本表把"规范应然 / 冻结约束"与"代码实然"的差距显式登记，供后续开发排期。
-**D1 / D2 / D3 / D4 / D5 已于 2026-11-30 收敛并接线，仍待设备 / 账单侧联调；
-D6 / D7 / D8 / D9 状态不变。** 状态与验收口径以架构基线第 18/19 节为准。
+**D1 / D2 / D3 / D4 / D5 / D6 / D9 已于 2026-11-30 收敛并接线，仍待设备 / 账单 / 部署侧联调；
+D7 / D8 状态不变。** 状态与验收口径以架构基线第 18/19 节为准。
 
 | 编号 | 偏差 | 规范 / 冻结依据 | 代码现状（PROJECT-GO） | 建议处理 | 基线章节 |
 |---|---|---|---|---|---|
@@ -576,10 +580,10 @@ D6 / D7 / D8 / D9 状态不变。** 状态与验收口径以架构基线第 18/1
 | D3 | 会话增量计费未接线 | 澄清 3：Accounting 按会话增量计费**必需** | **已接线，待账单联调（2026-11-30）**：`acct_charge.go` 在正常 Accounting 路径 Interim / Stop 调用 `ChargeSession`；累计值持久化、幂等键复用、失败不置 consumed 由死信重放；单测覆盖 100s→200s 增量、重放不重复扣费与 Stop 补齐 | 账单侧金额核对与并发压测 | 6.3 / 8.1 |
 | D4 | 上游下线模式选择未实现 | 澄清 4：上游用 CoA → 发 DM；上游仅 RADIUS → 发 Accounting-Stop(2) | **已接线，待设备联调（2026-11-30）**：`radius_upstream.disconnect_mode` + 管理 API / 前端字段；`proxy/upstream_disconnect.go` 构造 RFC 2866 keyed Authenticator 的 Accounting-Stop；`adminapi/proxy_relay.go` 与 PANABIT 按模式分发，30 秒进程内去重 | 跨重启持久化重投纳入 `radius_coa_task`；运营商 AAA 实测 NAK / 超时语义 | 9.3 / 11.2 |
 | D5 | MA 默认非 fail-closed | 本文 3.5：不支持 / 未确认组合 fail closed | **已收敛（2026-11-30）**：默认 `enforce`、未知值 fail-closed；EAP 强制 MA；代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS | 存量不发 MA 的 NAS 需显式改 `warn` 或升级；设备侧验证 | 4.2 |
-| D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | 计费侧 `DedupKey` 去重；认证侧精确响应缓存、Proxy-State 回送、独立 Outbox 与崩溃窗口未验证；会话状态多为进程内 | 补重复请求检测与响应材料持久化；多实例引入共享状态时不得序列化本机 UDP 资源 | 5.1 / 6.1 / 7.2 |
+| D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`auth_response_cache.go` 统一包装所有认证响应；`radius_auth_dedup` 原子占位 + 精确响应材料，重发不重跑管线/代理/replicate；Proxy-State 按请求顺序回送并重算 MA。计费 raw record + dead letter 保留 ACK 后崩溃恢复路径；代理 replicate / PANABIT 仍为 best-effort，不宣称逐目的地 durable outbox | 多实例共享会话状态、代理逐目的地 Outbox 与跨重启上游 Stop 重投仍待实现/联调；不得序列化本机 UDP/TLS 资源 | 5.1 / 6.1 / 7.2 |
 | D7 | Portal 头长度 / Profile 未锁定 | 本文 5.1 / 5.2：16 字节头 + Profile 扩展 vs 本项目 32 字节头，字段布局不得互推 | `internal/portal/protocol.go` 固定 32 字节头；无 Profile 版本化配置 | 按 Vendor/Model/Version 引入 Profile；新设备必须有抓包样本与 Authenticator 输入顺序证据 | 10.2 / 10.3 |
 | D8 | MAC-Trigger / NAS Portal Client 未实现 | 本文 5.2 / 5.3、架构基线 10.3 | 仓库无对应实现；`internal/portal` 仅为华为/CMCC Portal V2 Server | 保持 `UNVERIFIED / 边界外`；如立项，另建独立协议包并按 5.4 证据门槛启用 | 10.3 / 11.1 |
-| D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：五类 Secret 独立、KMS/HSM、密文完整性、轮换审计 | 架构基线 4.3 冻结三类分离 + Portal/Web 两类；MAC-Trigger Secret 未建模；生产密钥提供器未完成 | 补 Secret 类型枚举与轮换审计；无生产密钥提供器时失败关闭 | 4.3 |
+| D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：五类 Secret 独立、KMS/HSM、密文完整性、轮换审计 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`internal/secretvault` 提供五类 Secret、`secret://TYPE/ref`、AES-256-GCM + AAD 完整性、指纹、版本轮换与审计表；管理 API 只返回元数据；`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 拒绝明文；NAS / 上游 / Portal / Web 已接入解析 | 外部 KMS/HSM、主密钥备份/吊销流程和真实部署验证未完成；MAC-Trigger 协议族仍在边界外 | 4.3 |
 
 ---
 

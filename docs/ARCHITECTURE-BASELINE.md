@@ -4,7 +4,7 @@
 > 更新日期：2026-11-30
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`b235bb3`（D1 对账不合成 Stop、D5 MA 默认 fail-closed；前序 `3f3020a` 为 D2/D3/D4）
+> 基准提交：`f05eec5`（D6 认证响应精确重放、D9 托管 Secret 与集成测试 MA 修正；前序 `8f88b9d` 为 D6/D9 代码，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -13,10 +13,12 @@
 > 本文管架构状态与验收口径，协议手册管线上规范、业务流程与已知偏差。
 >
 > **2026-11-30 追加（本轮性质）**：本轮按 `docs/PROTOCOL-SPEC.md` 第 8 节偏差表推进
-> **D1 / D2 / D3 / D4 / D5**：① 对账不再合成 Stop，只写 `STOP_MISSING` 离线候选（D1，`b235bb3…`）；
+> **D1 / D2 / D3 / D4 / D5 / D6 / D9**：① 对账不再合成 Stop，只写 `STOP_MISSING` 离线候选（D1，`b235bb3…`）；
 > ② 出站代理统一 PAP（D2）；③ 正常 Accounting 路径按会话增量计费接线（D3）；
 > ④ 上游强制下线按 `disconnect_mode` 选择 DM 或 Accounting-Stop（D4）；
-> ⑤ MA 默认 `enforce`、EAP 强制 MA、代理上游响应 MA 核验（D5，`b235bb3…`）。
+> ⑤ MA 默认 `enforce`、EAP 强制 MA、代理上游响应 MA 核验（D5，`b235bb3…`）；
+> ⑥ 认证侧 RFC 5080 精确响应缓存与 Proxy-State 回送（D6，`8f88b9d…`）；
+> ⑦ 五类 Secret 分类、AES-GCM 密文完整性、版本轮换与审计（D9，`8f88b9d…`）。
 > 已完成项均有单元测试；**尚未做真实设备 / 商户联调**，按第 1.3 节仍标"待验证"。
 > 2026-11-27 的 7 条业务冻结语义继续有效。
 
@@ -212,8 +214,14 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 2. 上游 RADIUS Server Shared Secret（`radius_upstream.secret`）；
 3. 用户运营商账号密码（`radius_realm_route.mapped_password`）。
 
-另有 Portal NAS Secret（`portal_nas.secret`）与 Web JWT Secret（`web.secret`），不得混用。
-当前 Secret 以字段加密存储为主；生产 KMS/HSM、密文完整性验证与轮换审计未完成。无生产密钥提供器时应失败关闭。
+另有 Portal NAS Secret（`portal_nas.secret`）、Portal MAC-Trigger Secret 与 Web JWT Secret（`web.secret`），不得混用。
+
+**D9 已接线（代码基准 `8f88b9d`）**：新增五类 Secret 类型枚举、托管引用
+`secret://TYPE/ref`、`credential_secret` / `credential_secret_audit` 两张表，以及
+`internal/secretvault` 的 AES-256-GCM 加密、AAD 绑定类型/引用/版本、指纹校验、版本化轮换与管理 API。
+`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 时拒绝明文 Secret；主密钥环由
+`TOUGHRADIUS_SECRET_MASTER_KEYS` / `TOUGHRADIUS_SECRET_MASTER_KEY` 注入，属于本地 KeyRing 而非外部 KMS/HSM。
+外部 KMS/HSM 仍是部署期可替换点，不得据本节宣称已接入 HSM。
 
 ---
 
@@ -239,7 +247,12 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 
 - PAP/CHAP 本地认证、用户组/套餐策略、并发数、MAC/VLAN 绑定、有效期检查已实现。
 - 授权采用 fail-closed：未匹配策略或凭据缺失不得隐式放行。
-- 重复请求去重：认证侧有 TTL 缓存基础；计费侧已实现 RFC 5080 去重（见第 6 节）。
+- **D6 重复请求精确响应缓存已接线**：`internal/radiusd/auth_response_cache.go` 在 `ServeRADIUS`
+  入口统一包装所有响应写出；key = 源/本地端点 + Code + Identifier + Request Authenticator，
+  以 `radius_auth_dedup` 原子占位；重发命中即回送字节一致的缓存响应，不重跑管线、不重复代理/限流/replicate。
+- Proxy-State 按 RFC 2865 §5.33 在响应写出前按请求顺序回送，随后重算 Message-Authenticator；
+  DAS 入站与代理路径继续遵循各自 Secret 边界。
+- 计费侧 RFC 5080 去重见第 6 节；会话状态与进程内 EAP State 尚非多实例共享。
 - Access-Accept 的限速/VLAN/Class 属性通过响应增强器下发。
 - 未实现：财务扣费与认证结果的事务联动（当前认证与计费扣费异步解耦）。
 - **凭据分层（澄清 2 / 7）**：入站 `NAS → 本项目` 可为 PAP / CHAP / EAP / Portal Web，由本地管线终结；
@@ -555,7 +568,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 
 ---
 
-## 14. 数据模型（29 张表）
+## 14. 数据模型（33 张表）
 
 | 分组 | 表 |
 |---|---|
@@ -563,7 +576,8 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 | 网络 | `net_node`、`net_nas` |
 | RADIUS 核心 | `radius_profile`、`radius_user`、`radius_online`、`radius_accounting`、`radius_session_action_audit` |
 | 代理 / Portal | `radius_upstream`、`radius_realm_route`、`portal_nas` |
-| 话单合规 | `radius_acct_record`、`radius_acct_dedup` |
+| 话单 / 去重 | `radius_acct_record`、`radius_acct_dedup`、`radius_auth_dedup`、`radius_session_reconcile_marker` |
+| Secret 生命周期 | `credential_secret`、`credential_secret_audit` |
 | CoA | `radius_coa_task` |
 | 计费 | `billing_account`、`billing_asset_flow`、`billing_plan`、`billing_subscription`、
   `billing_session_usage`、`billing_charge`、`billing_order`、`billing_payment`、`billing_card`、`billing_card_batch`、
@@ -631,11 +645,11 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 ---
 
-## 18. 当前状态矩阵（2026-11-30，基准 3f3020a）
+## 18. 当前状态矩阵（2026-11-30，基准 f05eec5）
 
 | 功能域 | 状态 | 已有实现 | 缺失 / 待验证 |
 |---|---|---|---|
-| RADIUS Access | 已实现，待验收 | 9 阶段管线、PAP/CHAP、策略、限流、MA；**全接入类型统一入站**（澄清 7）；出站代理统一 PAP 收紧（D2）；MA 默认 `enforce` + EAP 强制 / 代理响应核验（D5） | 设备互通、属性矩阵、并发压测；出站 PAP 与 MA 策略待运营商 AAA / NAS 互通验证 |
+| RADIUS Access | 已实现，待验收 | 9 阶段管线、PAP/CHAP、策略、限流、MA；**全接入类型统一入站**（澄清 7）；出站代理统一 PAP 收紧（D2）；MA 默认 `enforce` + EAP 强制 / 代理响应核验（D5）；**RFC 5080 精确响应缓存与 Proxy-State 回送（D6）** | 设备互通、属性矩阵、并发压测；出站 PAP 与 MA 策略待运营商 AAA / NAS 互通验证；多实例共享会话状态仍待验收 |
 | Accounting / Session | 已实现，待设备联调 | Start/Interim/Stop、RFC 合规、去重、话单、Stop-Missing/乱序/NAS 重启/死信对账；**缺失 Stop 只标 STOP_MISSING、不合成 Stop（D1）**；按会话增量计费正常路径已接线（D3） | 报表导出、多实例并发验收、账单侧联调；离线候选与真实 Stop 的运营处置流程待确认 |
 | 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、**出站仅 PAP** 凭据转换、DAS 中继；replicate 异步旁路语义明确（7.3）；**上游下线按模式选择 DM/Stop（D4）** | 主动健康检查、EAP 代理、多实例会话；设备联调 |
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS/PWD | SIM/AKA/FAST/TEAP、OTP、真实客户端互通 |
@@ -647,7 +661,8 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | ~~PPPoE 拨号实现~~ | **已移出本系统** | 独立代拨聚合网关项目负责 | 本系统不实现 Discovery/LCP/AF_PACKET；`internal/pppoe` 已删除 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动 | 真实商户凭证与渠道回调联调 |
 | Redis / ClickHouse | 已接线，待部署验证 | Store 接口 + Redis 支付幂等快路径、MergeTree 话单归档、显式启用失败关闭 | DSN 注入、故障演练、多实例共享验收 |
-| 管理面 / 开放 API | 已实现 | 20 组路由、JWT、HMAC、幂等、审计、财务 API | 配置发布审批、License |
+| 管理面 / 开放 API | 已实现 | JWT、HMAC、幂等、审计、财务 API；Secret 列表 / 轮换 / 审计 API（D9） | 配置发布审批、License；托管密钥 API 待真实部署验证 |
+| Secret 生命周期 | 已接线，待部署验证 | 五类 Secret、`secret://TYPE/ref`、AES-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM 未接入；主密钥注入、备份与吊销流程待部署验证；Portal MAC-Trigger 仍为边界外 |
 | 前端 / 小程序 | 部分实现 | 14 个资源页、小程序登录 | 依赖未安装验证、二开页面设备联调 |
 | 等保材料 | 文档模板 | `docs/compliance/README.md` | 正式测评报告、制度落地证据 |
 
@@ -658,7 +673,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 任何能力只有在**代码、数据库、权限、安全、审计、文档与必要验证**均有证据后才能标记"完成"。
 静态源码、接口契约、数据库表、监听端口或设计文档都不能单独证明业务闭环或生产就绪。
 
-**本轮验证结果（代码基准 `3f3020a`，2026-11-30 复验）**：
+**历史验证结果（代码基准 `3f3020a`，2026-11-30 复验）**：
 
 1. `go build ./...` 通过；`GOOS=linux GOARCH=amd64 go build ./...` 通过。
 2. `go test ./... -count=1` **全量通过**（含 config、EAP SQLite、billing、radiusd、proxy、adminapi 等包）；
@@ -670,9 +685,19 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 4. `coverage.out` 为陈旧产物，不可当全项目覆盖率。
 5. **未验收边界**：真实 NAS / 运营商 AAA 抓包互通、支付商户回调、压力测试、生产数据库迁移演练，
    以及上游 Stop 跨重启持久化重投；按第 1.3 节不得把"单测通过"写成"生产就绪"。
-6. D1 / D5 本轮增量验证：`domain`、`billing`、`adminapi`、`proxy`、`app` 包全量通过，
+6. D1 / D5 增量验证：`domain`、`billing`、`adminapi`、`proxy`、`app` 包全量通过，
    `radiusd` 短模式通过；`radiusd` 非短模式在 10 分钟上限内因 EAP 集成用例的 SQLite 迁移过慢未跑完，
    最终全量验收阶段需单独重跑，不得据此宣称完整套件已通过。
+7. **D6 / D9 增量验证（代码基准 `8f88b9d`，集成测试修正 `f05eec5`）**：`go build ./...` 通过；
+   `domain`、`secretvault`、`adminapi`、`radiusd/proxy`、`radiusd -short` 相关包测试通过。
+   D6 覆盖精确响应字节重放、源端口隔离、Proxy-State 顺序与重签名；D9 覆盖 AES-GCM 防篡改、
+   版本轮换、审计链、引用类型校验与生产明文拒绝。
+8. **最终全量验证（代码基准 `f05eec5`）**：`go test ./... -count=1` 全量通过，
+   `GOOS=linux GOARCH=amd64 go build ./...` 通过。首次非短模式曾因集成测试样本未携带
+   Message-Authenticator、在 D5 默认 `enforce` 下被正确丢弃而等待响应超时；已在
+   `internal/radiusd/integration_test.go` 为 Access-Request 样本补签 MA 后重跑通过。
+   该修复只修正测试夹具，不改变生产 MA 策略。
+9. 前端 `web/node_modules` 仍缺失，未执行 `npm run type-check`；此项继续列为待验证。
 
 **2026-11-27 业务澄清的当前归属**：7 条冻结语义继续有效；其中 ② 出站 PAP、③ 增量计费、
 ④ 上游下线模式选择已于本轮落地并有自动化验证，详见第 6.3 / 7.2 / 9.3 / 18 节；
@@ -692,3 +717,5 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 2026-11-27 | 代码基准 `ab2175ba…` **不变**（本次仅文档提交，未改代码） | **新增唯一有效协议规范手册** [`docs/PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md)：参考用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》，保留证据等级体系并拆分为 `PROJECT-JAVA`（参考范式）与 `PROJECT-GO`（本仓库现状）；新增第 2 节协议族/端口辨析（2000、50100、Type 52、Type 80 四类高危混淆）、第 5 节三族 Portal 协议边界、第 7 节 FreeRADIUS 3.2.x 到 Go 侧阶段映射、第 8 节已知偏差 D1–D9（合成 Stop、出站未收紧 PAP、增量计费未接线、上游下线模式选择、MA 默认 warn、重复请求/可靠投递、Portal 头长度 Profile、MAC-Trigger/NAS Portal Client 未实现、Secret 生命周期）、第 9 节开发审查清单（含本文第 1.3 节基线强制规则）。同步 `PROJECT-GUIDE.md`、`README.md`、双语文档地图与 `portal-v2-integration.md` 索引。**本轮未改动代码、未运行编译/测试/联调**；偏差仅登记，后续开发按第 1.3 节对照推进。 |
 | 2026-11-30 | 代码基准 `3f3020a7ed36b255de818f3e14349fd102ef45aa`（本次为文档收口） | **按偏差表推进 D2 / D3 / D4**：① 出站代理统一 PAP（`internal/radiusd/proxy/pap.go`：剥离 CHAP/MS-CHAP/State/EAP 与 Microsoft VSA，仅重建 PAP `User-Password`；EAP / 无映射 CHAP fail-closed；replicate 旁路不受限）；② 正常 Accounting 路径按会话增量计费（`internal/radiusd/acct_charge.go` + `ResolveChargeTarget`，Interim / Stop 按 delta 扣费、累计值持久化、失败不置 `consumed` 由死信重放）；③ 上游强制下线按 `radius_upstream.disconnect_mode` 选择 DM(3799) 或 Accounting-Stop(1813)（`proxy/upstream_disconnect.go` + `adminapi/proxy_relay.go` + PANABIT 联动 + 前端字段，30 秒进程内去重）。新增 / 更新对应单测；更新第 5.2 / 6.3 / 7.2 / 8.1 / 8.2 / 9.3 / 11.2 / 15 / 18 / 19 节及 `docs/PROTOCOL-SPEC.md`、`docs/PROJECT-GUIDE.md`、`docs/dial-gateway-integration.md`。**真实设备 / 运营商 AAA 互通与账单侧联调待验证**，跨重启上游 Stop 重投仍未纳入 `radius_coa_task`。 |
 | 2026-11-30 | `b235bb3`（D1 / D5；前序基准 `3f3020a`） | **协议偏差 D1 / D5 收敛**：① D1 对账不再合成 Stop，新增 `radius_session_reconcile_marker`（`STOP_MISSING`）与 `StatusType=0` 原始审计标记，在线会话保留为离线候选，真实 Stop 才关闭；② D5 MA 默认 `enforce`、未知值 fail-closed、EAP 强制 MA、代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS。新增 / 更新 billing、adminapi、domain、radiusd、proxy 单测；更新第 4.2 / 6.2 / 8.2 / 18 节与 `docs/PROTOCOL-SPEC.md` D1 / D5。**D6 / D7 / D8 / D9 及商业化能力仍待实现。** |
+| 2026-11-30 | `8f88b9d`（D6 / D9；前序基准 `b235bb3`） | **协议偏差 D6 / D9 收敛**：① D6 新增 `radius_auth_dedup` 与 `internal/radiusd/auth_response_cache.go`，在 `ServeRADIUS` 统一包装响应写出；按源/本地端点 + Code + Identifier + Request Authenticator 原子占位，重发命中直接回送缓存响应，不重跑管线与外部副作用；Proxy-State 按请求顺序回送并在写回前重算 MA。② D9 新增五类 Secret、`secret://TYPE/ref`、`credential_secret` / `credential_secret_audit`、`internal/secretvault`（AES-256-GCM + AAD + 指纹 + 版本轮换 + 明文拒绝开关）与管理 API，并接入 NAS / 上游 / Portal / Web Secret 解析。新增 / 更新 domain、secretvault、adminapi、proxy、radiusd 单测；更新第 4.3 / 5.2 / 14 / 18 / 19 节与 `docs/PROTOCOL-SPEC.md` D6 / D9。**外部 KMS/HSM、多实例共享会话状态、真实设备与商户联调仍未完成。** |
+| 2026-11-30 | `f05eec5`（测试夹具修正） | 为 `internal/radiusd/integration_test.go` 的 Access-Request 样本补签 Message-Authenticator，使集成测试与 D5 默认 `enforce` 策略一致；`go test ./... -count=1` 全量通过，`GOOS=linux GOARCH=amd64 go build ./...` 通过。未改动生产 MA 策略。 |
