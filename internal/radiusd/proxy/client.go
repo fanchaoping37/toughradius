@@ -29,12 +29,10 @@ type forwardResult struct {
 // returns the upstream Access-Accept/Access-Reject. The caller is responsible
 // for relaying the response back to the NAS re-signed with the NAS secret.
 //
-// Credential transformation applies to PAP requests only:
-//   - User-Name is rewritten as UserPrefix + local-part + UserSuffix
-//   - when MappedPassword is set, the PAP User-Password is replaced
-//
-// CHAP/MSCHAPv2 are challenge-based: the password cannot be rewritten, so the
-// original credentials pass through unchanged (username rewrite still applies).
+// Egress is PAP-only: User-Name is rewritten as UserPrefix + local-part +
+// UserSuffix, challenge-based credentials are stripped and a single PAP
+// User-Password is rebuilt from MappedPassword or the inbound PAP password.
+// CHAP/MS-CHAP requests without MappedPassword are rejected closed (see pap.go).
 func (s *Service) ForwardAuth(ctx context.Context, orig *radius.Request, route *domain.RadiusRealmRoute, username string) *forwardResult {
 	pool := s.UpstreamsFor(route)
 	if len(pool) == 0 {
@@ -180,12 +178,30 @@ func buildUpstreamPacket(orig *radius.Packet, up *domain.RadiusUpstream, route *
 	secret := []byte(up.Secret)
 	packet := radius.New(orig.Code, secret)
 
-	// Copy every attribute verbatim (including VSAs), then rewrite identity.
+	// PAP-only egress: resolve the plaintext credential before rebuilding the
+	// packet. Access-Requests carrying only CHAP/MS-CHAP credentials are
+	// rejected closed; EAP requests are rejected as before.
+	var papPassword string
+	var hasPAPPassword bool
+	if orig.Code == radius.CodeAccessRequest {
+		var err error
+		papPassword, hasPAPPassword, err = upstreamPAPPassword(orig, route)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Copy non-credential attributes verbatim (including operator VSAs), then
+	// rewrite identity and rebuild the PAP credential below. Challenge-based
+	// attributes are never forwarded to an upstream AAA.
 	for _, attr := range orig.Attributes {
 		if attr.Type == rfc2865.UserPassword_Type ||
 			attr.Type == rfc2869.MessageAuthenticator_Type ||
 			attr.Type == rfc2865.UserName_Type {
 			continue // rewritten / re-signed below
+		}
+		if orig.Code == radius.CodeAccessRequest && isUpstreamChallengeAttribute(attr) {
+			continue // PAP-only egress
 		}
 		packet.Add(attr.Type, attr.Attribute)
 	}
@@ -199,12 +215,16 @@ func buildUpstreamPacket(orig *radius.Packet, up *domain.RadiusUpstream, route *
 		return nil, fmt.Errorf("proxy: set user-name: %w", err)
 	}
 
-	// PAP credential transformation: only when the original packet carried a
-	// User-Password attribute (CHAP/MSCHAPv2 cannot rewrite passwords). The
-	// plaintext is recovered with the NAS secret carried on the request packet.
-	// Encryption uses the packet's random Access-Request authenticator, which
-	// is kept as the wire authenticator.
-	if UserPassword_Has(orig) {
+	// Rebuild the single PAP credential with the upstream secret. The
+	// encryption uses the packet's random Access-Request authenticator.
+	// Non-Access requests (accounting copies) keep the previous behavior.
+	if orig.Code == radius.CodeAccessRequest {
+		if hasPAPPassword {
+			if err := rfc2865.UserPassword_SetString(packet, papPassword); err != nil {
+				return nil, fmt.Errorf("proxy: set user-password: %w", err)
+			}
+		}
+	} else if UserPassword_Has(orig) {
 		pwd := route.MappedPassword
 		if pwd == "" {
 			pwd = rfc2865.UserPassword_GetString(orig)

@@ -37,6 +37,13 @@ const (
 
 // RadiusUpstream is a remote RADIUS server that this instance can forward
 // authentication/accounting packets to, or replicate request copies to.
+// Upstream disconnect modes select how this project terminates a session on
+// the upstream side when an operator kicks a proxied session.
+const (
+	UpstreamDisconnectCoA    = "coa"    // RFC 5176 Disconnect-Request to coa_port
+	UpstreamDisconnectRADIUS = "radius" // Accounting-Request Stop to acct_port
+)
+
 type RadiusUpstream struct {
 	ID       int64  `json:"id,string" form:"id"`
 	NodeId   int64  `json:"node_id,string" form:"node_id"`
@@ -45,7 +52,10 @@ type RadiusUpstream struct {
 	AuthPort int    `json:"auth_port" form:"auth_port"` // Upstream auth port (default 1812)
 	AcctPort int    `json:"acct_port" form:"acct_port"` // Upstream acct port (default 1813)
 	CoaPort  int    `json:"coa_port" form:"coa_port"`   // Upstream dynamic-authorization port (default 3799)
-	Secret   string `json:"secret" form:"secret"`
+	// DisconnectMode selects the upstream session-termination protocol.
+	// Empty is treated as "coa" for backward compatibility.
+	DisconnectMode string `gorm:"size:10" json:"disconnect_mode" form:"disconnect_mode"`
+	Secret         string `json:"secret" form:"secret"`
 	// Role selects the forwarding behavior: "proxy" (await upstream response
 	// and relay it back to the NAS) or "replicate" (send a copy and ignore the
 	// response). See UpstreamRoleProxy / UpstreamRoleReplicate.

@@ -156,18 +156,35 @@ func (s *AcctService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
 			)
 			return
 		}
-		// The raw packet is reserved with consumed=false at ingress. Only a
-		// successfully handled packet may be marked consumed; anything left
-		// behind is a genuine dead letter for the reconciliation worker.
-		key := acctpkg.DedupKey(r, nasrip)
-		if err := s.appCtx.DB().WithContext(ctx).Model(&domain.RadiusAcctRecord{}).
-			Where("dedup_key = ?", key).Update("consumed", true).Error; err != nil {
-			zap.L().Warn("mark accounting raw record consumed failed",
-				zap.String("namespace", "radius"),
+		// Incremental session charging is part of the successful accounting
+		// path. A failed charge leaves the raw packet unconsumed so the
+		// reconciliation worker can replay it with the same idempotency keys;
+		// users without a billing account are simply not charged.
+		chargeOK := true
+		if _, chargeErr := chargeAccountingSession(ctx, s.appCtx.DB(), username, r); chargeErr != nil {
+			chargeOK = false
+			zap.L().Error("accounting session charge failed",
+				zap.String("namespace", "billing"),
 				zap.String("username", username),
-				zap.String("dedup_key", key),
-				zap.Error(err),
+				zap.String("session_id", rfc2866.AcctSessionID_GetString(r.Packet)),
+				zap.Error(chargeErr),
 			)
+		}
+
+		// The raw packet is reserved with consumed=false at ingress. Only a
+		// successfully handled and charged packet may be marked consumed;
+		// anything left behind is a genuine dead letter for reconciliation.
+		key := acctpkg.DedupKey(r, nasrip)
+		if chargeOK {
+			if err := s.appCtx.DB().WithContext(ctx).Model(&domain.RadiusAcctRecord{}).
+				Where("dedup_key = ?", key).Update("consumed", true).Error; err != nil {
+				zap.L().Warn("mark accounting raw record consumed failed",
+					zap.String("namespace", "radius"),
+					zap.String("username", username),
+					zap.String("dedup_key", key),
+					zap.Error(err),
+				)
+			}
 		}
 		if s.Archive != nil && s.Archive.Enabled() {
 			nasPort := rfc2869.NASPortID_GetString(r.Packet)

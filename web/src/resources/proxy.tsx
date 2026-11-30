@@ -137,6 +137,10 @@ const statusChoices = [
 ];
 
 // 1. RADIUS upstreams -------------------------------------------------------
+const disconnectModeChoices = [
+  { id: 'coa', name: 'CoA/DM (3799)' },
+  { id: 'radius', name: 'RADIUS Stop (1813)' },
+];
 const upstreamFields: FieldSpec[] = [
   { source: 'id', label: 'ID' },
   { source: 'name', label: '名称' },
@@ -144,6 +148,7 @@ const upstreamFields: FieldSpec[] = [
   { source: 'auth_port', label: '认证端口', kind: 'number' },
   { source: 'acct_port', label: '计费端口', kind: 'number' },
   { source: 'coa_port', label: 'CoA端口', kind: 'number' },
+  { source: 'disconnect_mode', label: '下线模式', kind: 'select', choices: disconnectModeChoices },
   { source: 'role', label: '角色', kind: 'select', choices: [{ id: 'proxy', name: '代理' }, { id: 'replicate', name: '抄送' }] },
   { source: 'weight', label: '权重', kind: 'number' },
   { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
@@ -154,6 +159,7 @@ const upstreamForm: FieldSpec[] = [
   { source: 'auth_port', label: '认证端口', kind: 'number' },
   { source: 'acct_port', label: '计费端口', kind: 'number' },
   { source: 'coa_port', label: 'CoA端口', kind: 'number' },
+  { source: 'disconnect_mode', label: '下线模式', kind: 'select', choices: disconnectModeChoices },
   { source: 'secret', label: '共享密钥', kind: 'text' },
   { source: 'role', label: '角色', kind: 'select', choices: [{ id: 'proxy', name: '代理' }, { id: 'replicate', name: '抄送' }] },
   { source: 'weight', label: '权重', kind: 'number' },

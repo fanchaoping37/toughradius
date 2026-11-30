@@ -290,28 +290,14 @@ func (e *Engine) replayDeadLetter(ctx context.Context, rec *domain.RadiusAcctRec
 }
 
 // resolveDeadLetterTarget maps a raw packet to a billable account and plan.
+// It reuses the same resolution policy as the normal Accounting path so a
+// replay cannot pick a different plan than the live charge would have.
 func (e *Engine) resolveDeadLetterTarget(ctx context.Context, rec *domain.RadiusAcctRecord) (int64, int64, error) {
-	var account domain.BillingAccount
-	if err := e.db.WithContext(ctx).Where("username = ?", rec.Username).First(&account).Error; err != nil {
-		return 0, 0, fmt.Errorf("resolve account %q: %w", rec.Username, err)
-	}
-
-	var sub domain.BillingSubscription
-	err := e.db.WithContext(ctx).
-		Where("account_id = ? AND status = ? AND start_at <= ? AND end_at >= ?",
-			account.ID, "active", rec.EventTimestamp, rec.EventTimestamp).
-		Order("start_at DESC").First(&sub).Error
+	accountID, planID, err := e.ResolveChargeTarget(ctx, rec.Username, rec.EventTimestamp)
 	if err != nil {
-		// Fall back to the most recent active subscription when none covers
-		// the packet's event time (e.g. a slightly late Stop at a boundary).
-		err = e.db.WithContext(ctx).
-			Where("account_id = ? AND status = ?", account.ID, "active").
-			Order("start_at DESC").First(&sub).Error
+		return 0, 0, fmt.Errorf("resolve target for %q: %w", rec.Username, err)
 	}
-	if err != nil {
-		return 0, 0, fmt.Errorf("resolve active plan for account %d: %w", account.ID, err)
-	}
-	return account.ID, sub.PlanID, nil
+	return accountID, planID, nil
 }
 
 // stopExists reports whether a Stop for the session is already present in

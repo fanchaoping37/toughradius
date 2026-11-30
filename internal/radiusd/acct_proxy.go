@@ -72,7 +72,11 @@ func (s *AcctService) dispatchAcctProxy(r *radius.Request, username string) {
 		up := s.Proxy.Select(route, pool)
 		s.Proxy.ForwardAcctTo(ctx, r, route, up, username)
 		if panabitStop {
-			s.sendPanabitStopDisconnect(ctx, r, up, username)
+			if proxy.NormalizeDisconnectMode(up.DisconnectMode) == domain.UpstreamDisconnectRADIUS {
+				s.sendPanabitStopAcctStop(ctx, r, up, username)
+			} else {
+				s.sendPanabitStopDisconnect(ctx, r, up, username)
+			}
 		}
 	}, username)
 }
@@ -173,6 +177,58 @@ func (s *AcctService) sendPanabitStopDisconnect(ctx context.Context, r *radius.R
 				zap.String("username", username),
 				zap.String("acct_session_id", sessionID),
 				zap.String("response", code),
+			)
+			app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
+			return
+		}
+		app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelay)
+	}()
+}
+
+// sendPanabitStopAcctStop is the RADIUS-mode counterpart of
+// sendPanabitStopDisconnect: an upstream without DAS is told to close its side
+// of the session with an Accounting-Stop carrying the final counters.
+func (s *AcctService) sendPanabitStopAcctStop(ctx context.Context, r *radius.Request, up *domain.RadiusUpstream, username string) {
+	sessionID := rfc2866.AcctSessionID_GetString(r.Packet)
+	input := int64(rfc2866.AcctInputOctets_Get(r.Packet)) +
+		int64(rfc2869.AcctInputGigawords_Get(r.Packet))<<32
+	output := int64(rfc2866.AcctOutputOctets_Get(r.Packet)) +
+		int64(rfc2869.AcctOutputGigawords_Get(r.Packet))<<32
+
+	packet, err := proxy.BuildUpstreamAcctStop(up, proxy.UpstreamStopIdentity{
+		Username:       rfc2865.UserName_GetString(r.Packet),
+		SessionID:      sessionID,
+		NASIP:          rfc2865.NASIPAddress_Get(r.Packet).String(),
+		NASPortID:      rfc2869.NASPortID_GetString(r.Packet),
+		CallingStation: rfc2865.CallingStationID_GetString(r.Packet),
+		SessionTime:    int64(rfc2866.AcctSessionTime_Get(r.Packet)),
+		InputOctets:    input,
+		OutputOctets:   output,
+	})
+	if err != nil {
+		zap.L().Warn("radius dial panabit stop acct build failed",
+			zap.String("namespace", "proxy"),
+			zap.String("upstream", up.Name),
+			zap.String("username", username),
+			zap.Error(err),
+		)
+		app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
+		return
+	}
+
+	addr := net.JoinHostPort(up.Addr, strconv.Itoa(proxy.UpstreamAcctPort(up)))
+	go func() {
+		attemptCtx, cancel := context.WithTimeout(ctx, dialDisconnectTimeout)
+		defer cancel()
+		resp, err := dialDisconnectExchange(attemptCtx, packet, addr)
+		if err != nil || resp == nil || resp.Code != radius.CodeAccountingResponse {
+			zap.L().Warn("radius dial panabit stop acct not acknowledged",
+				zap.String("namespace", "proxy"),
+				zap.String("upstream", up.Name),
+				zap.String("target", addr),
+				zap.String("username", username),
+				zap.String("acct_session_id", sessionID),
+				zap.Error(err),
 			)
 			app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
 			return

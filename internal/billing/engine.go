@@ -21,6 +21,10 @@ var (
 	ErrInsufficient = errors.New("billing: insufficient balance")
 	// ErrNotFound is returned when a referenced account/plan does not exist.
 	ErrNotFound = errors.New("billing: not found")
+	// ErrNoBillableTarget means the username has no billing account or no
+	// active subscription at the event time. This is not a charging failure:
+	// the accounting packet is still processed locally, just without a debit.
+	ErrNoBillableTarget = errors.New("billing: no billable account or active subscription")
 )
 
 // PriceStep is one tier of cumulative tiered pricing (left-closed/right-open).
@@ -224,6 +228,40 @@ func min64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+// ResolveChargeTarget maps a RADIUS username and an event time to the billable
+// account and the active subscription's plan. A missing account or
+// subscription is reported as ErrNoBillableTarget so callers can distinguish
+// "not billable" from a database failure; no plan is ever guessed.
+func (e *Engine) ResolveChargeTarget(ctx context.Context, username string, eventTime time.Time) (int64, int64, error) {
+	var account domain.BillingAccount
+	if err := e.db.WithContext(ctx).Where("username = ?", username).First(&account).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, 0, ErrNoBillableTarget
+		}
+		return 0, 0, err
+	}
+
+	var sub domain.BillingSubscription
+	err := e.db.WithContext(ctx).
+		Where("account_id = ? AND status = ? AND start_at <= ? AND end_at >= ?",
+			account.ID, "active", eventTime, eventTime).
+		Order("start_at DESC").First(&sub).Error
+	if err != nil {
+		// Fall back to the most recent active subscription when none covers
+		// the packet's event time (e.g. a slightly late Stop at a boundary).
+		err = e.db.WithContext(ctx).
+			Where("account_id = ? AND status = ?", account.ID, "active").
+			Order("start_at DESC").First(&sub).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, 0, ErrNoBillableTarget
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	return account.ID, sub.PlanID, nil
 }
 
 // ChargeRequest carries cumulative session usage. Charging is delta-based:

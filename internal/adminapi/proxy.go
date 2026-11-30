@@ -15,32 +15,34 @@ import (
 
 // upstreamPayload is the create/update request body for proxy upstreams.
 type upstreamPayload struct {
-	NodeId   int64  `json:"node_id,string" validate:"gte=0"`
-	Name     string `json:"name" validate:"required,min=1,max=100"`
-	Addr     string `json:"addr" validate:"required,min=1,max=100"`
-	AuthPort *int   `json:"auth_port" validate:"omitempty,port"`
-	AcctPort *int   `json:"acct_port" validate:"omitempty,port"`
-	CoaPort  *int   `json:"coa_port" validate:"omitempty,port"`
-	Secret   string `json:"secret" validate:"required,min=6,max=100"`
-	Role     string `json:"role" validate:"omitempty,oneof=proxy replicate"`
-	Weight   *int   `json:"weight" validate:"omitempty,gte=0"`
-	Status   string `json:"status" validate:"omitempty,oneof=enabled disabled"`
-	Remark   string `json:"remark" validate:"omitempty,max=500"`
+	NodeId         int64  `json:"node_id,string" validate:"gte=0"`
+	Name           string `json:"name" validate:"required,min=1,max=100"`
+	Addr           string `json:"addr" validate:"required,min=1,max=100"`
+	AuthPort       *int   `json:"auth_port" validate:"omitempty,port"`
+	AcctPort       *int   `json:"acct_port" validate:"omitempty,port"`
+	CoaPort        *int   `json:"coa_port" validate:"omitempty,port"`
+	DisconnectMode string `json:"disconnect_mode" validate:"omitempty,oneof=coa radius"`
+	Secret         string `json:"secret" validate:"required,min=6,max=100"`
+	Role           string `json:"role" validate:"omitempty,oneof=proxy replicate"`
+	Weight         *int   `json:"weight" validate:"omitempty,gte=0"`
+	Status         string `json:"status" validate:"omitempty,oneof=enabled disabled"`
+	Remark         string `json:"remark" validate:"omitempty,max=500"`
 }
 
 // upstreamUpdatePayload relaxes validation rules for partial updates.
 type upstreamUpdatePayload struct {
-	NodeId   int64  `json:"node_id,string" validate:"omitempty,gte=0"`
-	Name     string `json:"name" validate:"omitempty,min=1,max=100"`
-	Addr     string `json:"addr" validate:"omitempty,min=1,max=100"`
-	AuthPort *int   `json:"auth_port" validate:"omitempty,port"`
-	AcctPort *int   `json:"acct_port" validate:"omitempty,port"`
-	CoaPort  *int   `json:"coa_port" validate:"omitempty,port"`
-	Secret   string `json:"secret" validate:"omitempty,min=6,max=100"`
-	Role     string `json:"role" validate:"omitempty,oneof=proxy replicate"`
-	Weight   *int   `json:"weight" validate:"omitempty,gte=0"`
-	Status   string `json:"status" validate:"omitempty,oneof=enabled disabled"`
-	Remark   string `json:"remark" validate:"omitempty,max=500"`
+	NodeId         int64  `json:"node_id,string" validate:"omitempty,gte=0"`
+	Name           string `json:"name" validate:"omitempty,min=1,max=100"`
+	Addr           string `json:"addr" validate:"omitempty,min=1,max=100"`
+	AuthPort       *int   `json:"auth_port" validate:"omitempty,port"`
+	AcctPort       *int   `json:"acct_port" validate:"omitempty,port"`
+	CoaPort        *int   `json:"coa_port" validate:"omitempty,port"`
+	DisconnectMode string `json:"disconnect_mode" validate:"omitempty,oneof=coa radius"`
+	Secret         string `json:"secret" validate:"omitempty,min=6,max=100"`
+	Role           string `json:"role" validate:"omitempty,oneof=proxy replicate"`
+	Weight         *int   `json:"weight" validate:"omitempty,gte=0"`
+	Status         string `json:"status" validate:"omitempty,oneof=enabled disabled"`
+	Remark         string `json:"remark" validate:"omitempty,max=500"`
 }
 
 // realmRouteUpdatePayload relaxes validation rules for partial updates.
@@ -145,17 +147,18 @@ func CreateUpstream(c echo.Context) error {
 	}
 
 	item := domain.RadiusUpstream{
-		NodeId:   payload.NodeId,
-		Name:     payload.Name,
-		Addr:     payload.Addr,
-		AuthPort: intOrDefault(payload.AuthPort, 1812),
-		AcctPort: intOrDefault(payload.AcctPort, 1813),
-		CoaPort:  intOrDefault(payload.CoaPort, 3799),
-		Secret:   payload.Secret,
-		Role:     domain.UpstreamRoleProxy,
-		Weight:   intOrDefault(payload.Weight, 1),
-		Status:   "enabled",
-		Remark:   payload.Remark,
+		NodeId:         payload.NodeId,
+		Name:           payload.Name,
+		Addr:           payload.Addr,
+		AuthPort:       intOrDefault(payload.AuthPort, 1812),
+		AcctPort:       intOrDefault(payload.AcctPort, 1813),
+		CoaPort:        intOrDefault(payload.CoaPort, 3799),
+		DisconnectMode: domain.UpstreamDisconnectCoA,
+		Secret:         payload.Secret,
+		Role:           domain.UpstreamRoleProxy,
+		Weight:         intOrDefault(payload.Weight, 1),
+		Status:         "enabled",
+		Remark:         payload.Remark,
 	}
 	if payload.Role != "" {
 		item.Role = payload.Role
@@ -210,6 +213,9 @@ func UpdateUpstream(c echo.Context) error {
 	}
 	if payload.CoaPort != nil {
 		item.CoaPort = *payload.CoaPort
+	}
+	if payload.DisconnectMode != "" {
+		item.DisconnectMode = payload.DisconnectMode
 	}
 	if payload.Secret != "" {
 		item.Secret = payload.Secret
