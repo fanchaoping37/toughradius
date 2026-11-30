@@ -111,6 +111,23 @@ func setupTestEnv(t *testing.T) (*app.Application, *config.AppConfig) {
 	return application, cfg
 }
 
+// setTestMessageAuthenticator signs legacy integration packets with the NAS
+// secret. Production defaults to MA enforce (D5), so unsigned test packets are
+// correctly discarded by the server.
+func setTestMessageAuthenticator(t *testing.T, packet *radius.Packet, secret string) {
+	t.Helper()
+	if err := rfc2869.MessageAuthenticator_Set(packet, make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := packet.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rfc2869.MessageAuthenticator_Set(packet, computeMessageAuthenticator(wire, []byte(secret))); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRadiusIntegration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
@@ -236,6 +253,7 @@ func TestRadiusIntegration(t *testing.T) {
 		_ = rfc2865.NASIdentifier_SetString(packet, "test-nas")
 		_ = rfc2865.NASIPAddress_Set(packet, net.ParseIP("10.0.0.1"))
 
+		setTestMessageAuthenticator(t, packet, "secret")
 		response, err := radius.Exchange(context.Background(), packet, serverAddr)
 		if err != nil {
 			t.Fatal(err)
@@ -254,6 +272,7 @@ func TestRadiusIntegration(t *testing.T) {
 		_ = rfc2865.NASIdentifier_SetString(packet, "test-nas")
 		_ = rfc2865.NASIPAddress_Set(packet, net.ParseIP("10.0.0.1"))
 
+		setTestMessageAuthenticator(t, packet, "secret")
 		response, err := radius.Exchange(context.Background(), packet, serverAddr)
 		if err != nil {
 			t.Fatal(err)
@@ -278,6 +297,7 @@ func TestRadiusIntegration(t *testing.T) {
 		_ = rfc2869.NASPortID_SetString(packet, "Gi0/1/0:100.200")
 		_ = rfc2865.FramedIPAddress_Set(packet, net.ParseIP("192.168.88.10"))
 
+		setTestMessageAuthenticator(t, packet, "secret")
 		response, err := radius.Exchange(context.Background(), packet, serverAddr)
 		if err != nil {
 			t.Fatal(err)
@@ -308,6 +328,7 @@ func TestRadiusIntegration(t *testing.T) {
 		_ = rfc2869.NASPortID_SetString(packet, "vlanid=310;vlanid2=320;")
 		_ = rfc2865.FramedIPAddress_Set(packet, net.ParseIP("10.10.10.20"))
 
+		setTestMessageAuthenticator(t, packet, "secret")
 		response, err := radius.Exchange(context.Background(), packet, serverAddr)
 		if err != nil {
 			t.Fatal(err)
