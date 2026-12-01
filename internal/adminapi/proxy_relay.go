@@ -11,39 +11,18 @@ package adminapi
 
 import (
 	"context"
-	"fmt"
-	"net"
-	"strconv"
-	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/radiusd"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/proxy"
 	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
-	"layeh.com/radius"
 )
 
 const upstreamRelayTimeout = 5 * time.Second
-
-// upstreamStopRecent is a short-lived process-local guard against duplicate
-// upstream Accounting-Stop relays. Repeated operator clicks on the same
-// session must not settle the upstream twice. Durable task-level idempotency
-// for retries across restarts remains with the CoA task subsystem.
-var upstreamStopRecent sync.Map // key -> time.Time
-
-func upstreamStopOnce(key string) bool {
-	now := time.Now()
-	if previous, ok := upstreamStopRecent.Load(key); ok {
-		if now.Sub(previous.(time.Time)) < 30*time.Second {
-			return false
-		}
-	}
-	upstreamStopRecent.Store(key, now)
-	return true
-}
 
 // relayDisconnectUpstream sends a session termination to the upstream server
 // when a kicked session belongs to a proxied realm (multi-level ISP scenario).
@@ -85,7 +64,7 @@ func relayDisconnectUpstream(c echo.Context, session *domain.RadiusOnline) {
 
 	switch proxy.NormalizeDisconnectMode(up.DisconnectMode) {
 	case domain.UpstreamDisconnectRADIUS:
-		relayUpstreamAcctStop(up, upstreamUsername, session)
+		relayUpstreamAcctStop(appCtx, up, upstreamUsername, session)
 	default:
 		relayUpstreamDM(up, upstreamUsername, session)
 	}
@@ -128,61 +107,27 @@ func relayUpstreamDM(up *domain.RadiusUpstream, upstreamUsername string, session
 	)
 }
 
-// relayUpstreamAcctStop sends an RFC 2866 Accounting-Request(Stop) to an
-// upstream that has no dynamic-authorization endpoint. The packet carries the
-// converted operator username and the session's final counters.
-func relayUpstreamAcctStop(up *domain.RadiusUpstream, upstreamUsername string, session *domain.RadiusOnline) {
-	key := fmt.Sprintf("%d:%s:%s", up.ID, session.AcctSessionId, upstreamUsername)
-	if !upstreamStopOnce(key) {
-		zap.L().Debug("upstream accounting stop relay suppressed by recent duplicate",
+// relayUpstreamAcctStop persists an RFC 2866 Accounting-Stop intent.
+// Delivery is performed by the shared durable outbox worker, not inline with
+// the admin request. Database uniqueness replaces the process-local dedup map.
+func relayUpstreamAcctStop(appCtx interface{ DB() *gorm.DB }, up *domain.RadiusUpstream, upstreamUsername string, session *domain.RadiusOnline) {
+	manager := radiusd.NewUpstreamStopTaskManager(appCtx.DB())
+	task := radiusd.NewUpstreamStopTaskFromOnline(up, upstreamUsername, session)
+	if err := manager.Enqueue(context.Background(), task); err != nil {
+		zap.L().Error("enqueue upstream accounting stop relay failed",
 			zap.String("namespace", "proxy"),
 			zap.String("upstream", up.Name),
-			zap.String("username", upstreamUsername),
-			zap.String("acct_session_id", session.AcctSessionId),
-		)
-		return
-	}
-
-	packet, err := proxy.BuildUpstreamAcctStop(up, proxy.UpstreamStopIdentity{
-		Username:       upstreamUsername,
-		SessionID:      session.AcctSessionId,
-		NASIP:          session.NasAddr,
-		NASPortID:      session.NasPortId,
-		CallingStation: session.MacAddr,
-		SessionTime:    int64(session.AcctSessionTime),
-		InputOctets:    session.AcctInputTotal,
-		OutputOctets:   session.AcctOutputTotal,
-	})
-	if err != nil {
-		zap.L().Warn("upstream accounting stop relay build failed",
-			zap.String("namespace", "proxy"),
-			zap.String("upstream", up.Name),
-			zap.String("username", upstreamUsername),
-			zap.Error(err),
-		)
-		return
-	}
-
-	addr := net.JoinHostPort(up.Addr, strconv.Itoa(proxy.UpstreamAcctPort(up)))
-	ctx, cancel := context.WithTimeout(context.Background(), upstreamRelayTimeout)
-	defer cancel()
-	client := &radius.Client{Retry: 0, MaxPacketErrors: 1}
-	if _, err := client.Exchange(ctx, packet, addr); err != nil {
-		zap.L().Warn("upstream accounting stop relay failed",
-			zap.String("namespace", "proxy"),
-			zap.String("upstream", up.Name),
-			zap.String("target", addr),
 			zap.String("username", upstreamUsername),
 			zap.String("acct_session_id", session.AcctSessionId),
 			zap.Error(err),
 		)
 		return
 	}
-	zap.L().Info("upstream accounting stop relay sent",
+	zap.L().Info("upstream accounting stop queued",
 		zap.String("namespace", "proxy"),
 		zap.String("upstream", up.Name),
 		zap.String("username", upstreamUsername),
 		zap.String("mode", domain.UpstreamDisconnectRADIUS),
-		zap.String("target", addr),
+		zap.String("acct_session_id", session.AcctSessionId),
 	)
 }
