@@ -153,11 +153,22 @@ func (m *UpstreamStopTaskManager) Execute(ctx context.Context, task *domain.Radi
 	addr := net.JoinHostPort(task.UpstreamAddr, strconv.Itoa(task.UpstreamPort))
 	var resp *radius.Packet
 	var sendErr error
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < 2 && task.Attempts < upstreamStopMaxAttempts; attempt++ {
+		// Persist the attempt counter before the UDP exchange. A process crash
+		// after transmission must not reset the retry budget on restart.
+		res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamStopTask{}).
+			Where("id = ? AND lease_owner = ?", task.ID, owner).
+			UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errors.New("upstream stop outbox: lease lost before send")
+		}
+		task.Attempts++
 		attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		resp, sendErr = m.exchange(attemptCtx, packet, addr)
 		cancel()
-		task.Attempts++
 		if sendErr == nil {
 			break
 		}
