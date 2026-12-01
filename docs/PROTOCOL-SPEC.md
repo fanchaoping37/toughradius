@@ -413,6 +413,10 @@ ToughRADIUS 现状：
   使用租约 CAS 防多实例并发，重启后继续处理 `pending/sending`；网络重试复用相同 Identifier 与稳定属性，
   ACK → `ack`、明确非 Accounting-Response → `nak`、超过 8 次无有效响应 → `unknown`，不会把未知结果记为成功。
   本地 NAS CoA/DM 仍使用独立的 `radius_coa_task`，二者 Secret 与任务边界不同。UNKNOWN / NAK / FAILED 仅可查看与线下核对，当前没有人工重投或结案写操作，避免对结果未知的 Stop 造成重复副作用。真实上游互通仍待验证 → 见偏差 D4。
+
+**RFC 5176 Disconnect durable Outbox（2026-12-01）**：`radius_upstream_dm_task` 现覆盖两类上游 DM 来源：① PANABIT Stop 且 `disconnect_mode=coa`，在本地 Accounting-Response 前持久化；② 管理员主动断开代理会话，在管理动作中持久化。任务只保存上游 ID / 目标地址端口、转换后用户名、NAS 与会话定位属性、Identifier 和投递状态，不保存上游 Secret；Worker 通过 `NewUpstreamSecretResolver` 从托管凭据库解析，绝不使用 NAS Secret。唯一键为 Upstream ID + NAS IP + Acct-Session-Id；ACK / NAK 分别记录为终态，超时、无认证响应或会话状态无法确认记录为 UNKNOWN，不提供自动重发。CoAService 在单次执行中以相同 packet / Identifier 完成一次协议重传；任务级 UNKNOWN 不跨进程自动再发，避免会话 handoff 后误踢新会话。
+
+**协议待补齐项**：当前上游 Disconnect-Request 尚未附加 RFC 2869 Event-Timestamp（RFC 5176 §6.3 建议在未使用 IPsec replay protection 时携带）；并且虽然任务固定 Identifier，跨进程重新构造时 Request Authenticator 是否保持一致尚未通过代码级验证 / 抓包确认。故当前只能确认“同一次 CoAService exchange 内复用同一报文重传”，不能宣称跨重启的完整 RFC 5176 retransmission identity 已验收。
 - 冻结语义：上游 Secret 不得用于 NAS 出站动态授权；上游 Disconnect 要真正下线，
   必须用该会话 NAS 自己的 Secret。handoff 后结果未知不得自动重发 Disconnect。
   **实现落地**：`CoAResult.Unknown` 标记 ACK+201 / NAK+503 / 超时 / MA 丢弃；
