@@ -138,22 +138,24 @@ func main() {
 
 	// Drain the durable upstream Accounting-Stop outbox. The resolver loads
 	// the upstream by ID and obtains its current secret through the managed vault;
-	// no credential is stored in the task row.
-	g.Go(func() error {
-		manager := radiusd.NewUpstreamStopTaskManager(application.DB()).
-			WithSecretResolver(radiusd.NewUpstreamSecretResolver(application.DB()))
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-		for {
-			sent, err := manager.ProcessPending(context.Background(), 50)
-			if err != nil {
-				log.Printf("upstream Accounting-Stop outbox worker failed: %v", err)
-			} else if sent > 0 {
-				log.Printf("upstream Accounting-Stop outbox: %d task(s) processed", sent)
-			}
-			<-ticker.C
+	// no credential is stored in the task row. The application scheduler owns
+	// the periodic worker lifecycle instead of a detached infinite goroutine.
+	stopManager := radiusd.NewUpstreamStopTaskManager(application.DB()).
+		WithSecretResolver(radiusd.NewUpstreamSecretResolver(application.DB()))
+	drainUpstreamStops := func() {
+		processed, err := stopManager.ProcessPending(context.Background(), 50)
+		if err != nil {
+			log.Printf("upstream Accounting-Stop outbox worker failed: %v", err)
+		} else if processed > 0 {
+			log.Printf("upstream Accounting-Stop outbox: %d task(s) processed", processed)
 		}
-	})
+	}
+	drainUpstreamStops() // recover tasks immediately during startup
+	if scheduler := application.Scheduler(); scheduler != nil {
+		if _, err := scheduler.AddFunc("@every 10s", drainUpstreamStops); err != nil {
+			log.Printf("register upstream Accounting-Stop outbox worker failed: %v", err)
+		}
+	}
 
 	// Initialize plugin system after RadiusService is created
 	plugins.InitPlugins(application, radiusService.SessionRepo, radiusService.AccountingRepo)
