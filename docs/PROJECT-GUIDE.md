@@ -385,7 +385,7 @@ erDiagram
 | JWT 密钥 | `web.secret` / `TOUGHRADIUS_WEB_SECRET`（生产必设） |
 | RADIUS 端口 | `radiusd.auth_port=1812`、`acct_port=1813`、`radsec_port=2083` |
 | 开启代理 | `radiusd.proxy_enabled=true` + `TOUGHRADIUS_RADIUS_PROXY_*` |
-| 开启 CoA 入站 | `radiusd.dynauth_enabled=true` + `dynauth_port=3799` + `dynauth_secret` |
+| 开启 CoA / Disconnect 入站 | `radiusd.dynauth_enabled=true` + `dynauth_port=3799`；来源必须登记为 `net_nas` 或 `radius_upstream(role=proxy)`，分别使用各自 Secret，不配置共享兜底密钥 |
 | 开启 Portal V2 协议侧 | `portal.enabled=true` + `TOUGHRADIUS_PORTAL_*`（本项目监听 UDP 50100） |
 | Portal NAS 端口 | `portal.nas_port=2000` / `TOUGHRADIUS_PORTAL_NAS_PORT=2000` / `portal_nas.port=2000`；报文**发往 NAS UDP 2000** |
 | 对接上游 / 代拨网关 | `radiusd.proxy_enabled=true` + `radius_upstream` / `radius_realm_route`（出站**统一 PAP**，全接入类型可转换） |
