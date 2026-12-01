@@ -19,12 +19,9 @@ import (
 
 // Acct proxy/replicate integration.
 //
-// After the local Accounting-Response has been sent to the NAS, two async
-// side-channels may run:
-//   - route forwarding: when the username matches an enabled realm route with
-//     AcctMode both/forward, the Accounting-Request is forwarded upstream
-//     (multi-level ISP / roaming billing hand-off).
-//   - replication: a verbatim copy goes to every role=replicate upstream.
+// After local Accounting validation, proxy-side intents are prepared before
+// Accounting-Response: PANABIT RADIUS-mode Stop is persisted synchronously to
+// the outbox; route forwarding and replication remain asynchronous side-channels.
 
 // acctShouldForward reports whether the route wants this accounting packet
 // forwarded upstream. On/Off packets have no username and are never forwarded.
@@ -36,8 +33,8 @@ func acctShouldForward(route *domain.RadiusRealmRoute) bool {
 }
 
 // dispatchAcctProxy evaluates forwarding and replication for an accounting
-// request. Safe to call synchronously: all upstream I/O happens in the
-// submitted task or detached goroutines.
+// request. It performs only local outbox persistence synchronously; upstream
+// network I/O remains in worker tasks or detached goroutines.
 func (s *AcctService) dispatchAcctProxy(r *radius.Request, username string) {
 	if s.Proxy == nil {
 		return
