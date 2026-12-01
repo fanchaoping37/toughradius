@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`44156682bcffca78efd4ec18bd36528f82ade68b`（上游 Accounting-Stop Outbox 管理只读查询 API 与前端列表 / 详情；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`147a4b3b8215875d9f5c46de3bd5bb4b951c6b95`（上游 Accounting-Stop Outbox 管理只读查询 API 与前端列表 / 详情；新增 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -12,14 +12,14 @@
 > 协议层另见唯一有效手册 [`docs/PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md)：与本文并列、维度不同，
 > 本文管架构状态与验收口径，协议手册管线上规范、业务流程与已知偏差。
 >
-> **2026-12-01 追加（本轮性质）**：在上游 Accounting-Stop 独立持久化 Outbox 基础上，新增只读管理查询 API（状态 / 上游 / 用户 / Session 过滤、分页、详情）与 React Admin 列表 / 详情；不开放 UNKNOWN 自动重发，不暴露内部 lease owner / dedup key。本轮未运行测试、编译、前端构建、迁移或联调。EAP 认证按用户要求暂缓，不纳入当前开发任务。此前按偏差表推进
+> **2026-12-01 追加（本轮性质）**：在上游 Accounting-Stop Outbox 基础上新增 `radius_replicate_task`，实现 Access / Accounting 镜像逐目的地持久化、去重、稳定包标识、租约 fencing、有限重试、启动及周期恢复；新增管理员只读查询 API 与前端列表 / 详情。按用户要求未运行测试、编译、前端构建、迁移或联调。EAP 认证按用户要求暂缓，不纳入当前开发任务。此前按偏差表推进
 > **D1 / D2 / D3 / D4 / D5 / D6 / D9**：① 对账不再合成 Stop，只写 `STOP_MISSING` 离线候选（D1，`b235bb3…`）；
 > ② 出站代理统一 PAP（D2）；③ 正常 Accounting 路径按会话增量计费接线（D3）；
 > ④ 上游强制下线按 `disconnect_mode` 选择 DM 或 Accounting-Stop（D4）；
 > ⑤ MA 默认 `enforce`、EAP 强制 MA、代理上游响应 MA 核验（D5，`b235bb3…`）；
 > ⑥ 认证侧 RFC 5080 精确响应缓存与 Proxy-State 回送（D6，`8f88b9d…`）；
 > ⑦ 五类 Secret 分类、AES-GCM 密文完整性、版本轮换与审计（D9，`8f88b9d…`）。
-> 历史代码基准上的自动化测试记录见第 19 节；**本轮新增 Outbox 管理 API / 前端资源未执行测试、编译或构建**，且真实设备 / 商户联调尚未完成，均按第 1.3 节标记"待验证"。
+> 历史代码基准上的自动化测试记录见第 19 节；**本轮新增 Outbox 管理 API / 前端资源及 replicate Outbox 未执行测试、编译或构建**，且真实设备 / 商户联调尚未完成，均按第 1.3 节标记"待验证"。
 > 2026-11-27 的 7 条业务冻结语义继续有效。
 >
 > **2026-12-01 追加（本轮性质）**：补齐**账务商业化闭环**——账期结算 `billing_statement`、
@@ -125,7 +125,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/radiusd/proxy` | realm 匹配、上游池、凭据转换、转发/抄送客户端 | 已接线 |
 | `internal/radiusd/plugins/eap` | 已有 EAP 代码保留；本阶段暂缓，不纳入商业版当前验收范围 | 暂缓 |
 | `internal/radiusd/plugins/accounting` | Start/Interim/Stop/NAS-On/Off handler、报文合规 | 已接线 |
-| `internal/domain` | 38 个 GORM 实体与迁移清单 | 已接线 |
+| `internal/domain` | 39 个 GORM 实体与迁移清单 | 已接线 |
 | `internal/app` | 应用装配、迁移、动态配置、缓存刷新、cron、metrics | 已接线 |
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
@@ -327,7 +327,7 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 
 | 能力 | 实现 | 状态 |
 |---|---|---|
-| 抄送（replicate） | 管线执行后把原始 Access-Request / Accounting-Request 逐属性复制、用该上游 Secret 重签，异步发往所有 `role=replicate` 上游；不等待响应、不参与认证决策（**详见 7.3**） | 已接线（旁路） |
+| 抄送（replicate） | 每个 `role=replicate` 目的地独立写入 `radius_replicate_task`；Access 在 NAS 身份校验后先写 prepared task，管线结束补充 Class 并 ready，崩溃后 30 秒宽限恢复；Accounting 在本地 ACK 前写 ready task。Worker 用托管 Secret 重建并重签报文，固定 Identifier / Access Authenticator，逐目标租约与最多 8 次尝试；不参与认证决策与计费 | 已接线，待投递 / 多实例验收（详见 7.3） |
 | 负载均衡 | realm=`*` 兜底路由 + round_robin / weight 池，横向分发到后端 RADIUS 节点 | 已接线 |
 | 代理转发 | `proxy_dispatch` 阶段命中路由即转发，Accept/Reject 原样回 NAS（重签密钥与 MA） | 已接线 |
 | 凭据转换（冻结：出站统一 PAP） | `UserPrefix+本地名+UserSuffix` 重写用户名；出站前剥离 CHAP-Password(3) / CHAP-Challenge(60) / State(24) / EAP-Message(79) 与全部 Microsoft VSA，仅重建 PAP `User-Password`（优先 `MappedPassword`） | 已接线（D2，待设备联调；见下注） |
@@ -349,20 +349,20 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 > `role=replicate` 抄送副本仍逐属性复制，不受此约束（审计镜像，非认证转发）。
 > 已通过代理包单测，**真实运营商 AAA 互通待验证**。
 
-### 7.3 一次 Access-Request 中的异步抄送副本（`role=replicate`）具体做什么（澄清 1）
+### 7.3 `role=replicate` 逐目的地持久化镜像（澄清 1）
 
 | 维度 | 行为（以当前代码为准） |
 |---|---|
-| **触发点** | `radius_auth.go` 的 `ServeRADIUS` 在 9 阶段管线 `Execute` **返回之后**调用 `replicateAuthRequest`；条件为 `Proxy != nil`、`ctx.NAS != nil`（已通过 NAS 查找）、`!ctx.IsEAP`。**与本地认证 / 代理转发分支无关，也与 Accept / Reject 结果无关**——只要请求通过 NAS 校验就抄送。 |
+| **触发点** | Access：`stageNasLookup` 在 NAS 身份校验成功后创建 prepared task，之后管线返回时补充套餐 `Class` 并置 ready；若进程在中途崩溃，worker 在 30 秒宽限后发送无 Class 的原始副本。条件仍为 `Proxy != nil`、NAS 校验成功、非 EAP。Accounting：`dispatchAcctProxy` 在 Accounting-Response 前为每个目标创建 ready task。抄送与 Accept / Reject 结果无关。 |
 | **发给谁** | `Service.ReplicateTargets()`：所有 `status=enabled && role=replicate` 的 `radius_upstream`，**每个目标各发一份**；不走 realm 路由、不做负载均衡选择、不含 `role=proxy` 目标。 |
 | **复制什么** | `buildReplicaPacket` 逐属性复制原始 Access-Request（含 VSA），跳过 `Message-Authenticator` 后用**该 replicate 上游自己的 Secret** 重新签名；Accounting 副本额外重算 RFC 2866 Request Authenticator。`User-Name` / `User-Password` 保持原值，**不做账号转换**。 |
 | **附加信息** | 若本地用户已加载且套餐缓存命中，追加 `Class = profile=<套餐名>`，让镜像/分析服务器识别用户套餐与用户组；计费副本 `enrichClass=""`，不附加。 |
-| **怎么发** | 每个目标起一个 goroutine fire-and-forget，`2s` 超时，投递到该上游的 `auth_port`（`authPortOf`）。**不等待、不解析上游响应**，响应直接丢弃。 |
-| **不影响什么** | 不参与认证决策、不改变回 NAS 的 Access-Accept / Reject、不产生计费扣费、不写在线会话、不重试；失败只记 Warn 日志与 `MetricsRadiusProxyReplicateFail` 指标。 |
+| **怎么发** | `radius_replicate_task` 每个目的地一条记录；worker 启动时立即 drain、之后每 10 秒执行，单轮最多 100 条；租约 45 秒，多实例 CAS claim，发送前持久化 attempts，每轮最多 2 次、总预算 8 次，单次 2 秒，失败 30 秒后重试。目标端口保持现有行为：所有副本均投递 `auth_port`。 |
+| **不影响什么** | 不参与认证决策、不改变回 NAS 的 Access-Accept / Reject、不产生计费扣费、不写在线会话；发送结果只影响镜像任务状态。`sent` 表示收到经 RADIUS 客户端验证的响应，超预算无响应为 `unknown`，构包失败为 `failed`。 |
 | **用途** | 旁路镜像 / 审计 / 数据同步 / 灰度 / 双写，把认证请求副本交给其他 RADIUS、DNS 或分析服务器（对应一期"抄送给其他 radius 或 dns 服务器"需求）。镜像服务器与本项目**不共享状态**。 |
 | **与 `role=proxy` 的区别** | `proxy` 同步阻塞、命中 realm 路由、转换凭据、**上游响应决定本项目的认证结果**；`replicate` 异步旁路、不命中路由、不转换凭据、**结果被丢弃**。 |
 | **计费侧同样存在** | `dispatchAcctProxy` 在 Accounting-Response 发出后无条件 `ReplicatePacket(r.Packet, "")`，把 Accounting-Request 副本发给所有 replicate 上游（当前实现同样投递到 `auth_port`，计费副本端口策略待设备联调确认）。 |
-| **已知限制** | 进程内无队列 / 持久化，进程退出或网络抖动会丢副本；**best-effort**，不保证送达与顺序，多实例不共享。不得把它当审计真相源或计费依据。 |
+| **已知限制** | 任务已持久化且按目的地独立去重，但尚未做数据库迁移、多实例与真实镜像服务器验收；`unknown` 暂无自动人工重投入口。副本仍不是审计真相源或计费依据，目标端口仍需部署侧确认。 |
 
 ---
 
@@ -720,7 +720,8 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 9. 前端 `web/node_modules` 仍缺失，未执行 `npm run type-check`；此项继续列为待验证。
 10. **2026-12-01 前序轮次：按用户要求未执行任何测试、编译、压力测试或设备联调。**
 11. **2026-12-01 上游 Stop Outbox：按用户要求未执行测试、编译、压力测试、数据库迁移演练或真实上游联调；新表迁移与 worker 运行状态均待验证。**
-12. **2026-12-01 Outbox 运维查询：新增 `GET /api/v1/radius-upstream-stop-tasks` 与 `/:id` 只读 API，并注册 React Admin 列表 / 详情资源；按用户要求未执行 Go 测试 / 编译、前端 type-check / build、数据库迁移或设备联调。该管理面仅观察任务状态，不提供 UNKNOWN 自动重发。**
+12. **2026-12-01 Outbox 运维查询：新增上游 Stop 任务只读 API / React Admin 页面；按用户要求未执行 Go 测试 / 编译、前端 type-check / build、数据库迁移或设备联调。该管理面仅观察任务状态，不提供 UNKNOWN 自动重发。**
+13. **2026-12-01 Replicate Outbox：新增 `radius_replicate_task` 与逐目标 worker，Access 在 NAS 校验后预建任务并在管线后补 Class，Accounting 在本地 ACK 前入队；启动 / 周期 drain、租约 fencing、8 次重试上限、只读管理 API / 前端。按用户要求未执行测试、编译、前端构建、迁移或真实目标联调。**
 
 **2026-11-27 业务澄清的当前归属**：7 条冻结语义继续有效；其中 ② 出站 PAP、③ 增量计费、
 ④ 上游下线模式选择已于本轮落地并有自动化验证，详见第 6.3 / 7.2 / 9.3 / 18 节；
@@ -750,5 +751,6 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 2026-12-01 | `d6c6fa0`（账务商业化闭环，rebase 后） | **账务商业化闭环**：新增 `billing_statement` / `billing_invoice` / `billing_credit_event` 三表与 `internal/billing/commercial.go`（账期汇总、结算、开票/冲销、CSV 导出、信用控制）；`ApplyCreditControl` 经可注入 `SessionTerminator` 终止会话，`radiusd.AccountSessionTerminator` 按用户名查在线会话、写 durable `radius_coa_task` 后发 RFC 5176 Disconnect；`app/jobs.go` 新增每小时 `SchedCreditControl`（opt-in 阈值）；`adminapi/commercial.go` 暴露账单/发票/信用事件/信用策略 API；前端 `finance.tsx` + `App.tsx` 注册 3 个只读资源。测试基础设施：慢速 UDP 集成测试加 `//go:build integration` 标签，共享辅助抽到 `integration_helpers_test.go`，移除重复 `InitDb()`。**待账单侧金额核对、商户回调联调、并发压测。** |
 | 2026-12-01 | `6f6b1df`（CoA 租约与审计补齐） | **CoA/DAS 租约与审计补齐**：① `CoAResult.Unknown` 标记 ACK+201 / NAK+503 / 超时 / MA 丢弃，`CoATaskManager.Pending` 仅返回 `sending`，`unknown`/`timeout` 终局不自动重发 Disconnect；② `radius_coa_task` 增加 `NasID`/`LeaseOwner`/`LeaseUntil`，`Claim` CAS 防多实例重复下发，`CompleteByOwner` 拒绝过期 owner；③ 发包前固定并持久化 Identifier，重启重投经 `NewNASSecretResolver` 走 D9 托管密钥池重新解析 NAS Secret；④ 审计查询与 CSV/JSON 导出 API + 前端只读资源；⑤ 修复远端并行提交遗留的编译错误（`dynauth_server.go` 字段引用、`sendProxiedAccept` 测试签名、`radius_auth_grant` 表名断言、未用 import）。**多实例并发与真实设备联调待验收；给上游的 Accounting-Stop 仍未纳入 durable outbox。**
 | 2026-12-01 | `7b5507a66a4de1ce1efb1e18bd3c0e687abb0e6e`（NAS 来源操作审计） | 扩展 `radius_session_action_audit`，增加来源类型 / 来源 ID / 来源 IP 与请求 Session-Timeout；新增 `DynAuthService.applyNASDynamicAuthorization`，在同一数据库事务内完成 NAS 主动 Disconnect 的本地在线会话删除或 CoA 的 Session-Timeout 更新及审计写入。审计提交失败则回滚会话变更并向 NAS 返回 NAK；NAS 主动操作仍不转发上游、不合成 Accounting-Stop。更新 `docs/PROTOCOL-SPEC.md`。**按用户要求未运行测试、编译、压测或设备联调。**
+| 2026-12-01 | `147a4b3b8215875d9f5c46de3bd5bb4b951c6b95`（Replicate durable Outbox） | 新增 `radius_replicate_task`，每个 replicate 目的地独立去重与持久化；Access 在 NAS 校验后预建 prepared task，管线结束补充 Class 并 ready，30 秒宽限负责崩溃恢复；Accounting 在本地 Accounting-Response 前入队。Worker 固定 Identifier / Access Authenticator、托管 Secret 重解析、租约 fencing、每轮最多 2 次、总计最多 8 次，启动与每 10 秒恢复；新增管理员只读 API 与前端列表 / 详情。PANABIT DM 仍为 best-effort。按用户要求未执行测试、编译、前端构建、迁移或联调。 |
 | 2026-12-01 | `44156682bcffca78efd4ec18bd36528f82ade68b`（上游 Stop Outbox 运维查询、权限收紧与筛选） | 新增 `GET /api/v1/radius-upstream-stop-tasks`，支持状态、上游 ID、转换后用户名、Acct-Session-Id 过滤及分页；新增任务详情接口，列表 / 详情均限制管理员与超级管理员；响应 DTO 不暴露内部 dedup key / lease owner；前端新增只读列表与详情资源，并提供状态、上游 ID、用户名、Session ID 筛选。UNKNOWN / NAK / FAILED 暂不提供自动重投，避免未核实远端结果时重复发送 Stop。按用户要求未运行测试、编译、前端构建、迁移或联调。 |
 | 2026-12-01 | `a58b432b93a3189f925e17a55bc625236be6075d`（上游 Accounting-Stop durable outbox） | 新增 `radius_upstream_stop_task` 与 `UpstreamStopTaskManager`，管理端踢线及 PANABIT Stop 的 RADIUS 模式统一先落库；任务不存 Secret，发送时按 Upstream ID 经托管密钥库解析；固定 Identifier / Event-Timestamp，尝试次数发包前持久化，租约 CAS 与 owner fencing，启动后及周期 Worker 恢复 `pending/sending`，ACK / NAK / UNKNOWN 明确分态；Accounting 入站去重后先写上游 Stop 意图再回 Accounting-Response。同步更新 `docs/PROTOCOL-SPEC.md`。**按用户要求未运行测试、编译、压测或设备联调，待验证。** |
