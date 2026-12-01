@@ -1,0 +1,257 @@
+package radiusd
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"time"
+
+	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/pkg/common"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	upstreamDMLeaseTTL = 45 * time.Second
+	upstreamDMMaxAttempts = 8
+	upstreamDMRetryDelay = 30 * time.Second
+)
+
+// UpstreamDMTaskManager is the durable delivery worker for RFC 5176
+// Disconnect-Request messages addressed to an upstream DAS. Credentials are
+// resolved at send time and are never copied into the outbox row.
+type UpstreamDMTaskManager struct {
+	db *gorm.DB
+	resolveSecret func(context.Context, int64) (*domain.RadiusUpstream, string, error)
+}
+
+func NewUpstreamDMTaskManager(db *gorm.DB) *UpstreamDMTaskManager {
+	return &UpstreamDMTaskManager{db: db}
+}
+
+func (m *UpstreamDMTaskManager) WithSecretResolver(fn func(context.Context, int64) (*domain.RadiusUpstream, string, error)) *UpstreamDMTaskManager {
+	m.resolveSecret = fn
+	return m
+}
+
+// Enqueue snapshots the upstream identity and RFC 5176 session selectors.
+// The unique key makes repeated local Stop/admin actions idempotent.
+func (m *UpstreamDMTaskManager) Enqueue(ctx context.Context, task *domain.RadiusUpstreamDMTask) error {
+	if m == nil || m.db == nil || task == nil || task.UpstreamID <= 0 ||
+		task.UpstreamAddr == "" || task.UpstreamPort <= 0 ||
+		task.AcctSessionID == "" || (task.NASIP == "" && task.NASIdentifier == "") {
+		return errors.New("upstream DM outbox: incomplete task")
+	}
+	if task.ID == 0 {
+		task.ID = common.UUIDint64()
+	}
+	if task.Identifier == 0 {
+		var b [1]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return fmt.Errorf("upstream DM outbox: identifier: %w", err)
+		}
+		task.Identifier = int(b[0])
+	}
+	if task.Status == "" {
+		task.Status = "pending"
+	}
+	now := time.Now().UTC()
+	if task.CreatedAt.IsZero() {
+		task.CreatedAt = now
+	}
+	if task.NextAttemptAt.IsZero() {
+		task.NextAttemptAt = now
+	}
+	if task.DedupKey == "" {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%d|%s|%s", task.UpstreamID, task.NASIP, task.AcctSessionID)))
+		task.DedupKey = hex.EncodeToString(sum[:])
+	}
+	return m.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "dedup_key"}}, DoNothing: true,
+	}).Create(task).Error
+}
+
+func (m *UpstreamDMTaskManager) Pending(ctx context.Context, limit int) ([]domain.RadiusUpstreamDMTask, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var tasks []domain.RadiusUpstreamDMTask
+	err := m.db.WithContext(ctx).
+		Where("status IN ? AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until < ?)",
+			[]string{"pending", "sending"}, time.Now().UTC(), time.Now().UTC()).
+		Order("id ASC").Limit(limit).Find(&tasks).Error
+	return tasks, err
+}
+
+func (m *UpstreamDMTaskManager) Claim(ctx context.Context, id int64, owner string) (bool, error) {
+	now := time.Now().UTC()
+	res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamDMTask{}).
+		Where("id = ? AND status IN ? AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until < ?)",
+			id, []string{"pending", "sending"}, now, now).
+		Updates(map[string]interface{}{"status": "sending", "lease_owner": owner, "lease_until": now.Add(upstreamDMLeaseTTL)})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+func (m *UpstreamDMTaskManager) complete(ctx context.Context, task *domain.RadiusUpstreamDMTask, owner, status, response, message string, next time.Time) error {
+	now := time.Now().UTC()
+	updates := map[string]interface{}{
+		"status": status, "response_code": response, "error": message,
+		"attempts": task.Attempts, "lease_owner": "", "lease_until": time.Time{},
+		"next_attempt_at": next, "finished_at": now,
+	}
+	if status == "pending" {
+		updates["finished_at"] = time.Time{}
+	}
+	res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamDMTask{}).
+		Where("id = ? AND lease_owner = ? AND lease_until > ?", task.ID, owner, now).
+		Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return errors.New("upstream DM outbox: lease lost; result discarded")
+	}
+	return nil
+}
+
+// Execute performs one transmission attempt. RFC 5176 requires retransmission
+// of an unchanged Disconnect-Request with the same Identifier; each retry uses
+// the task's pinned Identifier and unchanged session selectors. A timeout is
+// retried only within the bounded budget; the terminal state is UNKNOWN.
+func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.RadiusUpstreamDMTask, owner string) error {
+	if m.resolveSecret == nil {
+		return errors.New("upstream DM outbox: managed secret resolver is required")
+	}
+	if task.Attempts >= upstreamDMMaxAttempts {
+		return m.complete(ctx, task, owner, "unknown", "", "upstream Disconnect outcome unknown after retry budget", time.Time{})
+	}
+	up, secret, err := m.resolveSecret(ctx, task.UpstreamID)
+	if err != nil {
+		return m.complete(ctx, task, owner, "pending", "", "resolve upstream secret: "+err.Error(), time.Now().UTC().Add(upstreamDMRetryDelay))
+	}
+	if up == nil || secret == "" {
+		return m.complete(ctx, task, owner, "pending", "", "resolved upstream identity or secret is empty", time.Now().UTC().Add(upstreamDMRetryDelay))
+	}
+
+	// Persist the attempt before the exchange so a crash cannot reset the
+	// retry budget. The task never contains the upstream shared secret.
+	res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamDMTask{}).
+		Where("id = ? AND lease_owner = ? AND lease_until > ?", task.ID, owner, time.Now().UTC()).
+		UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return errors.New("upstream DM outbox: lease lost before send")
+	}
+	task.Attempts++
+
+	identity := SessionIdentity{
+		Username: task.Username, NasIP: task.NASIP, NasIdentifier: task.NASIdentifier,
+		AcctSessionID: task.AcctSessionID, FramedIP: task.FramedIP,
+		CallingStation: task.CallingStation, NasPortID: task.NASPortID,
+	}
+	target := CoATarget{Addr: task.UpstreamAddr, Port: task.UpstreamPort, Secret: secret}
+	client := NewCoAService(nil, WithCoATimeout(5*time.Second), WithCoARetries(0), WithCoAIdentifier(task.Identifier))
+	result, sendErr := client.Disconnect(ctx, target, identity)
+	if sendErr != nil {
+		return m.complete(ctx, task, owner, "failed", "", sendErr.Error(), time.Time{})
+	}
+	if result != nil && result.Success && result.ResponseCode == "Disconnect-ACK" {
+		task.SentAt = time.Now().UTC()
+		return m.complete(ctx, task, owner, "ack", result.ResponseCode, "", time.Time{})
+	}
+	if result != nil && result.ResponseCode == "Disconnect-NAK" {
+		return m.complete(ctx, task, owner, "nak", result.ResponseCode, result.ErrorCauseText, time.Time{})
+	}
+	if result != nil && result.Unknown {
+		if task.Attempts >= upstreamDMMaxAttempts {
+			message := "upstream Disconnect outcome unknown after retry budget"
+			if result.Err != "" {
+				message += ": " + result.Err
+			}
+			return m.complete(ctx, task, owner, "unknown", result.ResponseCode, message, time.Time{})
+		}
+		message := "upstream Disconnect response not received"
+		if result.Err != "" {
+			message += ": " + result.Err
+		}
+		return m.complete(ctx, task, owner, "pending", result.ResponseCode, message, time.Now().UTC().Add(upstreamDMRetryDelay))
+	}
+	code := ""
+	if result != nil {
+		code = result.ResponseCode
+	}
+	return m.complete(ctx, task, owner, "failed", code, "unexpected upstream Disconnect response", time.Time{})
+}
+
+func (m *UpstreamDMTaskManager) ProcessPending(ctx context.Context, limit int) (int, error) {
+	tasks, err := m.Pending(ctx, limit)
+	if err != nil {
+		return 0, err
+	}
+	owner := fmt.Sprintf("upstream-dm-%d", common.UUIDint64())
+	processed := 0
+	var firstErr error
+	for i := range tasks {
+		if ctx.Err() != nil {
+			break
+		}
+		claimed, claimErr := m.Claim(ctx, tasks[i].ID, owner)
+		if claimErr != nil {
+			if firstErr == nil { firstErr = claimErr }
+			continue
+		}
+		if !claimed { continue }
+		if err := m.Execute(ctx, &tasks[i], owner); err != nil {
+			if firstErr == nil { firstErr = err }
+			continue
+		}
+		processed++
+	}
+	return processed, firstErr
+}
+
+// NewUpstreamDMTaskFromOnline snapshots an operator-terminated session.
+func NewUpstreamDMTaskFromOnline(up *domain.RadiusUpstream, username string, session *domain.RadiusOnline) *domain.RadiusUpstreamDMTask {
+	if up == nil || session == nil { return nil }
+	return &domain.RadiusUpstreamDMTask{
+		UpstreamID: up.ID, UpstreamName: up.Name, UpstreamAddr: up.Addr, UpstreamPort: proxyUpstreamCoAPort(up),
+		Username: username, AcctSessionID: session.AcctSessionId, NASIP: session.NasAddr,
+		NASIdentifier: session.NasId, NASPortID: session.NasPortId, FramedIP: session.FramedIpaddr,
+		CallingStation: session.MacAddr,
+	}
+}
+
+// NewUpstreamDMTaskFromPacket snapshots only RFC 5176 identification attributes.
+func NewUpstreamDMTaskFromPacket(up *domain.RadiusUpstream, packet *radius.Packet, username string) *domain.RadiusUpstreamDMTask {
+	if up == nil || packet == nil { return nil }
+	nasIP := rfc2865.NASIPAddress_Get(packet).String()
+	return &domain.RadiusUpstreamDMTask{
+		UpstreamID: up.ID, UpstreamName: up.Name, UpstreamAddr: up.Addr, UpstreamPort: proxyUpstreamCoAPort(up),
+		Username: username, AcctSessionID: rfc2866.AcctSessionID_GetString(packet),
+		NASIP: nasIP, NASIdentifier: rfc2865.NASIdentifier_GetString(packet),
+		NASPortID: rfc2869.NASPortID_GetString(packet), FramedIP: rfc2865.FramedIPAddress_Get(packet).String(),
+		CallingStation: rfc2865.CallingStationID_GetString(packet),
+	}
+}
+
+// proxyUpstreamCoAPort keeps this task constructor independent from the proxy
+// package's internal endpoint helpers while preserving the configured port.
+func proxyUpstreamCoAPort(up *domain.RadiusUpstream) int {
+	if up.CoaPort > 0 { return up.CoaPort }
+	return DefaultCoAPort
+}
+
+// Keep net/strconv imports local to this manager's endpoint contract.
+var _ = net.JoinHostPort
+var _ = strconv.Itoa
