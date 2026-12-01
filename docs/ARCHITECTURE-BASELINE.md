@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`147a4b3b8215875d9f5c46de3bd5bb4b951c6b95`（上游 Accounting-Stop Outbox 管理只读查询 API 与前端列表 / 详情；新增 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`e554b4bdaf224fa7d46757c4cdb96bbe58f0d5e6`（上游 Accounting-Stop Outbox 管理只读查询 API 与前端列表 / 详情；新增 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -327,7 +327,7 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 
 | 能力 | 实现 | 状态 |
 |---|---|---|
-| 抄送（replicate） | 每个 `role=replicate` 目的地独立写入 `radius_replicate_task`；Access 在 NAS 身份校验后先写 prepared task，管线结束补充 Class 并 ready，崩溃后 30 秒宽限恢复；Accounting 在本地 ACK 前写 ready task。Worker 用托管 Secret 重建并重签报文，固定 Identifier / Access Authenticator，逐目标租约与最多 8 次尝试；不参与认证决策与计费 | 已接线，待投递 / 多实例验收（详见 7.3） |
+| 抄送（replicate） | 每个 `role=replicate` 目的地独立写入 `radius_replicate_task`；Access 在 NAS 身份校验后先写 prepared task，管线结束补充 Class 并 ready，崩溃后 30 秒宽限恢复；Accounting 在本地 ACK 前写 ready task。Worker 用托管 Secret 重建并重签报文，固定 Identifier / Access Authenticator，按请求 Code 校验响应类型，逐目标租约与最多 8 次尝试；不参与认证决策与计费 | 已接线，待投递 / 多实例验收（详见 7.3） |
 | 负载均衡 | realm=`*` 兜底路由 + round_robin / weight 池，横向分发到后端 RADIUS 节点 | 已接线 |
 | 代理转发 | `proxy_dispatch` 阶段命中路由即转发，Accept/Reject 原样回 NAS（重签密钥与 MA） | 已接线 |
 | 凭据转换（冻结：出站统一 PAP） | `UserPrefix+本地名+UserSuffix` 重写用户名；出站前剥离 CHAP-Password(3) / CHAP-Challenge(60) / State(24) / EAP-Message(79) 与全部 Microsoft VSA，仅重建 PAP `User-Password`（优先 `MappedPassword`） | 已接线（D2，待设备联调；见下注） |
@@ -358,10 +358,10 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 | **复制什么** | `buildReplicaPacket` 逐属性复制原始 Access-Request（含 VSA），跳过 `Message-Authenticator` 后用**该 replicate 上游自己的 Secret** 重新签名；Accounting 副本额外重算 RFC 2866 Request Authenticator。`User-Name` / `User-Password` 保持原值，**不做账号转换**。 |
 | **附加信息** | 若本地用户已加载且套餐缓存命中，追加 `Class = profile=<套餐名>`，让镜像/分析服务器识别用户套餐与用户组；计费副本 `enrichClass=""`，不附加。 |
 | **怎么发** | `radius_replicate_task` 每个目的地一条记录；worker 启动时立即 drain、之后每 10 秒执行，单轮最多 100 条；租约 45 秒，多实例 CAS claim，发送前持久化 attempts，每轮最多 2 次、总预算 8 次，单次 2 秒，失败 30 秒后重试。目标端口保持现有行为：所有副本均投递 `auth_port`。 |
-| **不影响什么** | 不参与认证决策、不改变回 NAS 的 Access-Accept / Reject、不产生计费扣费、不写在线会话；发送结果只影响镜像任务状态。`sent` 表示收到经 RADIUS 客户端验证的响应，超预算无响应为 `unknown`，构包失败为 `failed`。 |
+| **不影响什么** | 不参与认证决策、不改变回 NAS 的 Access-Accept / Reject、不产生计费扣费、不写在线会话；发送结果只影响镜像任务状态。`sent` 表示收到与请求 Code 匹配且经 RADIUS 客户端验证的响应，超预算无响应为 `unknown`，构包失败为 `failed`。 |
 | **用途** | 旁路镜像 / 审计 / 数据同步 / 灰度 / 双写，把认证请求副本交给其他 RADIUS、DNS 或分析服务器（对应一期"抄送给其他 radius 或 dns 服务器"需求）。镜像服务器与本项目**不共享状态**。 |
 | **与 `role=proxy` 的区别** | `proxy` 同步阻塞、命中 realm 路由、转换凭据、**上游响应决定本项目的认证结果**；`replicate` 异步旁路、不命中路由、不转换凭据、**结果被丢弃**。 |
-| **计费侧同样存在** | `dispatchAcctProxy` 在 Accounting-Response 发出后无条件 `ReplicatePacket(r.Packet, "")`，把 Accounting-Request 副本发给所有 replicate 上游（当前实现同样投递到 `auth_port`，计费副本端口策略待设备联调确认）。 |
+| **计费侧同样存在** | `dispatchAcctProxy` 在 Accounting-Response 发出前为每个 replicate 上游持久化一条 ready task；Accounting-Request 仍投递到现有 `auth_port`，端口策略待设备联调确认。 |
 | **已知限制** | 任务已持久化且按目的地独立去重，但尚未做数据库迁移、多实例与真实镜像服务器验收；`unknown` 暂无自动人工重投入口。副本仍不是审计真相源或计费依据，目标端口仍需部署侧确认。 |
 
 ---
