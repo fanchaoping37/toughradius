@@ -3,7 +3,7 @@
 > **当前唯一有效的协议规范与业务流程参考文档**
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`dev-freeradius-compare`
-> 代码基准提交：`147a4b3b8215875d9f5c46de3bd5bb4b951c6b95`（上游 Stop Outbox 管理查询 API 与前端只读资源）
+> 代码基准提交：`e554b4bdaf224fa7d46757c4cdb96bbe58f0d5e6`（上游 Stop Outbox 管理查询 API 与前端只读资源）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
 > **定位（与架构基线并列，维度不同）**
@@ -334,7 +334,7 @@ ToughRADIUS 现状：
   原始属性快照、45 秒租约 fencing；worker 启动时 drain、每 10 秒执行，单次 2 秒、每轮最多 2 次、总预算 8 次，
   失败 30 秒后重试。发送时通过托管密钥库解析目标 Secret，数据库不保存 Secret。
   该链路仍是旁路镜像，不参与认证决策、不写本地 Session、不计费；`sent` 代表收到合法 RADIUS 响应，
-  超预算无响应标记 `unknown`。镜像目标仍使用现有 `auth_port`，端口策略待部署侧确认。
+  Accounting 请求必须收到 Accounting-Response，Access 请求必须收到 Access-Accept / Reject / Challenge；错误响应类型记为 `failed`，超预算无响应标记 `unknown`。镜像目标仍使用现有 `auth_port`，端口策略待部署侧确认。
 - Proxy-State 精确回送与认证响应去重已接线；replicate Outbox 已接线但待迁移、多实例及真实目标验收 → 见偏差 D6。
 
 ### 4.5 Accounting
