@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`4ad453c545bfde212c4adf0875cdd586c099abd8`（新增 `radius_upstream_dm_task` durable Disconnect Outbox，覆盖 PANABIT DM 与管理端上游踢线；此前 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`abe29d8909572b521a047e14a66e35afec34c127`（新增 `radius_upstream_dm_task` durable Disconnect Outbox，覆盖 PANABIT DM 与管理端上游踢线；此前 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -28,7 +28,7 @@
 > RFC 5176 Disconnect；周期任务 `SchedCreditControl` 默认 opt-in。账单/发票/信用事件 API 与
 > 前端只读列表同步。仍待账单侧金额核对、商户回调联调、并发压测。
 | 2026-12-01 | `4ad453c`（Disconnect Outbox 崩溃恢复收敛） | `UpstreamDMTaskManager` 对过期 sending lease 做保守恢复：attempts=0 的未发任务回 pending；已持久化发送意图的任务转 UNKNOWN，不在进程重启后重新构造报文盲目重发；Pending / Claim 只领取 pending。此举避免跨进程 Request Authenticator 未确认时重复 Disconnect。 |
-| 2026-12-01 | `4ff0cac`（上游 Disconnect durable Outbox） | 新增 `radius_upstream_dm_task` 与 `UpstreamDMTaskManager`；PANABIT Stop 的 `disconnect_mode=coa` 在 Accounting-Response 前持久化，管理员主动踢线同步入队；worker 通过托管上游 Secret resolver 发送，单次 CoAService exchange 内同包 / 同 Identifier 重传；崩溃后未发出的任务可恢复，已记录发送意图但租约过期的任务转 UNKNOWN，不跨进程盲目重发；ACK / NAK 记录终态，超时或会话上下文不确定记 UNKNOWN；新增管理员只读 API 与 React Admin 页面。RFC 5176 Event-Timestamp 尚未加入，跨进程 Request Authenticator 稳定性待验证。按用户要求未运行测试、编译、前端构建、数据库迁移或设备联调。 |
+| 2026-12-01 | `4ff0cac`（上游 Disconnect durable Outbox） | 新增 `radius_upstream_dm_task` 与 `UpstreamDMTaskManager`；PANABIT Stop 的 `disconnect_mode=coa` 在 Accounting-Response 前持久化，管理员主动踢线同步入队；worker 通过托管上游 Secret resolver 发送，单次 CoAService exchange 内同包 / 同 Identifier 重传；崩溃后未发出的任务可恢复，已记录发送意图但租约过期的任务转 UNKNOWN，不跨进程盲目重发；ACK / NAK 记录终态，超时或会话上下文不确定记 UNKNOWN；新增管理员只读 API 与 React Admin 页面。出站 Disconnect-Request 已固定 RFC 2869 Event-Timestamp 与 Identifier；同一 CoAService exchange 重用同一 Packet / Secret。入站 DAS 已按 RFC 5176 §6.3 校验存在的 Event-Timestamp（默认 300 秒窗口），并按源 IP/UDP 端口 + Identifier 缓存响应以抑制重复操作；重复缓存为进程内状态，重启 / 多实例共享仍待持久化收敛。按用户要求未运行测试、编译、前端构建、数据库迁移或设备联调。 |
 
 ---
 
@@ -676,7 +676,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、**出站仅 PAP** 凭据转换、DAS 中继；replicate 异步旁路语义明确（7.3）；**上游下线按模式选择 DM/Stop（D4）** | 主动健康检查、EAP 代理、多实例会话；设备联调 |
 | EAP | **暂缓** | 现有代码保留，不继续开发，不纳入当前商业版验收 | 未经用户重新确认不恢复 EAP 开发 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎及正常 Accounting 路径已接线（D3）；账期结算、发票、账单 CSV 导出、信用控制与欠费自动停机（可注入 terminator，durable CoA outbox） | 账单侧金额核对、并发压测、真实商户回调 |
-| CoA / Disconnect / Upstream Stop Outbox | 已接线，待验收 | RFC 5176、NAS CoA/DM durable task、固定 ID 重投、DAS 双来源隔离与属性白名单、NAS 来源操作事务审计；管理端上游 DM / Accounting-Stop 按模式分发；欠费停机经 `AccountSessionTerminator` 写 durable CoA 任务；新增 `radius_upstream_stop_task` 覆盖管理端与 PANABIT 上游 Accounting-Stop；新增 `radius_upstream_dm_task` 覆盖 PANABIT DM 与管理端上游 Disconnect-Request，均通过托管上游 Secret 解析、租约 fencing、启动 / 周期恢复与只读管理页 | 多实例并发验收、真实 NAS / 上游 AAA 联调、上游 Secret 轮换与任务恢复演练；UNKNOWN / NAK / FAILED 仅只读展示，人工重投 / 结案策略待定义；handoff 跨会话重投仍禁用 |
+| CoA / Disconnect / Upstream Stop Outbox | 已接线，待验收 | RFC 5176、NAS CoA/DM durable task、固定 ID 重投、DAS 双来源隔离与属性白名单、NAS 来源操作事务审计；管理端上游 DM / Accounting-Stop 按模式分发；欠费停机经 `AccountSessionTerminator` 写 durable CoA 任务；新增 `radius_upstream_stop_task` 覆盖管理端与 PANABIT 上游 Accounting-Stop；新增 `radius_upstream_dm_task` 覆盖 PANABIT DM 与管理端上游 Disconnect-Request，均通过托管上游 Secret 解析、租约 fencing、启动 / 周期恢复与只读管理页；出站 DM 固定 Event-Timestamp / Identifier，入站 DAS 校验时间窗并缓存重复响应；管理员踢线在 NAS 操作前同步写入上游 Outbox | 多实例并发验收、真实 NAS / 上游 AAA 联调、上游 Secret 轮换与任务恢复演练；UNKNOWN / NAK / FAILED 仅只读展示，人工重投 / 结案策略待定义；handoff 跨会话重投仍禁用 |
 | Portal V2 | 部分实现 | UDP 协议侧、**50100 监听 / NAS 2000 发送方向明确**（澄清 5）、auth_ticket、HTTP bridge | V3/H3C、MAC-Trigger、设备互通、多实例状态；登录页 URL 由 NAS 配置、本项目不托管（澄清 6） |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅为协议参考实现，默认关闭 | 不纳入商业化交付面；Portal Web 登录页 URL 在 NAS 上配置（11.1），本轮不删代码 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 网关/NAS 认证计费受理、**全接入类型（IPoE/PPPoE/EAP/Portal）统一账号转换转发**（澄清 7）、**出站仅 PAP**（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、CTCC/CMCC/CUCC 固定 IP 模板、DNS 抄送、上游 Stop / Disconnect Outbox 互通与多实例验收；契约见 `docs/dial-gateway-integration.md` |
@@ -740,6 +740,8 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
+| 2026-12-01 | `abe29d8`（上游 DM Event-Timestamp / 入站重放检查 / 管理动作同步入队） | `radius_upstream_dm_task` 增加固定 Event-Timestamp（RFC 2869 #55）与 NAS-Port 选择器；`CoAService` 支持在 Disconnect-Request 中写入固定 Event-Timestamp，worker 每次交换使用同一 Identifier / 属性 / Secret。`dynAuthServer` 对携带 Event-Timestamp 的入站请求按 300 秒默认窗口校验，过期 / 多值请求静默丢弃；按 RFC 5176 §2.3 的源 IP + 源 UDP 端口 + Identifier 缓存响应，重复请求重放原始响应字节，避免重复执行会话副作用。管理员 POST Disconnect 与 DELETE force-offline 在执行本地 NAS 操作 / 删除本地在线记录前同步持久化上游 Disconnect 或 Accounting-Stop 意图；入队失败时中止本地动作，不再使用 Echo Context goroutine。按用户要求未执行测试、编译、前端构建、数据库迁移或设备联调。入站去重目前为进程内缓存，重启 / 多实例共享去重及真实 peer Event-Timestamp 时间窗互通待验收。** |
+
 | 2026-12-01 | `b51ea03b53ee285bc3514400a9888644d5496c50` | **认证来源快照与 3799 双来源处理**：新增 `radius_auth_grant`，Access-Accept 前持久化来源；Accounting Start 通过 NAS IP + NAS-Identifier + User-Name + Acct-Session-Id 精确消费，固化 `RadiusOnline` 与 `RadiusAccounting` 的认证来源、上游 ID、Realm、转换后用户名。3799 按源 IP 唯一识别上游或 NAS，分别使用对应 Secret 类型；上游请求仅可作用于其认证过的会话并转发所属 NAS，NAS 主动 Disconnect/CoA 只同步本地会话，不转发上游。全局 DynAuth Secret 不再作为兜底；DynAuth 增加基础属性白名单，未知属性与 VSA fail-closed；认证来源 Grant 持久化失败时 Access-Accept fail-closed。EAP 按用户要求暂缓；本轮未测试、未编译、未联调。 |
 | 2026-11-27 | `3e61b9d` | 建立唯一有效基线。汇总四批二开：`064eeec` 代理子系统核心、`db452b7` DynAuth、`21db012` 管理 API、`094b575` Portal V2、`f118a52` 校园 AAA 核心、`3e61b9d` 九大接入网/认证增强模块。 |
 | 2026-11-27 | `3e61b9d` | 明确"开发前对照、开发后更新、旧版删除"规则；标注孤儿包（payment/cache/analytics/pppoe）与已知失败。 |
