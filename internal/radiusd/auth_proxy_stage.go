@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
+	"github.com/talkincode/toughradius/v9/internal/domain"
 	radiuserrors "github.com/talkincode/toughradius/v9/internal/radiusd/errors"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/proxy"
 	"go.uber.org/zap"
@@ -47,7 +48,9 @@ func (s *AuthService) stageProxyDispatch(ctx *AuthPipelineContext) error {
 
 	switch result.Response.Code {
 	case radius.CodeAccessAccept:
-		s.sendProxiedAccept(ctx, result.Response)
+		if err := s.sendProxiedAccept(ctx, result.Response, result.Upstream, route); err != nil {
+			return radiuserrors.NewAuthErrorWithStage(app.MetricsRadiusRejectOther, fmt.Sprintf("persist upstream authentication grant: %v", err), StageProxyDispatch)
+		}
 	case radius.CodeAccessReject:
 		s.sendProxiedReject(ctx, result.Response)
 	default:
@@ -61,13 +64,17 @@ func (s *AuthService) stageProxyDispatch(ctx *AuthPipelineContext) error {
 // sendProxiedAccept relays an upstream Access-Accept to the NAS. Upstream
 // reply attributes are copied (minus the upstream Message-Authenticator) and
 // the response is re-signed with the NAS shared secret.
-func (s *AuthService) sendProxiedAccept(ctx *AuthPipelineContext, upstream *radius.Packet) {
+func (s *AuthService) sendProxiedAccept(ctx *AuthPipelineContext, upstreamPacket *radius.Packet, selected *domain.RadiusUpstream, route *domain.RadiusRealmRoute) error {
 	// A successful upstream authentication invalidates any recently cached
 	// rejection reason for this username.
 	dialRejectReasons.Delete(ctx.Username)
 
+	if err := s.persistAuthGrant(ctx, "upstream", selected, route); err != nil {
+		return err
+	}
+
 	resp := ctx.Request.Response(radius.CodeAccessAccept)
-	for _, attr := range upstream.Attributes {
+	for _, attr := range upstreamPacket.Attributes {
 		if attr.Type == rfc2869.MessageAuthenticator_Type {
 			continue
 		}
@@ -83,6 +90,7 @@ func (s *AuthService) sendProxiedAccept(ctx *AuthPipelineContext, upstream *radi
 		zap.String("nasip", ctx.RemoteIP),
 		zap.String("realm", s.ProxyRouteRealm(ctx.Username)),
 	)
+	return nil
 }
 
 // sendProxiedReject relays an upstream Access-Reject to the NAS. The upstream
