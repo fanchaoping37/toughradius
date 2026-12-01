@@ -323,6 +323,7 @@ const upstreamStopTaskFields: FieldSpec[] = [
   { source: 'status', label: '状态' },
   { source: 'attempts', label: '发送尝试', kind: 'number' },
   { source: 'identifier', label: 'Identifier', kind: 'number' },
+  { source: 'event_timestamp', label: 'Event-Timestamp', kind: 'number' },
   { source: 'response_code', label: '响应码' },
   { source: 'error', label: '最后错误' },
   { source: 'created_at', label: '入队时间', kind: 'date' },
