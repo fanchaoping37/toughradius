@@ -120,8 +120,20 @@ func (s *AcctService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
 
 	vendorReq := s.ParseVendor(r, nas.VendorCode)
 
-	responseSent := s.SendResponse(w, r)
+	if !fresh {
+		// Retransmitted Accounting requests still receive the normal response,
+		// but must not enqueue another upstream Stop or repeat side effects.
+		if s.SendResponse(w, r) {
+			app.IncRadiusMetric(app.MetricsRadiusAccounting)
+		}
+		return
+	}
 
+	// Persist proxy-side outbox intents before acknowledging the Accounting
+	// packet. A process restart after the ACK can therefore recover the Stop.
+	s.dispatchAcctProxy(r, username)
+
+	responseSent := s.SendResponse(w, r)
 	if responseSent {
 		app.IncRadiusMetric(app.MetricsRadiusAccounting)
 		zap.S().Info("radius accounting",
@@ -129,13 +141,6 @@ func (s *AcctService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
 			zap.String("metrics", app.MetricsRadiusAccounting),
 		)
 	}
-
-	if !fresh {
-		return
-	}
-
-	// Proxy forwarding + replication side-channels (async upstream I/O).
-	s.dispatchAcctProxy(r, username)
 
 	// async process accounting with back-pressure aware submit
 	task := func() {
