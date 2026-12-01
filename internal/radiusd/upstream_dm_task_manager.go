@@ -145,9 +145,13 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 
 	// Persist the attempt before the exchange so a crash cannot reset the
 	// retry budget. The task never contains the upstream shared secret.
+	task.SentAt = time.Now().UTC()
 	res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamDMTask{}).
-		Where("id = ? AND lease_owner = ? AND lease_until > ?", task.ID, owner, time.Now().UTC()).
-		UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		Where("id = ? AND lease_owner = ? AND lease_until > ?", task.ID, owner, task.SentAt).
+		Updates(map[string]interface{}{
+			"attempts": gorm.Expr("attempts + 1"),
+			"sent_at": task.SentAt,
+		})
 	if res.Error != nil {
 		return res.Error
 	}
