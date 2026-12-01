@@ -351,6 +351,45 @@ export const UpstreamStopTaskList = upstreamStopTasks.List;
 export const UpstreamStopTaskShow = upstreamStopTasks.Show;
 export const UpstreamStopTaskIcon = CoAIcon;
 
+// 5. Upstream Disconnect-Request outbox (read-only operations) -------------
+const upstreamDMTaskFields: FieldSpec[] = [
+  { source: 'id', label: '任务ID' },
+  { source: 'upstream_name', label: '上游' },
+  { source: 'upstream_addr', label: '目标地址' },
+  { source: 'username', label: '转换后用户名' },
+  { source: 'acct_session_id', label: 'Acct-Session-Id' },
+  { source: 'nas_ip', label: 'NAS IP' },
+  { source: 'identifier', label: 'Identifier', kind: 'number' },
+  { source: 'status', label: '状态' },
+  { source: 'attempts', label: '发送尝试', kind: 'number' },
+  { source: 'response_code', label: '响应码' },
+  { source: 'error', label: '最后错误' },
+  { source: 'created_at', label: '入队时间', kind: 'date' },
+  { source: 'sent_at', label: '发送时间', kind: 'date' },
+  { source: 'finished_at', label: '结束时间', kind: 'date' },
+];
+const upstreamDMTTasks = makeResource({
+  name: 'radius-upstream-dm-tasks',
+  label: '上游 Disconnect Outbox',
+  fields: upstreamDMTaskFields,
+  filters: [
+    <SelectInput source="status" label="状态" choices={[
+      { id: 'pending', name: '待发送/重试' },
+      { id: 'sending', name: '发送中' },
+      { id: 'ack', name: '已确认' },
+      { id: 'nak', name: '上游拒绝' },
+      { id: 'unknown', name: '结果未知' },
+      { id: 'failed', name: '失败' },
+    ]} alwaysOn />,
+    <TextInput source="upstream_id" label="上游ID" />,
+    <TextInput source="username" label="用户名" />,
+    <TextInput source="acct_session_id" label="Session ID" />,
+  ],
+});
+export const UpstreamDMTaskList = upstreamDMTTasks.List;
+export const UpstreamDMTaskShow = upstreamDMTTasks.Show;
+export const UpstreamDMTaskIcon = CoAIcon;
+
 // 5. CoA tasks (read-only audit) --------------------------------------------
 const coaTaskFields: FieldSpec[] = [
   { source: 'id', label: 'ID' },
