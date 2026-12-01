@@ -145,7 +145,7 @@ type WebConfig struct {
 //   - DynAuthEnabled gates the inbound RFC 5176 dynamic-authorization server
 //     (upstream-initiated CoA/Disconnect relayed to the NAS)
 //   - DynAuthPort is the dynamic-authorization listener port (default 3799)
-//   - DynAuthSecret is the fallback shared secret for dynamic-authorization
+//   - DynAuthSecret is a deprecated compatibility field; dynamic-authorization peers must be inventoried separately.
 //     clients that are not registered as proxy upstreams
 type RadiusdConfig struct {
 	Enabled      bool   `yaml:"enabled" json:"enabled"`
@@ -163,7 +163,7 @@ type RadiusdConfig struct {
 	ProxyRetry     int    `yaml:"proxy_retry" json:"proxy_retry"`         // upstream retransmission count (default 2)
 	DynAuthEnabled bool   `yaml:"dynauth_enabled" json:"dynauth_enabled"` // enable inbound CoA/Disconnect listener
 	DynAuthPort    int    `yaml:"dynauth_port" json:"dynauth_port"`       // inbound dynamic-authorization port (default 3799)
-	DynAuthSecret  string `yaml:"dynauth_secret" json:"dynauth_secret"`   // fallback dynamic-authorization shared secret
+	DynAuthSecret  string `yaml:"dynauth_secret" json:"dynauth_secret"`   // deprecated; ignored (use NAS / upstream inventory secrets)
 
 	Debug bool `yaml:"debug" json:"debug"`
 }
@@ -813,7 +813,6 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvIntValue("TOUGHRADIUS_RADIUS_PROXY_RETRY", &cfg.Radiusd.ProxyRetry)
 	setEnvBoolValue("TOUGHRADIUS_RADIUS_DYNAUTH_ENABLED", &cfg.Radiusd.DynAuthEnabled)
 	setEnvIntValue("TOUGHRADIUS_RADIUS_DYNAUTH_PORT", &cfg.Radiusd.DynAuthPort)
-	setEnvValue("TOUGHRADIUS_RADIUS_DYNAUTH_SECRET", &cfg.Radiusd.DynAuthSecret)
 
 	// Portal protocol subsystem
 	setEnvBoolValue("TOUGHRADIUS_PORTAL_ENABLED", &cfg.Portal.Enabled)
