@@ -2,9 +2,11 @@ package radiusd
 
 import (
 	"context"
+	"errors"
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
@@ -12,6 +14,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"layeh.com/radius"
 	"layeh.com/radius/rfc2865"
 	"layeh.com/radius/rfc2866"
@@ -48,17 +51,11 @@ func NewDynAuthService(radiusService *RadiusService) *DynAuthService {
 }
 
 // dynAuthServer binds the UDP listener and serves packets until shutdown.
-type dynAuthCachedReply struct {
-	wire      []byte
-	expiresAt time.Time
-}
-
+// Duplicate-request state is stored in the shared database, not process memory,
+// so retransmissions are suppressed across restarts and service instances.
 type dynAuthServer struct {
 	conn    net.PacketConn
 	service *DynAuthService
-
-	dedupMu sync.Mutex
-	dedup   map[string]dynAuthCachedReply
 }
 
 // ListenDynAuthServer binds the dynamic-authorization UDP listener. It is a
@@ -140,12 +137,30 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 		return
 	}
 
-	// RFC 5176 §2.3: a DAS must detect duplicates from the same source
-	// IP/UDP port and Identifier. Replay the exact cached response instead of
-	// reapplying the session operation.
-	if cached, found := s.cachedDuplicateReply(packet, remote, time.Now().UTC()); found {
-		if _, err := s.conn.WriteTo(cached, remote); err != nil {
-			zap.L().Error("dynauth duplicate response write failed", zap.Error(err))
+	if packet.Code != radius.CodeDisconnectRequest && packet.Code != radius.CodeCoARequest {
+		zap.L().Warn("dynauth unsupported packet code dropped",
+			zap.String("namespace", "dynauth"),
+			zap.String("remote", remoteAddrHost(remote)),
+			zap.String("code", packet.Code.String()),
+		)
+		return
+	}
+
+	// RFC 5176 §2.3: reserve the source IP/UDP port + Identifier before any
+	// session side effect. A duplicate replays the exact cached response; a
+	// duplicate arriving while the first request is processing is silently
+	// discarded and can be retransmitted by the peer later.
+	duplicate, cached, dedupErr := s.reserveDynAuthRequest(packet, remote, time.Now().UTC())
+	if dedupErr != nil {
+		zap.L().Error("dynauth duplicate journal unavailable; request dropped",
+			zap.String("namespace", "dynauth"), zap.Error(dedupErr))
+		return
+	}
+	if duplicate {
+		if len(cached) > 0 {
+			if _, err := s.conn.WriteTo(cached, remote); err != nil {
+				zap.L().Error("dynauth duplicate response write failed", zap.Error(err))
+			}
 		}
 		return
 	}
@@ -317,7 +332,10 @@ func (s *dynAuthServer) reply(packet *radius.Packet, secret []byte, code radius.
 		zap.L().Error("dynauth reply encode error", zap.Error(err))
 		return
 	}
-	s.cacheDuplicateReply(packet, remote, wire, time.Now().UTC())
+	if err := s.completeDynAuthRequest(packet, remote, wire, time.Now().UTC()); err != nil {
+		zap.L().Error("dynauth duplicate journal response persistence failed",
+			zap.String("namespace", "dynauth"), zap.Error(err))
+	}
 	if _, err := s.conn.WriteTo(wire, remote); err != nil {
 		zap.L().Error("dynauth reply write error", zap.Error(err))
 	}
@@ -329,45 +347,80 @@ func dynAuthDuplicateKey(packet *radius.Packet, remote net.Addr) string {
 	if packet == nil || remote == nil {
 		return ""
 	}
-	return remote.String() + "|" + strconv.Itoa(int(packet.Identifier))
+	sum := sha256.Sum256([]byte(remote.String() + "|" + strconv.Itoa(int(packet.Identifier))))
+	return hex.EncodeToString(sum[:])
 }
 
-func (s *dynAuthServer) cachedDuplicateReply(packet *radius.Packet, remote net.Addr, now time.Time) ([]byte, bool) {
+// reserveDynAuthRequest durably reserves a request before session processing.
+// A still-processing duplicate is dropped; a completed duplicate receives the
+// exact previously signed response bytes.
+func (s *dynAuthServer) reserveDynAuthRequest(packet *radius.Packet, remote net.Addr, now time.Time) (bool, []byte, error) {
 	key := dynAuthDuplicateKey(packet, remote)
-	if key == "" {
-		return nil, false
+	if key == "" || s.service == nil || s.service.AppContext() == nil {
+		return false, nil, errors.New("dynauth duplicate journal is unavailable")
 	}
-	s.dedupMu.Lock()
-	defer s.dedupMu.Unlock()
-	entry, ok := s.dedup[key]
-	if !ok {
-		return nil, false
+	db := s.service.AppContext().DB().WithContext(context.Background())
+	row := domain.RadiusDynAuthDedup{
+		DedupKey: key, SourceEndpoint: remote.String(), Identifier: int(packet.Identifier),
+		RequestCode: int(packet.Code), RequestAuthenticator: append([]byte(nil), packet.Authenticator[:]...),
+		Status: "processing", ExpiresAt: now.Add(dynAuthEventTimestampWindow), CreatedAt: now, UpdatedAt: now,
 	}
-	if !now.Before(entry.expiresAt) {
-		delete(s.dedup, key)
-		return nil, false
+	res := db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "dedup_key"}}, DoNothing: true,
+	}).Create(&row)
+	if res.Error != nil {
+		return false, nil, res.Error
 	}
-	return append([]byte(nil), entry.wire...), true
+	if res.RowsAffected == 1 {
+		return false, nil, nil
+	}
+
+	// Reclaim only an expired row. The conditional update is the cross-instance
+	// compare-and-swap; exactly one DAS instance can own the new request window.
+	updates := map[string]interface{}{
+		"source_endpoint": remote.String(), "identifier": int(packet.Identifier),
+		"request_code": int(packet.Code),
+		"request_authenticator": append([]byte(nil), packet.Authenticator[:]...),
+		"status": "processing", "response_packet": nil,
+		"expires_at": now.Add(dynAuthEventTimestampWindow), "created_at": now, "updated_at": now,
+	}
+	claim := db.Model(&domain.RadiusDynAuthDedup{}).
+		Where("dedup_key = ? AND expires_at <= ?", key, now).Updates(updates)
+	if claim.Error != nil {
+		return false, nil, claim.Error
+	}
+	if claim.RowsAffected == 1 {
+		return false, nil, nil
+	}
+
+	var existing domain.RadiusDynAuthDedup
+	if err := db.Where("dedup_key = ?", key).First(&existing).Error; err != nil {
+		return false, nil, err
+	}
+	if !now.Before(existing.ExpiresAt) {
+		return false, nil, errors.New("dynauth duplicate journal claim raced; retry packet")
+	}
+	return true, append([]byte(nil), existing.ResponsePacket...), nil
 }
 
-func (s *dynAuthServer) cacheDuplicateReply(packet *radius.Packet, remote net.Addr, wire []byte, now time.Time) {
+func (s *dynAuthServer) completeDynAuthRequest(packet *radius.Packet, remote net.Addr, wire []byte, now time.Time) error {
 	key := dynAuthDuplicateKey(packet, remote)
-	if key == "" || len(wire) == 0 {
-		return
+	if key == "" || s.service == nil || s.service.AppContext() == nil {
+		return errors.New("dynauth duplicate journal is unavailable")
 	}
-	s.dedupMu.Lock()
-	defer s.dedupMu.Unlock()
-	if s.dedup == nil {
-		s.dedup = make(map[string]dynAuthCachedReply)
+	res := s.service.AppContext().DB().WithContext(context.Background()).
+		Model(&domain.RadiusDynAuthDedup{}).
+		Where("dedup_key = ? AND status = ?", key, "processing").
+		Updates(map[string]interface{}{
+			"status": "done", "response_packet": append([]byte(nil), wire...), "updated_at": now,
+		})
+	if res.Error != nil {
+		return res.Error
 	}
-	for existing, entry := range s.dedup {
-		if !now.Before(entry.expiresAt) {
-			delete(s.dedup, existing)
-		}
+	if res.RowsAffected != 1 {
+		return errors.New("dynauth duplicate journal reservation was lost before response")
 	}
-	s.dedup[key] = dynAuthCachedReply{
-		wire: append([]byte(nil), wire...), expiresAt: now.Add(dynAuthEventTimestampWindow),
-	}
+	return nil
 }
 
 // validateDynAuthAttributes enforces the currently supported RFC 5176 attribute
