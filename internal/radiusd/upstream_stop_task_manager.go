@@ -118,7 +118,7 @@ func (m *UpstreamStopTaskManager) complete(ctx context.Context, task *domain.Rad
 		updates["finished_at"] = time.Time{}
 	}
 	res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamStopTask{}).
-		Where("id = ? AND lease_owner = ?", task.ID, owner).Updates(updates)
+		Where("id = ? AND lease_owner = ? AND lease_until > ?", task.ID, owner, now).Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -157,7 +157,7 @@ func (m *UpstreamStopTaskManager) Execute(ctx context.Context, task *domain.Radi
 		// Persist the attempt counter before the UDP exchange. A process crash
 		// after transmission must not reset the retry budget on restart.
 		res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamStopTask{}).
-			Where("id = ? AND lease_owner = ?", task.ID, owner).
+			Where("id = ? AND lease_owner = ? AND lease_until > ?", task.ID, owner, time.Now().UTC()).
 			UpdateColumn("attempts", gorm.Expr("attempts + 1"))
 		if res.Error != nil {
 			return res.Error
