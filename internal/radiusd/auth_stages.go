@@ -91,6 +91,22 @@ func (s *AuthService) stageNasLookup(ctx *AuthPipelineContext) error {
 		ctx.Response = ctx.Request.Response(radius.CodeAccessAccept)
 	}
 
+	// Persist one prepared mirror intent per enabled replicate destination
+	// immediately after NAS identity validation and before any auth response
+	// can be emitted. The pipeline fills optional Class metadata on completion.
+	if nas != nil && !ctx.IsEAP && s.Proxy != nil && s.AppContext() != nil {
+		manager := NewReplicateTaskManager(s.AppContext().DB())
+		sourceKey, enqueueErr := manager.Enqueue(ctx.Context, ctx.Request.Packet,
+			ReplicateRemoteAddr(ctx.Request.RemoteAddr), s.Proxy.ReplicateTargets(), "", false)
+		if enqueueErr != nil {
+			zap.L().Warn("prepare RADIUS replicate outbox failed",
+				zap.String("namespace", "proxy"), zap.String("username", ctx.Username),
+				zap.Error(enqueueErr))
+		} else {
+			ctx.ReplicateSourceKey = sourceKey
+		}
+	}
+
 	return nil
 }
 
