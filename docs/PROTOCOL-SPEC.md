@@ -401,9 +401,14 @@ ToughRADIUS 现状：
   `proxy/upstream_disconnect.go` 构造带 RFC 2866 keyed Authenticator 的 Stop，携带转换后用户名、
   `Acct-Session-Id/Time`、64 位流量与 `Acct-Terminate-Cause=AdminReset(6)`；不携带 PAP / CHAP 凭据，
   也不添加 MA（无 EAP 时 RFC 3579 不要求，且先算 MA 会破坏 keyed Authenticator）。
-  `adminapi/proxy_relay.go` 与 PANABIT Stop 联动均按模式分发，连续重复 Stop 由 30 秒进程内去重抑制；
-  **给上游的 Accounting-Stop 尚未纳入 durable outbox**（本地 NAS CoA/DM 已经
-  `radius_coa_task` 持久化重投，两者不同），真实互通待验证 → 见偏差 D4。
+  `adminapi/proxy_relay.go` 与 PANABIT Stop 联动均按模式分发。**RADIUS 模式现已接入独立 durable outbox**
+  `radius_upstream_stop_task`：本地 Accounting-Stop 入站去重后，先持久化上游 Stop 意图再向 NAS 返回
+  Accounting-Response；管理端踢线也将上游 Stop 意图落库。任务以 Upstream ID + NAS IP + Acct-Session-Id
+  建立唯一幂等键，只保存上游目标快照、转换后用户名、Session ID、最终时长/64 位流量、固定 Identifier
+  与 Event-Timestamp，不保存任何 Secret。Worker 通过 `NewUpstreamSecretResolver` 从托管密钥库解析上游 Secret，
+  使用租约 CAS 防多实例并发，重启后继续处理 `pending/sending`；网络重试复用相同 Identifier 与稳定属性，
+  ACK → `ack`、明确非 Accounting-Response → `nak`、超过 8 次无有效响应 → `unknown`，不会把未知结果记为成功。
+  本地 NAS CoA/DM 仍使用独立的 `radius_coa_task`，二者 Secret 与任务边界不同。真实上游互通仍待验证 → 见偏差 D4。
 - 冻结语义：上游 Secret 不得用于 NAS 出站动态授权；上游 Disconnect 要真正下线，
   必须用该会话 NAS 自己的 Secret。handoff 后结果未知不得自动重发 Disconnect。
   **实现落地**：`CoAResult.Unknown` 标记 ACK+201 / NAK+503 / 超时 / MA 丢弃；
