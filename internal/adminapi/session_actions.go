@@ -155,6 +155,13 @@ func DisconnectOnlineSession(c echo.Context) error {
 		return nil
 	}
 
+	// Persist the upstream termination intent before the local NAS side
+	// effect. This closes the former goroutine/context crash window.
+	if err := enqueueDisconnectUpstream(c, session); err != nil {
+		return fail(c, http.StatusInternalServerError, "UPSTREAM_OUTBOX_FAILED",
+			"Failed to persist upstream disconnect intent", err.Error())
+	}
+
 	task, taskErr := startCoATask(c, id, identity, target, "disconnect", "", 0)
 	if taskErr != nil {
 		zap.L().Warn("failed to persist CoA task before send", zap.Error(taskErr))
@@ -168,11 +175,6 @@ func DisconnectOnlineSession(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusUnprocessableEntity, "COA_REQUEST_FAILED", "Failed to build Disconnect request", err.Error())
 	}
-
-	// Multi-level ISP relay: when the session owner matches a proxied realm,
-	// also send a Disconnect-Request to the upstream server (CoA protocol
-	// method). Best-effort and asynchronous.
-	go relayDisconnectUpstream(c, session)
 
 	logSessionAction(c, result)
 	if err := persistSessionActionAudit(c, id, identity, result); err != nil {
