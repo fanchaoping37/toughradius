@@ -136,7 +136,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
 	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
-		s.reply(packet, secret, radius.CodeDisconnectNAK, nakCause, remote)
+		s.reply(packet, client.secret, radius.CodeDisconnectNAK, nakCause, remote)
 		return
 	}
 	if client.kind == "nas" {
@@ -158,7 +158,7 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
 	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
-		s.reply(packet, secret, radius.CodeCoANAK, nakCause, remote)
+		s.reply(packet, client.secret, radius.CodeCoANAK, nakCause, remote)
 		return
 	}
 
