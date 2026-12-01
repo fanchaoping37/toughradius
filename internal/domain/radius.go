@@ -208,6 +208,12 @@ func (RadiusSessionActionAudit) TableName() string {
 
 // RadiusAccounting stores finalized accounting records for session history.
 type RadiusAccounting struct {
+	// Authentication-origin snapshot copied from the online session for historical traceability.
+	AuthSource string `gorm:"index" json:"auth_source"`
+	ProxyUpstreamID int64 `gorm:"index" json:"proxy_upstream_id,string"`
+	ProxyUpstream string `json:"proxy_upstream"`
+	ProxyRealm string `json:"proxy_realm"`
+	ProxyUsername string `json:"proxy_username"`
 	ID                  int64     `json:"id,string"` // Primary key ID
 	Username            string    `gorm:"index" json:"username"`
 	AcctSessionId       string    `gorm:"index" json:"acct_session_id"`
