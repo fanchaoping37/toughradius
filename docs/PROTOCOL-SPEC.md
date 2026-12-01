@@ -3,7 +3,7 @@
 > **当前唯一有效的协议规范与业务流程参考文档**
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`dev-freeradius-compare`
-> 代码基准提交：`521fd6576c4f167cdf7d437a37abb5dca8969913`（上游 Stop Outbox 管理查询 API 与前端只读资源）
+> 代码基准提交：`a4be2b6c5103871c5ed09203866f715b3ba00ba0`（上游 DM 固定 Event-Timestamp、NAS-Port 会话选择器、管理员踢线同步写入 Outbox）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
 > **定位（与架构基线并列，维度不同）**
@@ -414,9 +414,9 @@ ToughRADIUS 现状：
   ACK → `ack`、明确非 Accounting-Response → `nak`、超过 8 次无有效响应 → `unknown`，不会把未知结果记为成功。
   本地 NAS CoA/DM 仍使用独立的 `radius_coa_task`，二者 Secret 与任务边界不同。UNKNOWN / NAK / FAILED 仅可查看与线下核对，当前没有人工重投或结案写操作，避免对结果未知的 Stop 造成重复副作用。真实上游互通仍待验证 → 见偏差 D4。
 
-**RFC 5176 Disconnect durable Outbox（2026-12-01）**：`radius_upstream_dm_task` 现覆盖两类上游 DM 来源：① PANABIT Stop 且 `disconnect_mode=coa`，在本地 Accounting-Response 前持久化；② 管理员主动断开代理会话，在管理动作中持久化。任务只保存上游 ID / 目标地址端口、转换后用户名、NAS 与会话定位属性、Identifier 和投递状态，不保存上游 Secret；Worker 通过 `NewUpstreamSecretResolver` 从托管凭据库解析，绝不使用 NAS Secret。唯一键为 Upstream ID + NAS IP + Acct-Session-Id；ACK / NAK 分别记录为终态，超时、无认证响应或会话状态无法确认记录为 UNKNOWN，不提供自动重发。新增管理员只读接口 `GET /api/v1/radius-upstream-dm-tasks` 与 `GET /api/v1/radius-upstream-dm-tasks/:id`，并在 React Admin 提供列表 / 详情和状态、上游 ID、用户名、Session ID 筛选。CoAService 在单次执行中以相同 packet / Identifier 完成一次协议重传；任务级 UNKNOWN 不跨进程自动再发，避免会话 handoff 后误踢新会话。Worker 对过期租约做保守恢复：发送尝试计数仍为 0 时回到 pending；已持久化发送意图时直接转 UNKNOWN，绝不因进程重启重新构造并发送 Disconnect。
+**RFC 5176 Disconnect durable Outbox（2026-12-01，当前代码状态）**：`radius_upstream_dm_task` 覆盖两类上游 DM 来源：① PANABIT Stop 且 `disconnect_mode=coa`，在本地 Accounting-Response 前持久化；② 管理员主动断开代理会话，在执行 NAS Disconnect 前同步持久化。管理员入队失败时返回错误，不继续执行本地踢线；因此消除了 goroutine / Echo request 生命周期导致的上游意图丢失窗口。任务只保存上游 ID / 目标地址端口、转换后用户名、NAS-IP / NAS-Identifier / NAS-Port / NAS-Port-Id、会话定位属性、Identifier、固定 Event-Timestamp 和投递状态，不保存上游 Secret；Worker 通过 `NewUpstreamSecretResolver` 从托管凭据库解析，绝不使用 NAS Secret。唯一键为 Upstream ID + NAS identity + Acct-Session-Id；ACK / NAK 分别记录为终态，超时、无认证响应或会话状态无法确认记录为 UNKNOWN，不提供自动重发。新增管理员只读接口 `GET /api/v1/radius-upstream-dm-tasks` 与 `GET /api/v1/radius-upstream-dm-tasks/:id`，并在 React Admin 提供列表 / 详情和状态、上游 ID、用户名、Session ID 筛选。Disconnect-Request 固定 Identifier，并在入队时持久化 RFC 2869 Event-Timestamp（Unix 秒）；CoAService 在单次交换中重用同一 packet、Identifier、Event-Timestamp 与 Secret，因此同一交换内重传输入不变。Worker 对过期租约做保守恢复：发送尝试计数仍为 0 时回到 pending；已持久化发送意图时直接转 UNKNOWN，绝不因进程重启重新构造并发送 Disconnect。
 
-**协议待补齐项**：当前上游 Disconnect-Request 尚未附加 RFC 2869 Event-Timestamp（RFC 5176 §6.3 建议在未使用 IPsec replay protection 时携带）；并且虽然任务固定 Identifier，跨进程重新构造时 Request Authenticator 是否保持一致尚未通过代码级验证 / 抓包确认。故当前只能确认“同一次 CoAService exchange 内复用同一报文重传”，不能宣称跨重启的完整 RFC 5176 retransmission identity 已验收。
+**协议边界 / 待验证**：RFC 5176 §6.3 在未使用 IPsec replay protection 时建议请求携带 Event-Timestamp；接收端必须按可接受时间窗校验，且重传不得更新时间戳。当前出站请求已附加并固定该属性；本项目作为 Dynamic Authorization Client，尚未提供 IPsec replay protection 配置。RADIUS Request Authenticator 由报文编码器根据 Code、Identifier、长度、属性和当前上游 Secret 计算；相同属性 / Identifier / Secret 下是确定性的，同一 CoAService exchange 重用相同 Packet。由于已发送任务的过期租约会直接转 UNKNOWN，本实现不跨进程重建并重发 Disconnect。上游 Secret 在任务等待期间轮换时，首次发送使用 Worker 当时解析到的有效 Secret；密钥版本 pinning 尚未实现。真实设备对 Event-Timestamp 时间窗、重放去重与 Secret 轮换的行为仍待互通验收。
 - 冻结语义：上游 Secret 不得用于 NAS 出站动态授权；上游 Disconnect 要真正下线，
   必须用该会话 NAS 自己的 Secret。handoff 后结果未知不得自动重发 Disconnect。
   **实现落地**：`CoAResult.Unknown` 标记 ACK+201 / NAK+503 / 超时 / MA 丢弃；
