@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`b6640fc51da830cea89caeea98281c55856a9e87`（新增 `radius_upstream_dm_task` durable Disconnect Outbox，覆盖 PANABIT DM 与管理端上游踢线；此前 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`c516f1780ee1e6b0b571208b389162dd43a2757c`（新增 `radius_upstream_dm_task` durable Disconnect Outbox，覆盖 PANABIT DM 与管理端上游踢线；此前 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -740,7 +740,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
-| 2026-12-01 | `b6640fc`（上游 DM Event-Timestamp / 持久化 DynAuth 重放保护 / 管理动作入队） | `radius_upstream_dm_task` 增加固定 Event-Timestamp（RFC 2869 #55）与 NAS-Port 选择器；`CoAService` 支持在 Disconnect-Request 中写入固定 Event-Timestamp，worker 每次交换使用同一 Identifier / 属性 / Secret。`dynAuthServer` 对携带 Event-Timestamp 的入站请求按 300 秒默认窗口校验，过期 / 多值请求静默丢弃；按 RFC 5176 §2.3 新增 `radius_dynauth_dedup`，以源 IP + 源 UDP 端口 + Identifier 原子占位并持久化原始响应字节，重复请求跨重启 / 多实例重放响应，processing 状态防止重复会话副作用。管理员 POST Disconnect 在本地 NAS 请求前同步写入上游意图；DELETE force-offline 在同一数据库事务中写入上游 Outbox 并删除本地在线记录；入队失败时中止本地动作，不再使用 Echo Context goroutine。按用户要求未执行测试、编译、前端构建、数据库迁移或设备联调。入站去重已使用 `radius_dynauth_dedup` 共享表持久化 processing 占位与原始响应字节，支持跨重启 / 多实例共享；处理中的崩溃任务会在窗口内阻止重复副作用，但可能导致该次请求无响应，需运维核查。真实数据库并发与 peer Event-Timestamp 时间窗待验收。** |
+| 2026-12-01 | `c516f17`（上游 DM Event-Timestamp / 持久化 DynAuth 重放保护 / 管理动作入队） | `radius_upstream_dm_task` 增加固定 Event-Timestamp（RFC 2869 #55）与 NAS-Port 选择器；`CoAService` 支持在 Disconnect-Request 中写入固定 Event-Timestamp，worker 每次交换使用同一 Identifier / 属性 / Secret。`dynAuthServer` 对携带 Event-Timestamp 的入站请求按 300 秒默认窗口校验，过期 / 多值请求静默丢弃；按 RFC 5176 §2.3 新增 `radius_dynauth_dedup`，以源 IP + 源 UDP 端口 + Identifier 原子占位并持久化原始响应字节，重复请求跨重启 / 多实例重放响应，processing 状态防止重复会话副作用。管理员 POST Disconnect 在本地 NAS 请求前同步写入上游意图；DELETE force-offline 在同一数据库事务中写入上游 Outbox 并删除本地在线记录；入队失败时中止本地动作，不再使用 Echo Context goroutine。按用户要求未执行测试、编译、前端构建、数据库迁移或设备联调。入站去重已使用 `radius_dynauth_dedup` 共享表持久化 processing 占位与原始响应字节，支持跨重启 / 多实例共享；处理中的崩溃任务会在窗口内阻止重复副作用，但可能导致该次请求无响应，需运维核查。真实数据库并发与 peer Event-Timestamp 时间窗待验收。** |
 
 | 2026-12-01 | `b51ea03b53ee285bc3514400a9888644d5496c50` | **认证来源快照与 3799 双来源处理**：新增 `radius_auth_grant`，Access-Accept 前持久化来源；Accounting Start 通过 NAS IP + NAS-Identifier + User-Name + Acct-Session-Id 精确消费，固化 `RadiusOnline` 与 `RadiusAccounting` 的认证来源、上游 ID、Realm、转换后用户名。3799 按源 IP 唯一识别上游或 NAS，分别使用对应 Secret 类型；上游请求仅可作用于其认证过的会话并转发所属 NAS，NAS 主动 Disconnect/CoA 只同步本地会话，不转发上游。全局 DynAuth Secret 不再作为兜底；DynAuth 增加基础属性白名单，未知属性与 VSA fail-closed；认证来源 Grant 持久化失败时 Access-Accept fail-closed。EAP 按用户要求暂缓；本轮未测试、未编译、未联调。 |
 | 2026-11-27 | `3e61b9d` | 建立唯一有效基线。汇总四批二开：`064eeec` 代理子系统核心、`db452b7` DynAuth、`21db012` 管理 API、`094b575` Portal V2、`f118a52` 校园 AAA 核心、`3e61b9d` 九大接入网/认证增强模块。 |
