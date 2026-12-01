@@ -229,12 +229,19 @@ func (s *DynAuthService) resolveTarget(packet *radius.Packet, client dynAuthClie
 			return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
 		}
 	}
-	if client.kind == "nas" {
-		if online.NasPaddr != client.sourceIP {
+	requestNASID := rfc2865.NASIdentifier_GetString(packet)
+	if requestNASID != "" && online.NasId != "" && online.NasId != "NA" && requestNASID != online.NasId {
+		return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
+	}
+	requestNASIP := rfc2865.NASIPAddress_Get(packet)
+	if requestNASIP != nil {
+		ip := requestNASIP.String()
+		if ip != online.NasAddr && ip != online.NasPaddr {
 			return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
 		}
-		requestNASID := rfc2865.NASIdentifier_GetString(packet)
-		if requestNASID != "" && requestNASID != online.NasId {
+	}
+	if client.kind == "nas" {
+		if online.NasPaddr != client.sourceIP {
 			return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
 		}
 		return CoATarget{}, SessionIdentityFromOnline(online), 0, true
