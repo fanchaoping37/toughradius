@@ -208,6 +208,22 @@ func (m *UpstreamStopTaskManager) ProcessPending(ctx context.Context, limit int)
 	return processed, nil
 }
 
+// NewUpstreamStopTaskFromOnline snapshots an operator-terminated session
+// after the local online row has been selected. The converted upstream username
+// is supplied by the realm route and no shared secret is copied into the task.
+func NewUpstreamStopTaskFromOnline(up *domain.RadiusUpstream, username string, session *domain.RadiusOnline) *domain.RadiusUpstreamStopTask {
+	if up == nil || session == nil {
+		return nil
+	}
+	return &domain.RadiusUpstreamStopTask{
+		UpstreamID: up.ID, UpstreamName: up.Name, UpstreamAddr: up.Addr, UpstreamPort: proxy.UpstreamAcctPort(up),
+		Username: username, AcctSessionID: session.AcctSessionId,
+		NASIP: session.NasAddr, NASPortID: session.NasPortId, CallingStation: session.MacAddr,
+		SessionTime: int64(session.AcctSessionTime), InputOctets: session.AcctInputTotal,
+		OutputOctets: session.AcctOutputTotal,
+	}
+}
+
 // NewUpstreamStopTaskFromPacket snapshots only the final accounting fields
 // required by RFC 2866; no NAS/upstream shared secret is copied into the task.
 func NewUpstreamStopTaskFromPacket(up *domain.RadiusUpstream, packet *radius.Packet) *domain.RadiusUpstreamStopTask {
