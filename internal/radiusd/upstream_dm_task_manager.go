@@ -259,7 +259,7 @@ func NewUpstreamDMTaskFromOnline(up *domain.RadiusUpstream, username string, ses
 	return &domain.RadiusUpstreamDMTask{
 		UpstreamID: up.ID, UpstreamName: up.Name, UpstreamAddr: up.Addr, UpstreamPort: proxyUpstreamCoAPort(up),
 		Username: username, AcctSessionID: session.AcctSessionId, NASIP: session.NasAddr,
-		NASIdentifier: session.NasId, NASPort: uint32(maxInt64(session.NasPort, 0)), NASPortID: session.NasPortId, FramedIP: session.FramedIpaddr,
+		NASIdentifier: session.NasId, NASPort: sessionNASPort(session.NasPort), NASPortID: session.NasPortId, FramedIP: session.FramedIpaddr,
 		CallingStation: session.MacAddr,
 	}
 }
@@ -284,9 +284,11 @@ func NewUpstreamDMTaskFromPacket(up *domain.RadiusUpstream, packet *radius.Packe
 	}
 }
 
-func maxInt64(value, minimum int64) int64 {
-	if value < minimum { return minimum }
-	return value
+func sessionNASPort(value int64) uint32 {
+	if value <= 0 || uint64(value) > uint64(^uint32(0)) {
+		return 0
+	}
+	return uint32(value)
 }
 
 // proxyUpstreamCoAPort keeps this task constructor independent from the proxy
