@@ -35,3 +35,37 @@ type RadiusUpstreamStopTask struct {
 }
 
 func (RadiusUpstreamStopTask) TableName() string { return "radius_upstream_stop_task" }
+
+package domain
+
+import "time"
+
+// RadiusReplicateTask is one destination-specific durable mirror delivery.
+// The task stores the original request attributes and packet identity, never a
+// shared secret. The worker resolves the current target credential at send time.
+type RadiusReplicateTask struct {
+	ID int64 `gorm:"primaryKey" json:"id,string"`
+	SourceKey string `gorm:"size:64;index" json:"source_key"`
+	DedupKey string `gorm:"uniqueIndex;size:64" json:"dedup_key"`
+	UpstreamID int64 `gorm:"index" json:"upstream_id,string"`
+	UpstreamName string `json:"upstream_name"`
+	UpstreamAddr string `json:"upstream_addr"`
+	UpstreamPort int `json:"upstream_port"`
+	PacketCode int `json:"packet_code"`
+	PacketIdentifier int `json:"packet_identifier"`
+	PacketAuthenticator []byte `gorm:"type:blob" json:"-"`
+	AttributesJSON []byte `gorm:"type:blob" json:"-"`
+	EnrichClass string `json:"enrich_class"`
+	Ready bool `gorm:"index" json:"ready"`
+	Status string `gorm:"index;size:20" json:"status"` // pending | sending | sent | unknown | failed
+	Attempts int `json:"attempts"`
+	ResponseCode string `json:"response_code"`
+	Error string `json:"error"`
+	LeaseOwner string `gorm:"size:128" json:"-"`
+	LeaseUntil time.Time `json:"-"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+	SentAt time.Time `json:"sent_at"`
+	FinishedAt time.Time `json:"finished_at"`
+}
+
+func (RadiusReplicateTask) TableName() string { return "radius_replicate_task" }
