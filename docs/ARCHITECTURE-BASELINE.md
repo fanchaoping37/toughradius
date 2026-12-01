@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`e554b4bdaf224fa7d46757c4cdb96bbe58f0d5e6`（上游 Accounting-Stop Outbox 管理只读查询 API 与前端列表 / 详情；新增 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`521fd6576c4f167cdf7d437a37abb5dca8969913`（上游 Accounting-Stop Outbox 管理只读查询 API 与前端列表 / 详情；新增 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -360,7 +360,7 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 | **怎么发** | `radius_replicate_task` 每个目的地一条记录；worker 启动时立即 drain、之后每 10 秒执行，单轮最多 100 条；租约 45 秒，多实例 CAS claim，发送前持久化 attempts，每轮最多 2 次、总预算 8 次，单次 2 秒，失败 30 秒后重试。目标端口保持现有行为：所有副本均投递 `auth_port`。 |
 | **不影响什么** | 不参与认证决策、不改变回 NAS 的 Access-Accept / Reject、不产生计费扣费、不写在线会话；发送结果只影响镜像任务状态。`sent` 表示收到与请求 Code 匹配且经 RADIUS 客户端验证的响应，超预算无响应为 `unknown`，构包失败为 `failed`。 |
 | **用途** | 旁路镜像 / 审计 / 数据同步 / 灰度 / 双写，把认证请求副本交给其他 RADIUS、DNS 或分析服务器（对应一期"抄送给其他 radius 或 dns 服务器"需求）。镜像服务器与本项目**不共享状态**。 |
-| **与 `role=proxy` 的区别** | `proxy` 同步阻塞、命中 realm 路由、转换凭据、**上游响应决定本项目的认证结果**；`replicate` 异步旁路、不命中路由、不转换凭据、**结果被丢弃**。 |
+| **与 `role=proxy` 的区别** | `proxy` 同步阻塞、命中 realm 路由、转换凭据、**上游响应决定本项目的认证结果**；`replicate` 异步旁路、不命中路由、不转换凭据，响应仅用于更新投递状态、不回传 NAS、不影响认证决策。 |
 | **计费侧同样存在** | `dispatchAcctProxy` 在 Accounting-Response 发出前为每个 replicate 上游持久化一条 ready task；Accounting-Request 仍投递到现有 `auth_port`，端口策略待设备联调确认。 |
 | **已知限制** | 任务已持久化且按目的地独立去重，但尚未做数据库迁移、多实例与真实镜像服务器验收；当前不保证同一目的地严格发送顺序，尚无历史任务保留 / 清理策略，`unknown` 暂无人工重投入口。副本仍不是审计真相源或计费依据，目标端口仍需部署侧确认。 |
 
