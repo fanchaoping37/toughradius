@@ -16,6 +16,7 @@ var Tables = []interface{}{
 	&RadiusSessionActionAudit{},
 	&RadiusCoATask{},
 	&RadiusUpstreamStopTask{},
+	&RadiusUpstreamDMTask{},
 	&RadiusReplicateTask{},
 	&RadiusProfile{},
 	&RadiusUser{},
