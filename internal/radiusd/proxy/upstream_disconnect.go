@@ -61,6 +61,8 @@ type UpstreamStopIdentity struct {
 	InputOctets    int64
 	OutputOctets   int64
 	TerminateCause int
+	Identifier     int
+	EventTimestamp time.Time
 }
 
 // BuildUpstreamAcctStop builds a signed Accounting-Request(Stop) for an
@@ -77,6 +79,7 @@ func BuildUpstreamAcctStop(up *domain.RadiusUpstream, id UpstreamStopIdentity) (
 
 	secret := []byte(up.Secret)
 	packet := radius.New(radius.CodeAccountingRequest, secret)
+	packet.Identifier = byte(id.Identifier)
 	if id.Username != "" {
 		if err := rfc2865.UserName_SetString(packet, id.Username); err != nil {
 			return nil, fmt.Errorf("proxy: set upstream stop user-name: %w", err)
@@ -116,7 +119,11 @@ func BuildUpstreamAcctStop(up *domain.RadiusUpstream, id UpstreamStopIdentity) (
 			return nil, fmt.Errorf("proxy: set upstream stop nas-ip: %w", err)
 		}
 	}
-	if err := rfc2869.EventTimestamp_Set(packet, time.Now().UTC()); err != nil {
+	eventTime := id.EventTimestamp
+	if eventTime.IsZero() {
+		eventTime = time.Now().UTC()
+	}
+	if err := rfc2869.EventTimestamp_Set(packet, eventTime); err != nil {
 		return nil, fmt.Errorf("proxy: set upstream stop event time: %w", err)
 	}
 
