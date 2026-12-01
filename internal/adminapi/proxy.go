@@ -585,6 +585,8 @@ func registerProxyRoutes() {
 	webserver.ApiGET("/radius-replicate-tasks/:id", GetReplicateTask, requireAdmin())
 	webserver.ApiGET("/radius-upstream-stop-tasks", ListUpstreamStopTasks, requireAdmin())
 	webserver.ApiGET("/radius-upstream-stop-tasks/:id", GetUpstreamStopTask, requireAdmin())
+	webserver.ApiGET("/radius-upstream-dm-tasks", ListUpstreamDMTTasks, requireAdmin())
+	webserver.ApiGET("/radius-upstream-dm-tasks/:id", GetUpstreamDMTask, requireAdmin())
 	webserver.ApiGET("/radius-upstreams", ListUpstreams)
 	webserver.ApiGET("/radius-upstreams/:id", GetUpstream)
 	webserver.ApiPOST("/radius-upstreams", CreateUpstream, requireAdmin())
