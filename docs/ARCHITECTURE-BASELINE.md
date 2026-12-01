@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`4ff0cacabe4bbfa76c843a78a682008c42c92ed2`（新增 `radius_upstream_dm_task` durable Disconnect Outbox，覆盖 PANABIT DM 与管理端上游踢线；此前 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`4ad453c545bfde212c4adf0875cdd586c099abd8`（新增 `radius_upstream_dm_task` durable Disconnect Outbox，覆盖 PANABIT DM 与管理端上游踢线；此前 `radius_replicate_task` 逐目的地镜像 Outbox、稳定包标识、租约与重启恢复；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -27,7 +27,8 @@
 > `SessionTerminator` 注入 `radiusd.AccountSessionTerminator`，经 durable `radius_coa_task` 发
 > RFC 5176 Disconnect；周期任务 `SchedCreditControl` 默认 opt-in。账单/发票/信用事件 API 与
 > 前端只读列表同步。仍待账单侧金额核对、商户回调联调、并发压测。
-| 2026-12-01 | `4ff0cac`（上游 Disconnect durable Outbox） | 新增 `radius_upstream_dm_task` 与 `UpstreamDMTaskManager`；PANABIT Stop 的 `disconnect_mode=coa` 在 Accounting-Response 前持久化，管理员主动踢线同步入队；worker 通过托管上游 Secret resolver 发送，单次 CoAService exchange 内同包 / 同 Identifier 重传，ACK / NAK 记录终态，超时或会话上下文不确定记 UNKNOWN 且不跨任务自动重发；新增管理员只读 API 与 React Admin 页面。RFC 5176 Event-Timestamp 尚未加入，跨进程 Request Authenticator 稳定性待验证。按用户要求未运行测试、编译、前端构建、数据库迁移或设备联调。 |
+| 2026-12-01 | `4ad453c`（Disconnect Outbox 崩溃恢复收敛） | `UpstreamDMTaskManager` 对过期 sending lease 做保守恢复：attempts=0 的未发任务回 pending；已持久化发送意图的任务转 UNKNOWN，不在进程重启后重新构造报文盲目重发；Pending / Claim 只领取 pending。此举避免跨进程 Request Authenticator 未确认时重复 Disconnect。 |
+| 2026-12-01 | `4ff0cac`（上游 Disconnect durable Outbox） | 新增 `radius_upstream_dm_task` 与 `UpstreamDMTaskManager`；PANABIT Stop 的 `disconnect_mode=coa` 在 Accounting-Response 前持久化，管理员主动踢线同步入队；worker 通过托管上游 Secret resolver 发送，单次 CoAService exchange 内同包 / 同 Identifier 重传；崩溃后未发出的任务可恢复，已记录发送意图但租约过期的任务转 UNKNOWN，不跨进程盲目重发；ACK / NAK 记录终态，超时或会话上下文不确定记 UNKNOWN；新增管理员只读 API 与 React Admin 页面。RFC 5176 Event-Timestamp 尚未加入，跨进程 Request Authenticator 稳定性待验证。按用户要求未运行测试、编译、前端构建、数据库迁移或设备联调。 |
 
 ---
 
