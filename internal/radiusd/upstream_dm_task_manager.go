@@ -84,8 +84,8 @@ func (m *UpstreamDMTaskManager) Pending(ctx context.Context, limit int) ([]domai
 	}
 	var tasks []domain.RadiusUpstreamDMTask
 	err := m.db.WithContext(ctx).
-		Where("status IN ? AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until < ?)",
-			[]string{"pending", "sending"}, time.Now().UTC(), time.Now().UTC()).
+		Where("status = ? AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until < ?)",
+			"pending", time.Now().UTC(), time.Now().UTC()).
 		Order("id ASC").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
@@ -93,8 +93,8 @@ func (m *UpstreamDMTaskManager) Pending(ctx context.Context, limit int) ([]domai
 func (m *UpstreamDMTaskManager) Claim(ctx context.Context, id int64, owner string) (bool, error) {
 	now := time.Now().UTC()
 	res := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamDMTask{}).
-		Where("id = ? AND status IN ? AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until < ?)",
-			id, []string{"pending", "sending"}, now, now).
+		Where("id = ? AND status = ? AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until < ?)",
+			id, "pending", now, now).
 		Updates(map[string]interface{}{"status": "sending", "lease_owner": owner, "lease_until": now.Add(upstreamDMLeaseTTL)})
 	if res.Error != nil {
 		return false, res.Error
@@ -191,7 +191,31 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 	return m.complete(ctx, task, owner, "failed", code, "unexpected upstream Disconnect response", time.Time{})
 }
 
+// RecoverExpiredLeases never blindly replays an in-flight Disconnect after a
+// process crash. A task claimed but not yet marked as transmitted can return to
+// pending; a task whose send attempt was persisted becomes UNKNOWN because its
+// remote effect cannot be established safely.
+func (m *UpstreamDMTaskManager) RecoverExpiredLeases(ctx context.Context) error {
+	now := time.Now().UTC()
+	base := m.db.WithContext(ctx).Model(&domain.RadiusUpstreamDMTask{}).
+		Where("status = ? AND (lease_until IS NULL OR lease_until < ?)", "sending", now)
+	if err := base.Where("attempts = 0").Updates(map[string]interface{}{
+		"status": "pending", "lease_owner": "", "lease_until": time.Time{}, "error": "",
+	}).Error; err != nil {
+		return err
+	}
+	return m.db.WithContext(ctx).Model(&domain.RadiusUpstreamDMTask{}).
+		Where("status = ? AND attempts > 0 AND (lease_until IS NULL OR lease_until < ?)", "sending", now).
+		Updates(map[string]interface{}{
+			"status": "unknown", "lease_owner": "", "lease_until": time.Time{},
+			"finished_at": now, "error": "worker lease expired after send intent; remote Disconnect outcome unknown; automatic replay suppressed",
+		}).Error
+}
+
 func (m *UpstreamDMTaskManager) ProcessPending(ctx context.Context, limit int) (int, error) {
+	if err := m.RecoverExpiredLeases(ctx); err != nil {
+		return 0, err
+	}
 	tasks, err := m.Pending(ctx, limit)
 	if err != nil {
 		return 0, err
