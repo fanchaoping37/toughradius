@@ -21,6 +21,12 @@
 > ⑦ 五类 Secret 分类、AES-GCM 密文完整性、版本轮换与审计（D9，`8f88b9d…`）。
 > 已完成项均有单元测试；**尚未做真实设备 / 商户联调**，按第 1.3 节仍标"待验证"。
 > 2026-11-27 的 7 条业务冻结语义继续有效。
+>
+> **2026-12-01 追加（本轮性质）**：补齐**账务商业化闭环**——账期结算 `billing_statement`、
+> 发票 `billing_invoice`、信用控制 `billing_credit_event`、账单 CSV 导出；欠费自动停机通过
+> `SessionTerminator` 注入 `radiusd.AccountSessionTerminator`，经 durable `radius_coa_task` 发
+> RFC 5176 Disconnect；周期任务 `SchedCreditControl` 默认 opt-in。账单/发票/信用事件 API 与
+> 前端只读列表同步。仍待账单侧金额核对、商户回调联调、并发压测。
 
 ---
 
@@ -127,7 +133,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
 | `internal/dhcp` / `dnsintercept` / `dhcpv6` | RFC 2131 / 1035 / 3315 接入网服务 | **边界外**：同上，仅保留为实验室/协议参考代码 |
 | `internal/captive` | HTTP 302 与内置登录页 | **边界外**：Portal Web 登录页 URL 在 NAS 上配置；参考实现默认关闭，不纳入交付面 |
-| `internal/billing` | 计费引擎：整数分/秒/字节、赠品优先、乐观锁、幂等、双分录/退款、会话对账 | 已接线 |
+| `internal/billing` | 计费引擎：整数分/秒/字节、赠品优先、乐观锁、幂等、双分录/退款、会话对账、账期结算/发票/信用控制 | 已接线 |
 | `internal/payment` | 微信 v3 / 支付宝 RSA2 / 一卡通 HMAC 验签网关 | 已接线（`payment.enabled=true` 时强制渠道验签） |
 | `internal/cache` | Redis TTL K/V + 内存实现 | 已接线（支付回调幂等快路径；显式启用 Redis 不可达时失败关闭） |
 | `internal/analytics` | ClickHouse 话单归档 | 已接线（会计处理成功后异步批量写入，默认关闭） |
@@ -376,7 +382,16 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 - **支付渠道验签已接线**：`payment.enabled=true` 时微信 v3（RSA-SHA256 + AES-256-GCM）、支付宝 RSA2、
   一卡通 HMAC 按渠道配置验签；验签后才校验订单金额并结算。裸 HMAC 仅作为 `payment.enabled=false` 的兼容回退，
   不得用于生产。
-- 管理 API：`/api/v1/billing/*`（账户、套餐、订阅、流水、订单、支付回调、对账、账本、退款）。
+- **账期结算与发票**：`billing_statement`（account_id + period 唯一，账本求和生成期初/充值/消费/退款/期末）、
+  `billing_invoice`（按账单或手工金额开票、冲销未支付发票）、`ExportStatementsCSV` 确定性 CSV 导出；
+  账单可结算（`settled`），重复生成幂等。
+- **信用控制与欠费自动停机**：`ApplyCreditControl` 按 warn / suspend / restore 阈值比较余额、写不可变
+  `billing_credit_event`（幂等键 `credit:<user>:<action>:<date>`）；suspend 经可注入 `SessionTerminator`
+  终止会话——`radiusd.AccountSessionTerminator` 按用户名查在线会话、写 durable `radius_coa_task` 后发
+  RFC 5176 Disconnect。周期任务 `SchedCreditControl` 每小时运行且 **opt-in**：未配置
+  `billing.CreditWarnFen` / `CreditSuspendFen` 时新安装不会自动停机。
+- 管理 API：`/api/v1/billing/*`（账户、套餐、订阅、流水、订单、支付回调、对账、账本、退款、
+  账单生成/结算/导出、发票开具/冲销、信用事件、信用控制执行、账户信用策略）。
 
 ### 8.2 未完成
 
@@ -568,7 +583,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 
 ---
 
-## 14. 数据模型（33 张表）
+## 14. 数据模型（36 张表）
 
 | 分组 | 表 |
 |---|---|
@@ -581,7 +596,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 | CoA | `radius_coa_task` |
 | 计费 | `billing_account`、`billing_asset_flow`、`billing_plan`、`billing_subscription`、
   `billing_session_usage`、`billing_charge`、`billing_order`、`billing_payment`、`billing_card`、`billing_card_batch`、
-  `billing_ledger_entry`、`billing_refund` |
+  `billing_ledger_entry`、`billing_refund`、`billing_statement`、`billing_invoice`、`billing_credit_event` |
 
 迁移清单 `internal/domain/tables.go` 与实体一一对应；测试夹具 `internal/adminapi/test_helpers_test.go` 单独列出迁移表。
 
@@ -603,6 +618,10 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 `radius_upstream.disconnect_mode`（`coa` / `radius`，默认 `coa`）是**数据库字段而非环境变量**：
 决定管理端踢被代理会话时给上游发 Disconnect-Request 还是 Accounting-Stop（见 9.3）。
 
+欠费自动停机的阈值 `billing.CreditWarnFen` / `billing.CreditSuspendFen` / `billing.CreditRestoreFen`
+通过 ConfigMgr 配置（单位：分），三者均为 0 时周期任务不动作（opt-in）。账户级
+`billing_account.credit_limit_fen` / `billing_cycle_day` / `auto_suspend` 决定单账户是否允许自动停机。
+
 ---
 
 ## 16. FreeRADIUS 3.2.x 功能对照
@@ -618,7 +637,7 @@ FreeRADIUS 是协议与 AAA 成熟度参照，不要求复制其 C 模块架构�
 | authorize/authenticate/post-auth | 9 阶段管线 | 已实现 |
 | SQL / LDAP 后端 | GORM + `ldapauth` | 已实现（PostgreSQL/SQLite） |
 | detail / SQL 话单 | `radius_accounting` + raw_attrs + 对账 Worker | 已实现，待设备联调与报表导出 |
-| SQL Counter / Quota | `billing` 引擎 + 双分录账本 | 已实现基础闭环，账期/发票待补 |
+| SQL Counter / Quota | `billing` 引擎 + 双分录账本 + 账期结算 / 发票 / 信用控制 | 已实现闭环，待账单侧金额核对 |
 | Proxy / Home Server / Realm | `radiusd/proxy` | 已实现（四批二开） |
 | Dynamic Authorization | CoAService + DynAuth + task | 部分实现，租约/审计待补 |
 | Virtual Servers / unlang | 版本化策略 + registry | 项目采用类型安全注册，非复制 unlang |
@@ -653,15 +672,15 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | Accounting / Session | 已实现，待设备联调 | Start/Interim/Stop、RFC 合规、去重、话单、Stop-Missing/乱序/NAS 重启/死信对账；**缺失 Stop 只标 STOP_MISSING、不合成 Stop（D1）**；按会话增量计费正常路径已接线（D3） | 报表导出、多实例并发验收、账单侧联调；离线候选与真实 Stop 的运营处置流程待确认 |
 | 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、**出站仅 PAP** 凭据转换、DAS 中继；replicate 异步旁路语义明确（7.3）；**上游下线按模式选择 DM/Stop（D4）** | 主动健康检查、EAP 代理、多实例会话；设备联调 |
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS/PWD | SIM/AKA/FAST/TEAP、OTP、真实客户端互通 |
-| 计费 / 账务 | 部分实现 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎及正常 Accounting 路径已接线（D3） | 账期结算、发票、欠费自动停机策略；账单侧联调与并发压测 |
-| CoA / Disconnect | 部分实现 | RFC 5176、任务持久化、固定 ID 重投、DAS 入站；管理端踢被代理会话可按上游模式发 DM 或 Accounting-Stop（D4） | 租约 fencing、UNKNOWN 状态、审计导出、白名单；跨重启持久化重投与设备联调 |
+| 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎及正常 Accounting 路径已接线（D3）；账期结算、发票、账单 CSV 导出、信用控制与欠费自动停机（可注入 terminator，durable CoA outbox） | 账单侧金额核对、并发压测、真实商户回调 |
+| CoA / Disconnect | 部分实现 | RFC 5176、任务持久化、固定 ID 重投、DAS 入站；管理端踢被代理会话可按上游模式发 DM 或 Accounting-Stop（D4）；欠费停机经 `AccountSessionTerminator` 写 durable CoA 任务 | 租约 fencing、UNKNOWN 状态、审计导出、白名单；跨重启持久化重投与设备联调 |
 | Portal V2 | 部分实现 | UDP 协议侧、**50100 监听 / NAS 2000 发送方向明确**（澄清 5）、auth_ticket、HTTP bridge | V3/H3C、MAC-Trigger、设备互通、多实例状态；登录页 URL 由 NAS 配置、本项目不托管（澄清 6） |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅为协议参考实现，默认关闭 | 不纳入商业化交付面；Portal Web 登录页 URL 在 NAS 上配置（11.1），本轮不删代码 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 网关/NAS 认证计费受理、**全接入类型（IPoE/PPPoE/EAP/Portal）统一账号转换转发**（澄清 7）、**出站仅 PAP**（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、CTCC/CMCC/CUCC 固定 IP 模板、DNS 抄送、跨重启上游 Stop 重投；契约见 `docs/dial-gateway-integration.md` |
 | ~~PPPoE 拨号实现~~ | **已移出本系统** | 独立代拨聚合网关项目负责 | 本系统不实现 Discovery/LCP/AF_PACKET；`internal/pppoe` 已删除 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动 | 真实商户凭证与渠道回调联调 |
 | Redis / ClickHouse | 已接线，待部署验证 | Store 接口 + Redis 支付幂等快路径、MergeTree 话单归档、显式启用失败关闭 | DSN 注入、故障演练、多实例共享验收 |
-| 管理面 / 开放 API | 已实现 | JWT、HMAC、幂等、审计、财务 API；Secret 列表 / 轮换 / 审计 API（D9） | 配置发布审批、License；托管密钥 API 待真实部署验证 |
+| 管理面 / 开放 API | 已实现 | JWT、HMAC、幂等、审计、财务 API；Secret 列表 / 轮换 / 审计 API（D9）；账单 / 发票 / 信用事件 / 信用策略 API | 配置发布审批、License；托管密钥 API 待真实部署验证 |
 | Secret 生命周期 | 已接线，待部署验证 | 五类 Secret、`secret://TYPE/ref`、AES-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM 未接入；主密钥注入、备份与吊销流程待部署验证；Portal MAC-Trigger 仍为边界外 |
 | 前端 / 小程序 | 部分实现 | 14 个资源页、小程序登录 | 依赖未安装验证、二开页面设备联调 |
 | 等保材料 | 文档模板 | `docs/compliance/README.md` | 正式测评报告、制度落地证据 |
@@ -706,6 +725,8 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 ---
 
+9. **账务商业化与测试基础设施（2026-12-01）**：`domain` / `billing` / `adminapi` / `app` / `radiusd` 相关包测试通过，`go build ./...` 通过。新增慢速 UDP 集成测试的构建标签 `//go:build integration`：默认 `go test ./...` 跳过它们，专项运行用 `go test -tags=integration ./internal/radiusd/ -timeout 20m`。共享辅助函数抽到 `integration_helpers_test.go`（无标签，供 DB 测试复用）；移除 `setupTestEnv` 中重复的 `InitDb()`（Init 已迁移，重复 DropTable+迁移使单用例从 ~40s 增至 ~82s）。所有集成用例仍在，`-tags=integration` 下可完整运行，不得写成"删除了集成测试"。前端 `npm install` 完成（352 包），`npm run type-check` 与 `npm run build` 均通过；修复 `proxy.tsx` 未使用的 `FunctionField` import。
+
 ## 20. 基线变更记录
 
 | 日期 | 基准提交 | 变更摘要 |
@@ -721,3 +742,4 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 2026-11-30 | `b235bb3`（D1 / D5；前序基准 `3f3020a`） | **协议偏差 D1 / D5 收敛**：① D1 对账不再合成 Stop，新增 `radius_session_reconcile_marker`（`STOP_MISSING`）与 `StatusType=0` 原始审计标记，在线会话保留为离线候选，真实 Stop 才关闭；② D5 MA 默认 `enforce`、未知值 fail-closed、EAP 强制 MA、代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS。新增 / 更新 billing、adminapi、domain、radiusd、proxy 单测；更新第 4.2 / 6.2 / 8.2 / 18 节与 `docs/PROTOCOL-SPEC.md` D1 / D5。**D6 / D7 / D8 / D9 及商业化能力仍待实现。** |
 | 2026-11-30 | `8f88b9d`（D6 / D9；前序基准 `b235bb3`） | **协议偏差 D6 / D9 收敛**：① D6 新增 `radius_auth_dedup` 与 `internal/radiusd/auth_response_cache.go`，在 `ServeRADIUS` 统一包装响应写出；按源/本地端点 + Code + Identifier + Request Authenticator 原子占位，重发命中直接回送缓存响应，不重跑管线与外部副作用；Proxy-State 按请求顺序回送并在写回前重算 MA。② D9 新增五类 Secret、`secret://TYPE/ref`、`credential_secret` / `credential_secret_audit`、`internal/secretvault`（AES-256-GCM + AAD + 指纹 + 版本轮换 + 明文拒绝开关）与管理 API，并接入 NAS / 上游 / Portal / Web Secret 解析。新增 / 更新 domain、secretvault、adminapi、proxy、radiusd 单测；更新第 4.3 / 5.2 / 14 / 18 / 19 节与 `docs/PROTOCOL-SPEC.md` D6 / D9。**外部 KMS/HSM、多实例共享会话状态、真实设备与商户联调仍未完成。** |
 | 2026-11-30 | `f05eec5`（测试夹具修正） | 为 `internal/radiusd/integration_test.go` 的 Access-Request 样本补签 Message-Authenticator，使集成测试与 D5 默认 `enforce` 策略一致；`go test ./... -count=1` 全量通过，`GOOS=linux GOARCH=amd64 go build ./...` 通过。未改动生产 MA 策略。 |
+| 2026-12-01 | 待提交（账务商业化闭环） | **账务商业化闭环**：新增 `billing_statement` / `billing_invoice` / `billing_credit_event` 三表与 `internal/billing/commercial.go`（账期汇总、结算、开票/冲销、CSV 导出、信用控制）；`ApplyCreditControl` 经可注入 `SessionTerminator` 终止会话，`radiusd.AccountSessionTerminator` 按用户名查在线会话、写 durable `radius_coa_task` 后发 RFC 5176 Disconnect；`app/jobs.go` 新增每小时 `SchedCreditControl`（opt-in 阈值）；`adminapi/commercial.go` 暴露账单/发票/信用事件/信用策略 API；前端 `finance.tsx` + `App.tsx` 注册 3 个只读资源。测试基础设施：慢速 UDP 集成测试加 `//go:build integration` 标签，共享辅助抽到 `integration_helpers_test.go`，移除重复 `InitDb()`。**待账单侧金额核对、商户回调联调、并发压测。** |

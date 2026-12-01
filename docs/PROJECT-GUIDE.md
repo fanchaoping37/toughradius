@@ -346,6 +346,14 @@ sequenceDiagram
 `/reconciliation/dead-letters`；账本查询：`GET /api/v1/billing/ledger`；退款：`POST /api/v1/billing/refunds`。
 退款与账本均为幂等操作，重复回调不会二次入账或二次扣回。
 
+账务商业化闭环：`POST /api/v1/billing/statements/generate`（账期账单，幂等）、
+`POST /api/v1/billing/statements/:id/settle`、`GET /api/v1/billing/statements/export?period=YYYY-MM`、
+`POST /api/v1/billing/invoices`、 `POST /api/v1/billing/invoices/:id/void`、
+`GET /api/v1/billing/credit-events`、`POST /api/v1/billing/credit-control/run`、
+`POST /api/v1/billing/accounts/:id/credit-policy`。
+账期账单金额来自双分录账本求和；信用控制写不可变审计事件，欠费停机经 durable `radius_coa_task`
+发 RFC 5176 Disconnect。周期任务 `SchedCreditControl` 默认关闭，需显式配置余额阈值才启用。
+
 ---
 
 ## 5. 数据模型关系（主干）

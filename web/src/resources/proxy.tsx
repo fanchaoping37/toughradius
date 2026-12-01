@@ -18,7 +18,6 @@ import {
   SimpleShowLayout,
   TopToolbar,
   ListButton,
-  FunctionField,
 } from 'react-admin';
 import {
   CloudQueue as ProxyIcon,

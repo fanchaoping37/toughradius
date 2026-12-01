@@ -40,13 +40,29 @@ type DiscountWindow struct {
 	DiscountPercent int `json:"discount_percent"`
 }
 
+// SessionTerminator terminates active sessions for an account when credit
+// control suspends it. The billing package owns the decision; the caller owns
+// the RADIUS/CoA transport so there is no circular package dependency.
+type SessionTerminator interface {
+	TerminateAccountSessions(ctx context.Context, username, reason string) error
+}
+
 // Engine persists and charges account assets.
 type Engine struct {
 	db           *gorm.DB
 	sessionLocks sync.Map // sessionID -> *sync.Mutex, serializes interim deltas
+
+	terminator SessionTerminator
 }
 
 func NewEngine(db *gorm.DB) *Engine { return &Engine{db: db} }
+
+// SetSessionTerminator injects the optional credit-control enforcement hook.
+func (e *Engine) SetSessionTerminator(terminator SessionTerminator) {
+	if e != nil {
+		e.terminator = terminator
+	}
+}
 
 // CreateAccount creates a subscriber asset account. It is idempotent on
 // username: an existing account is returned unchanged.

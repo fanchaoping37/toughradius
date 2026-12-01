@@ -116,6 +116,10 @@ func main() {
 	radiusService := radiusd.NewRadiusService(application)
 	defer radiusService.Release()
 
+	// Inject the credit-control session terminator so scheduled balance checks
+	// can disconnect live sessions through RFC 5176 with durable CoA tasks.
+	application.SetSessionTerminator(radiusd.NewAccountSessionTerminator(radiusService, application.DB()))
+
 	// Initialize plugin system after RadiusService is created
 	plugins.InitPlugins(application, radiusService.SessionRepo, radiusService.AccountingRepo)
 

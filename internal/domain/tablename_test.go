@@ -121,6 +121,9 @@ func TestTableNameUniqueness(t *testing.T) {
 		"billing_card":                    true,
 		"billing_ledger_entry":            true,
 		"billing_refund":                  true,
+		"billing_statement":               true,
+		"billing_invoice":                 true,
+		"billing_credit_event":            true,
 	}
 
 	assert.Equal(t, len(expectedNames), len(tableNames), "Table name count should match")

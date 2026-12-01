@@ -57,6 +57,16 @@ func (a *Application) initJob() {
 		zap.S().Errorf("init job error %s", err.Error())
 	}
 
+	// Credit control is opt-in: it only runs when an explicit suspend or warn
+	// threshold is configured, so a fresh installation never suspends accounts
+	// by default.
+	_, err = a.sched.AddFunc("@every 1h", func() {
+		go a.SchedCreditControl()
+	})
+	if err != nil {
+		zap.S().Errorf("init job error %s", err.Error())
+	}
+
 	a.sched.Start()
 }
 
@@ -101,6 +111,50 @@ func (a *Application) SchedAccountingReconciliation() {
 			zap.String("namespace", "billing"),
 			zap.Int("replayed", dead.Replayed),
 			zap.Strings("errors", dead.Errors))
+	}
+}
+
+// SchedCreditControl applies configured balance thresholds and, when enabled,
+// disconnects live sessions of suspended accounts. It is a no-op unless a
+// suspend or warn threshold is configured (in fen), so enabling the scheduler
+// never suspends accounts by default.
+func (a *Application) SchedCreditControl() {
+	defer func() {
+		if err := recover(); err != nil {
+			zap.S().Error("credit control panic", err)
+		}
+	}()
+	if a.gormDB == nil || a.ConfigMgr() == nil {
+		return
+	}
+	cfg := a.ConfigMgr()
+	warn := cfg.GetInt("billing", "CreditWarnFen")
+	suspend := cfg.GetInt("billing", "CreditSuspendFen")
+	restore := cfg.GetInt("billing", "CreditRestoreFen")
+	if warn == 0 && suspend == 0 {
+		return
+	}
+	thresholds := billing.CreditThresholds{
+		WarnFen: int64(warn), SuspendFen: int64(suspend), RestoreFen: int64(restore),
+		Operator: "scheduler", Reason: "credit-control",
+	}
+	engine := billing.NewEngine(a.gormDB)
+	engine.SetSessionTerminator(a.sessionTerminator)
+	result, err := engine.ApplyCreditControl(context.Background(), thresholds, time.Now().UTC())
+	if err != nil {
+		zap.L().Warn("scheduled credit control failed",
+			zap.String("namespace", "billing"), zap.Error(err))
+		return
+	}
+	if result.Suspended > 0 || result.Warned > 0 || result.Restored > 0 || len(result.Errors) > 0 {
+		zap.L().Info("scheduled credit control",
+			zap.String("namespace", "billing"),
+			zap.Int("scanned", result.Scanned),
+			zap.Int("warned", result.Warned),
+			zap.Int("suspended", result.Suspended),
+			zap.Int("restored", result.Restored),
+			zap.Int("terminated", result.Terminated),
+			zap.Strings("errors", result.Errors))
 	}
 }
 

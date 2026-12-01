@@ -33,6 +33,7 @@ func testEngine(t *testing.T) (*Engine, *gorm.DB) {
 		&domain.BillingSubscription{}, &domain.BillingSessionUsage{}, &domain.BillingCharge{},
 		&domain.BillingOrder{}, &domain.BillingPayment{}, &domain.BillingCard{},
 		&domain.BillingCardBatch{}, &domain.BillingLedgerEntry{}, &domain.BillingRefund{},
+		&domain.BillingStatement{}, &domain.BillingInvoice{}, &domain.BillingCreditEvent{},
 	))
 	return NewEngine(db), db
 }

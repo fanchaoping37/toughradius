@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cast"
 	"github.com/talkincode/toughradius/v9/config"
 	"github.com/talkincode/toughradius/v9/internal/analytics"
+	"github.com/talkincode/toughradius/v9/internal/billing"
 	"github.com/talkincode/toughradius/v9/internal/cache"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/pkg/metrics"
@@ -35,6 +36,15 @@ type Application struct {
 	profileCache  *ProfileCache
 	cacheStore    cache.Store
 	archive       *analytics.Archive
+	// sessionTerminator is injected by main after the RADIUS service is built.
+	// It lets scheduled credit control disconnect live sessions without making
+	// the app package depend on radiusd (which already depends on app).
+	sessionTerminator billing.SessionTerminator
+}
+
+// SetSessionTerminator injects the credit-control session termination hook.
+func (a *Application) SetSessionTerminator(terminator billing.SessionTerminator) {
+	a.sessionTerminator = terminator
 }
 
 // Ensure Application implements all interfaces

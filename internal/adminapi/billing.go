@@ -436,4 +436,5 @@ func registerBillingRoutes() {
 	webserver.ApiPOST("/billing/orders", CreateBillingOrder, requireAdmin())
 	webserver.ApiPOST("/billing/payments/notify", PaymentNotify)
 	registerFinanceRoutes()
+	registerCommercialRoutes()
 }

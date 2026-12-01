@@ -81,6 +81,8 @@ import {
 } from './resources/proxy';
 import {
   LedgerList, LedgerIconExport, RefundList, RefundIconExport,
+  StatementList, StatementIconExport, InvoiceList, InvoiceIconExport,
+  CreditEventList, CreditEventIconExport,
 } from './resources/finance';
 
 const App = () => (
@@ -180,6 +182,9 @@ const App = () => (
     <Resource name="coa-tasks" list={CoATaskList} show={CoATaskShow} icon={CoATaskIcon} />
     <Resource name="billing/ledger" list={LedgerList} icon={LedgerIconExport} />
     <Resource name="billing/refunds" list={RefundList} icon={RefundIconExport} />
+    <Resource name="billing/statements" list={StatementList} icon={StatementIconExport} />
+    <Resource name="billing/invoices" list={InvoiceList} icon={InvoiceIconExport} />
+    <Resource name="billing/credit-events" list={CreditEventList} icon={CreditEventIconExport} />
 
     {/* 自定义路由 */}
     <CustomRoutes>

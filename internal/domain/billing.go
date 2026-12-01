@@ -16,6 +16,9 @@ type BillingAccount struct {
 	BytesQuota      int64     `json:"bytes_quota,string"`
 	GiftBytes       int64     `json:"gift_bytes,string"`
 	FrozenFen       int64     `json:"frozen_fen,string"`
+	CreditLimitFen  int64     `json:"credit_limit_fen,string"`
+	BillingCycleDay int       `json:"billing_cycle_day"`
+	AutoSuspend     bool      `json:"auto_suspend"`
 	Version         int64     `json:"version,string" gorm:"default:0"`
 	ExpireAt        time.Time `json:"expire_at" gorm:"index"`
 	Remark          string    `json:"remark"`

@@ -42,4 +42,7 @@ var Tables = []interface{}{
 	&BillingCard{},
 	&BillingLedgerEntry{},
 	&BillingRefund{},
+	&BillingStatement{},
+	&BillingInvoice{},
+	&BillingCreditEvent{},
 }
