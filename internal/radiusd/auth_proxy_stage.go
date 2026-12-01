@@ -144,12 +144,9 @@ func (s *AuthService) ProxyRouteRealm(username string) string {
 	return ""
 }
 
-// replicateAuthRequest sends a fire-and-forget copy of an Access-Request to
-// every role=replicate upstream. When the local user is known the Class
-// attribute is enriched with the profile (user group / plan) name so
-// downstream servers receive user-plan information alongside the packet.
-// Called from ServeRADIUS after pipeline execution for requests that passed
-// NAS validation.
+// replicateAuthRequest publishes the prepared Access-Request mirror tasks after
+// the pipeline has resolved optional profile metadata. The durable intents were
+// created immediately after NAS validation, before any auth response was sent.
 func (s *AuthService) replicateAuthRequest(ctx *AuthPipelineContext) {
 	if s.Proxy == nil || ctx.NAS == nil || ctx.IsEAP {
 		return
