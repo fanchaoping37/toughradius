@@ -106,8 +106,33 @@ func ExpireTimeUnlimited(expireTime time.Time) bool {
 	return expireTime.IsZero() || expireTime.Year() < 2
 }
 
+// RadiusAuthGrant is the short-lived bridge between a successful Access-Accept and
+// the later Accounting-Start. The composite NAS + username + Acct-Session-Id key
+// prevents same-account multi-terminal sessions from sharing authentication origin.
+type RadiusAuthGrant struct {
+	ID int64 `json:"id,string"`
+	NASIP string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"nas_ip"`
+	NASIdentifier string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"nas_identifier"`
+	Username string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"username"`
+	AcctSessionID string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"acct_session_id"`
+	AuthSource string `gorm:"index" json:"auth_source"`
+	UpstreamID int64 `json:"upstream_id,string"`
+	UpstreamName string `json:"upstream_name"`
+	Realm string `json:"realm"`
+	UpstreamUsername string `json:"upstream_username"`
+	AuthenticatedAt time.Time `gorm:"index" json:"authenticated_at"`
+}
+
+func (RadiusAuthGrant) TableName() string { return "radius_auth_grant" }
+
 // RadiusOnline stores active online session state tracked from accounting packets.
 type RadiusOnline struct {
+	// AuthSource is the authentication origin snapshot bound from the Access-Accept
+	// that carried the same NAS identity and Acct-Session-Id. Values: local/upstream/unknown.
+	AuthSource string `gorm:"index" json:"auth_source"`
+	// ProxyUpstreamID and ProxyUsername preserve the exact upstream identity used at auth time.
+	ProxyUpstreamID int64 `gorm:"index" json:"proxy_upstream_id,string"`
+	ProxyUsername string `json:"proxy_username"`
 	ID                  int64     `json:"id,string"` // Primary key ID
 	Username            string    `gorm:"index" json:"username"`
 	NasId               string    `json:"nas_id"`
