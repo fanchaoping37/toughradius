@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`b51ea03b53ee285bc3514400a9888644d5496c50`（认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单；前序 `f05eec5` 为 D6/D9 基线）
+> 基准提交：`1f03b6e`（账务商业化闭环：账期结算 / 发票 / 信用控制 / 欠费自动停机；前序 `b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -583,13 +583,13 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 
 ---
 
-## 14. 数据模型（36 张表）
+## 14. 数据模型（37 张表）
 
 | 分组 | 表 |
 |---|---|
 | 系统 | `sys_config`、`sys_opr`、`sys_opr_log`、`sys_cert` |
 | 网络 | `net_node`、`net_nas` |
-| RADIUS 核心 | `radius_profile`、`radius_user`、`radius_online`、`radius_accounting`、`radius_session_action_audit` |
+| RADIUS 核心 | `radius_profile`、`radius_user`、`radius_online`、`radius_accounting`、`radius_auth_grant`（认证来源快照）、`radius_session_action_audit` |
 | 代理 / Portal | `radius_upstream`、`radius_realm_route`、`portal_nas` |
 | 话单 / 去重 | `radius_acct_record`、`radius_acct_dedup`、`radius_auth_dedup`、`radius_session_reconcile_marker` |
 | Secret 生命周期 | `credential_secret`、`credential_secret_audit` |
@@ -664,7 +664,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 ---
 
-## 18. 当前状态矩阵（2026-11-30，基准 f05eec5）
+## 18. 当前状态矩阵（2026-12-01，基准 1f03b6e）
 
 | 功能域 | 状态 | 已有实现 | 缺失 / 待验证 |
 |---|---|---|---|
@@ -725,7 +725,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 ---
 
-9. **账务商业化与测试基础设施（2026-12-01）**：`domain` / `billing` / `adminapi` / `app` / `radiusd` 相关包测试通过，`go build ./...` 通过。新增慢速 UDP 集成测试的构建标签 `//go:build integration`：默认 `go test ./...` 跳过它们，专项运行用 `go test -tags=integration ./internal/radiusd/ -timeout 20m`。共享辅助函数抽到 `integration_helpers_test.go`（无标签，供 DB 测试复用）；移除 `setupTestEnv` 中重复的 `InitDb()`（Init 已迁移，重复 DropTable+迁移使单用例从 ~40s 增至 ~82s）。所有集成用例仍在，`-tags=integration` 下可完整运行，不得写成"删除了集成测试"。前端 `npm install` 完成（352 包），`npm run type-check` 与 `npm run build` 均通过；修复 `proxy.tsx` 未使用的 `FunctionField` import。
+9. **账务商业化与测试基础设施（2026-12-01）**：`go build ./...`、`go test ./... -count=1 -timeout 1200s`（**全量通过**，含 billing 275s / radiusd 100s / adminapi 30s / secretvault 25s）、`GOOS=linux GOARCH=amd64 go build ./...` 均通过。此前一次全量超时是 npm install 与测试并行争抢 CPU 导致 billing 达 600s，串行复跑 275s 通过，非代码回归。新增慢速 UDP 集成测试构建标签 `//go:build integration`：默认 `go test ./...` 跳过，专项运行用 `go test -tags=integration ./internal/radiusd/ -timeout 20m`。共享辅助抽到 `integration_helpers_test.go`（无标签，供 DB 测试复用）；移除 `setupTestEnv` 重复 `InitDb()`（Init 已迁移）。所有集成用例仍在，不得写成"删除了集成测试"。前端 `npm install` 完成（352 包），`npm run type-check` 与 `npm run build` 均通过；修复 `proxy.tsx` 未使用的 `FunctionField` import。
 
 ## 20. 基线变更记录
 
@@ -742,4 +742,4 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 2026-11-30 | `b235bb3`（D1 / D5；前序基准 `3f3020a`） | **协议偏差 D1 / D5 收敛**：① D1 对账不再合成 Stop，新增 `radius_session_reconcile_marker`（`STOP_MISSING`）与 `StatusType=0` 原始审计标记，在线会话保留为离线候选，真实 Stop 才关闭；② D5 MA 默认 `enforce`、未知值 fail-closed、EAP 强制 MA、代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS。新增 / 更新 billing、adminapi、domain、radiusd、proxy 单测；更新第 4.2 / 6.2 / 8.2 / 18 节与 `docs/PROTOCOL-SPEC.md` D1 / D5。**D6 / D7 / D8 / D9 及商业化能力仍待实现。** |
 | 2026-11-30 | `8f88b9d`（D6 / D9；前序基准 `b235bb3`） | **协议偏差 D6 / D9 收敛**：① D6 新增 `radius_auth_dedup` 与 `internal/radiusd/auth_response_cache.go`，在 `ServeRADIUS` 统一包装响应写出；按源/本地端点 + Code + Identifier + Request Authenticator 原子占位，重发命中直接回送缓存响应，不重跑管线与外部副作用；Proxy-State 按请求顺序回送并在写回前重算 MA。② D9 新增五类 Secret、`secret://TYPE/ref`、`credential_secret` / `credential_secret_audit`、`internal/secretvault`（AES-256-GCM + AAD + 指纹 + 版本轮换 + 明文拒绝开关）与管理 API，并接入 NAS / 上游 / Portal / Web Secret 解析。新增 / 更新 domain、secretvault、adminapi、proxy、radiusd 单测；更新第 4.3 / 5.2 / 14 / 18 / 19 节与 `docs/PROTOCOL-SPEC.md` D6 / D9。**外部 KMS/HSM、多实例共享会话状态、真实设备与商户联调仍未完成。** |
 | 2026-11-30 | `f05eec5`（测试夹具修正） | 为 `internal/radiusd/integration_test.go` 的 Access-Request 样本补签 Message-Authenticator，使集成测试与 D5 默认 `enforce` 策略一致；`go test ./... -count=1` 全量通过，`GOOS=linux GOARCH=amd64 go build ./...` 通过。未改动生产 MA 策略。 |
-| 2026-12-01 | 待提交（账务商业化闭环） | **账务商业化闭环**：新增 `billing_statement` / `billing_invoice` / `billing_credit_event` 三表与 `internal/billing/commercial.go`（账期汇总、结算、开票/冲销、CSV 导出、信用控制）；`ApplyCreditControl` 经可注入 `SessionTerminator` 终止会话，`radiusd.AccountSessionTerminator` 按用户名查在线会话、写 durable `radius_coa_task` 后发 RFC 5176 Disconnect；`app/jobs.go` 新增每小时 `SchedCreditControl`（opt-in 阈值）；`adminapi/commercial.go` 暴露账单/发票/信用事件/信用策略 API；前端 `finance.tsx` + `App.tsx` 注册 3 个只读资源。测试基础设施：慢速 UDP 集成测试加 `//go:build integration` 标签，共享辅助抽到 `integration_helpers_test.go`，移除重复 `InitDb()`。**待账单侧金额核对、商户回调联调、并发压测。** |
+| 2026-12-01 | `1f03b6e`（账务商业化闭环） | **账务商业化闭环**：新增 `billing_statement` / `billing_invoice` / `billing_credit_event` 三表与 `internal/billing/commercial.go`（账期汇总、结算、开票/冲销、CSV 导出、信用控制）；`ApplyCreditControl` 经可注入 `SessionTerminator` 终止会话，`radiusd.AccountSessionTerminator` 按用户名查在线会话、写 durable `radius_coa_task` 后发 RFC 5176 Disconnect；`app/jobs.go` 新增每小时 `SchedCreditControl`（opt-in 阈值）；`adminapi/commercial.go` 暴露账单/发票/信用事件/信用策略 API；前端 `finance.tsx` + `App.tsx` 注册 3 个只读资源。测试基础设施：慢速 UDP 集成测试加 `//go:build integration` 标签，共享辅助抽到 `integration_helpers_test.go`，移除重复 `InitDb()`。**待账单侧金额核对、商户回调联调、并发压测。** |
