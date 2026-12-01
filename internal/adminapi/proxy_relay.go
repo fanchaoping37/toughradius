@@ -5,9 +5,8 @@ package adminapi
 // The protocol is configuration-driven (radius_upstream.disconnect_mode):
 // "coa" sends an RFC 5176 Disconnect-Request to the upstream CoA port, while
 // "radius" sends an RFC 2866 Accounting-Stop to the upstream accounting port.
-// Both are best-effort: failures are logged and never affect the local
-// disconnect result. The upstream shared secret is used only for the upstream
-// packet, never to operate the local NAS.
+// Both are durable upstream intents. The upstream shared secret is resolved
+// by the background worker and is never used to operate the local NAS.
 
 import (
 	"context"
@@ -66,44 +65,32 @@ func relayDisconnectUpstream(c echo.Context, session *domain.RadiusOnline) {
 	case domain.UpstreamDisconnectRADIUS:
 		relayUpstreamAcctStop(appCtx, up, upstreamUsername, session)
 	default:
-		relayUpstreamDM(up, upstreamUsername, session)
+		relayUpstreamDM(appCtx, up, upstreamUsername, session)
 	}
 }
 
-// relayUpstreamDM sends an RFC 5176 Disconnect-Request to the upstream DAS
-// endpoint using the upstream secret.
-func relayUpstreamDM(up *domain.RadiusUpstream, upstreamUsername string, session *domain.RadiusOnline) {
-	identity := radiusd.SessionIdentity{
-		Username:       upstreamUsername,
-		NasIP:          session.NasAddr,
-		NasIdentifier:  session.NasId,
-		AcctSessionID:  session.AcctSessionId,
-		FramedIP:       session.FramedIpaddr,
-		CallingStation: session.MacAddr,
-		NasPortID:      session.NasPortId,
-	}
-	target := radiusd.CoATarget{
-		Addr: up.Addr, Secret: up.Secret, Port: proxy.UpstreamCoAPort(up),
-	}
-
-	coa := radiusd.NewCoAService(nil)
-	result, err := coa.Disconnect(context.Background(), target, identity)
-	if err != nil {
-		zap.L().Warn("upstream disconnect relay build failed",
+// relayUpstreamDM persists an RFC 5176 Disconnect-Request intent. Delivery
+// occurs in the shared durable outbox worker; the task contains session
+// selectors and an upstream reference, never a shared secret.
+func relayUpstreamDM(appCtx interface{ DB() *gorm.DB }, up *domain.RadiusUpstream, upstreamUsername string, session *domain.RadiusOnline) {
+	task := radiusd.NewUpstreamDMTaskFromOnline(up, upstreamUsername, session)
+	manager := radiusd.NewUpstreamDMTaskManager(appCtx.DB())
+	if err := manager.Enqueue(context.Background(), task); err != nil {
+		zap.L().Error("enqueue upstream Disconnect relay failed",
 			zap.String("namespace", "proxy"),
 			zap.String("upstream", up.Name),
 			zap.String("username", upstreamUsername),
+			zap.String("acct_session_id", session.AcctSessionId),
 			zap.Error(err),
 		)
 		return
 	}
-	zap.L().Info("upstream disconnect relay sent",
+	zap.L().Info("upstream Disconnect relay queued",
 		zap.String("namespace", "proxy"),
 		zap.String("upstream", up.Name),
 		zap.String("username", upstreamUsername),
 		zap.String("mode", domain.UpstreamDisconnectCoA),
-		zap.String("target", result.Target),
-		zap.Bool("success", result.Success),
+		zap.String("acct_session_id", session.AcctSessionId),
 	)
 }
 
