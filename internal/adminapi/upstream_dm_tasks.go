@@ -19,6 +19,7 @@ type upstreamDMTaskView struct {
 	AcctSessionID string `json:"acct_session_id"`
 	NASIP string `json:"nas_ip"`
 	NASIdentifier string `json:"nas_identifier"`
+	NASPort uint32 `json:"nas_port"`
 	Identifier int `json:"identifier"`
 	EventTimestamp uint32 `json:"event_timestamp"`
 	Status string `json:"status"`
@@ -35,7 +36,7 @@ func upstreamDMTaskViewOf(task domain.RadiusUpstreamDMTask) upstreamDMTaskView {
 		ID: task.ID, UpstreamID: task.UpstreamID, UpstreamName: task.UpstreamName,
 		UpstreamAddr: task.UpstreamAddr, UpstreamPort: task.UpstreamPort,
 		Username: task.Username, AcctSessionID: task.AcctSessionID,
-		NASIP: task.NASIP, NASIdentifier: task.NASIdentifier,
+		NASIP: task.NASIP, NASIdentifier: task.NASIdentifier, NASPort: task.NASPort,
 		Identifier: task.Identifier, EventTimestamp: task.EventTimestamp, Status: task.Status, Attempts: task.Attempts,
 		ResponseCode: task.ResponseCode, Error: task.Error,
 		CreatedAt: task.CreatedAt, SentAt: task.SentAt, FinishedAt: task.FinishedAt,
