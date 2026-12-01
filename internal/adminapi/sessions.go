@@ -10,6 +10,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/radiusd"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
+	"gorm.io/gorm"
 	"go.uber.org/zap"
 )
 
@@ -218,20 +219,27 @@ func DeleteOnlineSession(c echo.Context) error {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Session not found", nil)
 	}
 
-	// Persist any upstream termination intent before deleting the local
-	// online record. A database failure must not silently drop the upstream leg.
-	if err := enqueueDisconnectUpstream(c, &session); err != nil {
-		return fail(c, http.StatusInternalServerError, "UPSTREAM_OUTBOX_FAILED",
-			"Failed to persist upstream disconnect intent", err.Error())
-	}
-
 	// Fetch the NAS hosting the session for the Disconnect-Request.
 	var nas domain.NetNas
 	nasErr := GetDB(c).Where("ipaddr = ?", session.NasAddr).First(&nas).Error
 
-	// Delete online session record.
-	if err := GetDB(c).Delete(&domain.RadiusOnline{}, id).Error; err != nil {
-		return fail(c, http.StatusInternalServerError, "DELETE_FAILED", "Failed to terminate session", err.Error())
+	// Commit the upstream outbox intent and local online-row deletion in one
+	// database transaction. The subsequent NAS UDP action is outside the DB
+	// transaction, but cannot be reached unless both durable writes succeed.
+	var upstreamErr error
+	txErr := GetDB(c).Transaction(func(tx *gorm.DB) error {
+		upstreamErr = enqueueDisconnectUpstreamWithDB(c, &session, tx)
+		if upstreamErr != nil {
+			return upstreamErr
+		}
+		return tx.Delete(&domain.RadiusOnline{}, id).Error
+	})
+	if txErr != nil {
+		if upstreamErr != nil {
+			return fail(c, http.StatusInternalServerError, "UPSTREAM_OUTBOX_FAILED",
+				"Failed to persist upstream disconnect intent", upstreamErr.Error())
+		}
+		return fail(c, http.StatusInternalServerError, "DELETE_FAILED", "Failed to terminate session", txErr.Error())
 	}
 
 	// Tear the connection down on the NAS via the shared, audited RFC 5176 client
