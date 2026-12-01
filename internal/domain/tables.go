@@ -15,6 +15,7 @@ var Tables = []interface{}{
 	&RadiusAuthGrant{},
 	&RadiusSessionActionAudit{},
 	&RadiusCoATask{},
+	&RadiusUpstreamStopTask{},
 	&RadiusProfile{},
 	&RadiusUser{},
 	// Proxy subsystem
