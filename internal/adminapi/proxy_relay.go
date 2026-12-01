@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/radiusd"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/proxy"
@@ -20,8 +21,17 @@ const upstreamRelayTimeout = 5 * time.Second
 // records the matching upstream action. It runs synchronously in the admin
 // request path; the outbox worker owns all network delivery.
 func enqueueDisconnectUpstream(c echo.Context, session *domain.RadiusOnline) error {
+	return enqueueDisconnectUpstreamWithDB(c, session, GetDB(c))
+}
+
+// enqueueDisconnectUpstreamWithDB allows the outbox insert to participate in
+// the caller's transaction (used by DELETE /sessions/:id).
+func enqueueDisconnectUpstreamWithDB(c echo.Context, session *domain.RadiusOnline, db *gorm.DB) error {
 	if session == nil || session.Username == "" || session.AcctSessionId == "" {
 		return nil
+	}
+	if db == nil {
+		return fmt.Errorf("persist upstream disconnect intent: database is unavailable")
 	}
 	appCtx := GetAppContext(c)
 	if appCtx == nil || !appCtx.Config().Radiusd.ProxyEnabled {
@@ -48,12 +58,12 @@ func enqueueDisconnectUpstream(c echo.Context, session *domain.RadiusOnline) err
 	switch proxy.NormalizeDisconnectMode(up.DisconnectMode) {
 	case domain.UpstreamDisconnectRADIUS:
 		task := radiusd.NewUpstreamStopTaskFromOnline(up, upstreamUsername, session)
-		if err := radiusd.NewUpstreamStopTaskManager(appCtx.DB()).Enqueue(c.Request().Context(), task); err != nil {
+		if err := radiusd.NewUpstreamStopTaskManager(db).Enqueue(c.Request().Context(), task); err != nil {
 			return fmt.Errorf("persist upstream Accounting-Stop intent: %w", err)
 		}
 	default:
 		task := radiusd.NewUpstreamDMTaskFromOnline(up, upstreamUsername, session)
-		if err := radiusd.NewUpstreamDMTaskManager(appCtx.DB()).Enqueue(c.Request().Context(), task); err != nil {
+		if err := radiusd.NewUpstreamDMTaskManager(db).Enqueue(c.Request().Context(), task); err != nil {
 			return fmt.Errorf("persist upstream Disconnect intent: %w", err)
 		}
 	}
