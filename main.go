@@ -157,6 +157,26 @@ func main() {
 		}
 	}
 
+	// Drain upstream RFC 5176 Disconnect-Request tasks created by PANABIT
+	// Stop mode and administrator-initiated session termination. Credentials
+	// are resolved from the managed upstream vault on every delivery attempt.
+	dmManager := radiusd.NewUpstreamDMTaskManager(application.DB()).
+		WithSecretResolver(radiusd.NewUpstreamSecretResolver(application.DB()))
+	drainUpstreamDM := func() {
+		processed, err := dmManager.ProcessPending(context.Background(), 50)
+		if err != nil {
+			log.Printf("upstream Disconnect outbox worker failed: %v", err)
+		} else if processed > 0 {
+			log.Printf("upstream Disconnect outbox: %d task(s) processed", processed)
+		}
+	}
+	drainUpstreamDM()
+	if scheduler := application.Scheduler(); scheduler != nil {
+		if _, err := scheduler.AddFunc("@every 10s", drainUpstreamDM); err != nil {
+			log.Printf("register upstream Disconnect outbox worker failed: %v", err)
+		}
+	}
+
 	// Replicate mirrors are queued independently for every role=replicate
 	// destination. The worker resolves managed secrets at send time and
 	// resumes pending tasks after restart.
