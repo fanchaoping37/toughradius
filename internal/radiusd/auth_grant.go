@@ -2,6 +2,7 @@ package radiusd
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -16,7 +17,13 @@ import (
 // NAS + username + Acct-Session-Id identity; username alone is never sufficient.
 func (s *RadiusService) persistAuthGrant(ctx *AuthPipelineContext, source string, upstream *domain.RadiusUpstream, route *domain.RadiusRealmRoute) error {
 	if ctx == nil || ctx.Request == nil || ctx.NAS == nil || s.appCtx == nil {
-		return nil
+		return errors.New("persist authentication grant: incomplete request context")
+	}
+	if source != "local" && source != "upstream" {
+		return errors.New("persist authentication grant: unsupported source")
+	}
+	if source == "upstream" && (upstream == nil || route == nil) {
+		return errors.New("persist authentication grant: upstream and route are required")
 	}
 	sessionID := strings.TrimSpace(rfc2866.AcctSessionID_GetString(ctx.Request.Packet))
 	if sessionID == "" {
@@ -49,7 +56,11 @@ func (s *RadiusService) persistAuthGrant(ctx *AuthPipelineContext, source string
 		}
 	}
 
-	return s.appCtx.DB().WithContext(ctx.Context).Clauses(clause.OnConflict{
+	db := s.appCtx.DB()
+	if db == nil {
+		return errors.New("persist authentication grant: database is unavailable")
+	}
+	return db.WithContext(ctx.Context).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "nas_ip"}, {Name: "nas_identifier"}, {Name: "username"}, {Name: "acct_session_id"}},
 		DoUpdates: clause.Assignments(map[string]interface{}{
 			"auth_source": grant.AuthSource,
