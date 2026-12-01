@@ -276,6 +276,31 @@ const billingOrder = makeResource({ name: 'billing/orders', label: '订单', fie
 export const BillingOrderList = billingOrder.List;
 export const BillingOrderShow = billingOrder.Show;
 
+// 5. Upstream Accounting-Stop outbox (read-only operations) ----------------
+const upstreamStopTaskFields: FieldSpec[] = [
+  { source: 'id', label: '任务ID' },
+  { source: 'upstream_name', label: '上游' },
+  { source: 'upstream_addr', label: '目标地址' },
+  { source: 'username', label: '转换后用户名' },
+  { source: 'acct_session_id', label: 'Acct-Session-Id' },
+  { source: 'status', label: '状态' },
+  { source: 'attempts', label: '发送尝试', kind: 'number' },
+  { source: 'identifier', label: 'Identifier', kind: 'number' },
+  { source: 'response_code', label: '响应码' },
+  { source: 'error', label: '最后错误' },
+  { source: 'created_at', label: '入队时间', kind: 'date' },
+  { source: 'sent_at', label: '发送时间', kind: 'date' },
+  { source: 'finished_at', label: '结束时间', kind: 'date' },
+];
+const upstreamStopTasks = makeResource({
+  name: 'radius-upstream-stop-tasks',
+  label: '上游 Stop Outbox',
+  fields: upstreamStopTaskFields,
+});
+export const UpstreamStopTaskList = upstreamStopTasks.List;
+export const UpstreamStopTaskShow = upstreamStopTasks.Show;
+export const UpstreamStopTaskIcon = CoAIcon;
+
 // 5. CoA tasks (read-only audit) --------------------------------------------
 const coaTaskFields: FieldSpec[] = [
   { source: 'id', label: 'ID' },
