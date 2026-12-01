@@ -3,7 +3,7 @@
 > **当前唯一有效的协议规范与业务流程参考文档**
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`dev-freeradius-compare`
-> 代码基准提交：`e554b4bdaf224fa7d46757c4cdb96bbe58f0d5e6`（上游 Stop Outbox 管理查询 API 与前端只读资源）
+> 代码基准提交：`521fd6576c4f167cdf7d437a37abb5dca8969913`（上游 Stop Outbox 管理查询 API 与前端只读资源）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
 > **定位（与架构基线并列，维度不同）**
