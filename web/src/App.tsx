@@ -79,6 +79,7 @@ import {
   BillingOrderList, BillingOrderShow,
   CoATaskList, CoATaskShow, CoATaskIcon,
   UpstreamStopTaskList, UpstreamStopTaskShow, UpstreamStopTaskIcon,
+  ReplicateTaskList, ReplicateTaskShow, ReplicateTaskIcon,
 } from './resources/proxy';
 import {
   LedgerList, LedgerIconExport, RefundList, RefundIconExport,
@@ -183,6 +184,7 @@ const App = () => (
     <Resource name="billing/orders" list={BillingOrderList} show={BillingOrderShow} />
     <Resource name="coa-tasks" list={CoATaskList} show={CoATaskShow} icon={CoATaskIcon} />
     <Resource name="radius-upstream-stop-tasks" list={UpstreamStopTaskList} show={UpstreamStopTaskShow} icon={UpstreamStopTaskIcon} />
+    <Resource name="radius-replicate-tasks" list={ReplicateTaskList} show={ReplicateTaskShow} icon={ReplicateTaskIcon} />
     <Resource name="billing/ledger" list={LedgerList} icon={LedgerIconExport} />
     <Resource name="billing/refunds" list={RefundList} icon={RefundIconExport} />
     <Resource name="billing/statements" list={StatementList} icon={StatementIconExport} />
