@@ -478,8 +478,111 @@ func DeleteRealmRoute(c echo.Context) error {
 	return ok(c, map[string]interface{}{"message": "Deletion successful"})
 }
 
+
+type upstreamStopTaskView struct {
+	ID int64 `json:"id,string"`
+	UpstreamID int64 `json:"upstream_id,string"`
+	UpstreamName string `json:"upstream_name"`
+	UpstreamAddr string `json:"upstream_addr"`
+	UpstreamPort int `json:"upstream_port"`
+	Username string `json:"username"`
+	AcctSessionID string `json:"acct_session_id"`
+	NASIP string `json:"nas_ip"`
+	NASPortID string `json:"nas_port_id"`
+	CallingStation string `json:"calling_station"`
+	SessionTime int64 `json:"session_time"`
+	InputOctets int64 `json:"input_octets"`
+	OutputOctets int64 `json:"output_octets"`
+	TerminateCause int `json:"terminate_cause"`
+	EventTimestamp interface{} `json:"event_timestamp"`
+	Identifier int `json:"identifier"`
+	Status string `json:"status"`
+	Attempts int `json:"attempts"`
+	ResponseCode string `json:"response_code"`
+	Error string `json:"error"`
+	CreatedAt interface{} `json:"created_at"`
+	SentAt interface{} `json:"sent_at"`
+	FinishedAt interface{} `json:"finished_at"`
+}
+
+func upstreamStopTaskViewOf(task domain.RadiusUpstreamStopTask) upstreamStopTaskView {
+	return upstreamStopTaskView{
+		ID: task.ID, UpstreamID: task.UpstreamID, UpstreamName: task.UpstreamName,
+		UpstreamAddr: task.UpstreamAddr, UpstreamPort: task.UpstreamPort,
+		Username: task.Username, AcctSessionID: task.AcctSessionID,
+		NASIP: task.NASIP, NASPortID: task.NASPortID, CallingStation: task.CallingStation,
+		SessionTime: task.SessionTime, InputOctets: task.InputOctets, OutputOctets: task.OutputOctets,
+		TerminateCause: task.TerminateCause, EventTimestamp: task.EventTimestamp,
+		Identifier: task.Identifier, Status: task.Status, Attempts: task.Attempts,
+		ResponseCode: task.ResponseCode, Error: task.Error,
+		CreatedAt: task.CreatedAt, SentAt: task.SentAt, FinishedAt: task.FinishedAt,
+	}
+}
+
+// ListUpstreamStopTasks exposes a read-only operational view of the durable
+// upstream Accounting-Stop outbox. UNKNOWN is intentionally not retryable here:
+// operators must reconcile the upstream session before any future resend action.
+func ListUpstreamStopTasks(c echo.Context) error {
+	db := GetDB(c)
+	page, perPage := parsePagination(c)
+	if perPage > 100 {
+		perPage = 100
+	}
+	query := db.Model(&domain.RadiusUpstreamStopTask{})
+	if status := strings.TrimSpace(c.QueryParam("status")); status != "" {
+		switch status {
+		case "pending", "sending", "ack", "nak", "unknown", "failed":
+			query = query.Where("status = ?", status)
+		default:
+			return fail(c, http.StatusBadRequest, "INVALID_STATUS", "Unsupported outbox status", nil)
+		}
+	}
+	if raw := strings.TrimSpace(c.QueryParam("upstream_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return fail(c, http.StatusBadRequest, "INVALID_UPSTREAM_ID", "Invalid upstream ID", nil)
+		}
+		query = query.Where("upstream_id = ?", id)
+	}
+	if username := strings.TrimSpace(c.QueryParam("username")); username != "" {
+		query = query.Where("username LIKE ?", "%"+username+"%")
+	}
+	if sessionID := strings.TrimSpace(c.QueryParam("acct_session_id")); sessionID != "" {
+		query = query.Where("acct_session_id LIKE ?", "%"+sessionID+"%")
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "QUERY_FAILED", "Failed to count upstream Stop tasks", err.Error())
+	}
+	var tasks []domain.RadiusUpstreamStopTask
+	if err := query.Order("id DESC").Limit(perPage).Offset((page - 1) * perPage).Find(&tasks).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "QUERY_FAILED", "Failed to query upstream Stop tasks", err.Error())
+	}
+	items := make([]upstreamStopTaskView, 0, len(tasks))
+	for _, task := range tasks {
+		items = append(items, upstreamStopTaskViewOf(task))
+	}
+	return c.JSON(http.StatusOK, map[string]interface{}{"data": items, "total": total})
+}
+
+// GetUpstreamStopTask returns one outbox task without exposing internal lease
+// ownership or the deduplication key.
+func GetUpstreamStopTask(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return fail(c, http.StatusBadRequest, "INVALID_ID", "Invalid task ID", nil)
+	}
+	var task domain.RadiusUpstreamStopTask
+	if err := GetDB(c).First(&task, id).Error; err != nil {
+		return fail(c, http.StatusNotFound, "NOT_FOUND", "Upstream Stop task not found", nil)
+	}
+	return ok(c, upstreamStopTaskViewOf(task))
+}
+
 // registerProxyRoutes registers the proxy subsystem management routes.
 func registerProxyRoutes() {
+	webserver.ApiGET("/radius-upstream-stop-tasks", ListUpstreamStopTasks)
+	webserver.ApiGET("/radius-upstream-stop-tasks/:id", GetUpstreamStopTask)
 	webserver.ApiGET("/radius-upstreams", ListUpstreams)
 	webserver.ApiGET("/radius-upstreams/:id", GetUpstream)
 	webserver.ApiPOST("/radius-upstreams", CreateUpstream, requireAdmin())
