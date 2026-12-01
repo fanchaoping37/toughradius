@@ -160,6 +160,7 @@ type AuthPipelineContext struct {
 	EAPMethod        string
 	IsMacAuth        bool
 	RateLimitChecked bool
+	ReplicateSourceKey string
 
 	stop bool
 }
