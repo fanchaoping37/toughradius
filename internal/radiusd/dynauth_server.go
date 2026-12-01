@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
@@ -47,9 +48,17 @@ func NewDynAuthService(radiusService *RadiusService) *DynAuthService {
 }
 
 // dynAuthServer binds the UDP listener and serves packets until shutdown.
+type dynAuthCachedReply struct {
+	wire      []byte
+	expiresAt time.Time
+}
+
 type dynAuthServer struct {
 	conn    net.PacketConn
 	service *DynAuthService
+
+	dedupMu sync.Mutex
+	dedup   map[string]dynAuthCachedReply
 }
 
 // ListenDynAuthServer binds the dynamic-authorization UDP listener. It is a
@@ -121,13 +130,23 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 	// RFC 5176 §6.3: when Event-Timestamp is present, the DAS MUST reject
 	// stale or future-dated requests silently. Absence remains accepted for
 	// compatibility with deployed peers; outbound requests always include it.
-	if !validDynAuthEventTimestamp(packet, time.Now().UTC(), 300*time.Second) {
+	if !validDynAuthEventTimestamp(packet, time.Now().UTC(), dynAuthEventTimestampWindow) {
 		zap.L().Warn("dynauth Event-Timestamp outside replay window, dropped",
 			zap.String("namespace", "dynauth"),
 			zap.String("remote", remoteAddrHost(remote)),
 			zap.Int("identifier", int(packet.Identifier)),
 			zap.String("code", packet.Code.String()),
 		)
+		return
+	}
+
+	// RFC 5176 §2.3: a DAS must detect duplicates from the same source
+	// IP/UDP port and Identifier. Replay the exact cached response instead of
+	// reapplying the session operation.
+	if cached, found := s.cachedDuplicateReply(packet, remote, time.Now().UTC()); found {
+		if _, err := s.conn.WriteTo(cached, remote); err != nil {
+			zap.L().Error("dynauth duplicate response write failed", zap.Error(err))
+		}
 		return
 	}
 
@@ -298,8 +317,56 @@ func (s *dynAuthServer) reply(packet *radius.Packet, secret []byte, code radius.
 		zap.L().Error("dynauth reply encode error", zap.Error(err))
 		return
 	}
+	s.cacheDuplicateReply(packet, remote, wire, time.Now().UTC())
 	if _, err := s.conn.WriteTo(wire, remote); err != nil {
 		zap.L().Error("dynauth reply write error", zap.Error(err))
+	}
+}
+
+// dynAuthDuplicateKey follows RFC 5176 §2.3: source IP, source UDP port and
+// Identifier identify a duplicate dynamic-authorization request.
+func dynAuthDuplicateKey(packet *radius.Packet, remote net.Addr) string {
+	if packet == nil || remote == nil {
+		return ""
+	}
+	return remote.String() + "|" + strconv.Itoa(int(packet.Identifier))
+}
+
+func (s *dynAuthServer) cachedDuplicateReply(packet *radius.Packet, remote net.Addr, now time.Time) ([]byte, bool) {
+	key := dynAuthDuplicateKey(packet, remote)
+	if key == "" {
+		return nil, false
+	}
+	s.dedupMu.Lock()
+	defer s.dedupMu.Unlock()
+	entry, ok := s.dedup[key]
+	if !ok {
+		return nil, false
+	}
+	if !now.Before(entry.expiresAt) {
+		delete(s.dedup, key)
+		return nil, false
+	}
+	return append([]byte(nil), entry.wire...), true
+}
+
+func (s *dynAuthServer) cacheDuplicateReply(packet *radius.Packet, remote net.Addr, wire []byte, now time.Time) {
+	key := dynAuthDuplicateKey(packet, remote)
+	if key == "" || len(wire) == 0 {
+		return
+	}
+	s.dedupMu.Lock()
+	defer s.dedupMu.Unlock()
+	if s.dedup == nil {
+		s.dedup = make(map[string]dynAuthCachedReply)
+	}
+	for existing, entry := range s.dedup {
+		if !now.Before(entry.expiresAt) {
+			delete(s.dedup, existing)
+		}
+	}
+	s.dedup[key] = dynAuthCachedReply{
+		wire: append([]byte(nil), wire...), expiresAt: now.Add(dynAuthEventTimestampWindow),
 	}
 }
 
