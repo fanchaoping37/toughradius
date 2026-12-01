@@ -389,8 +389,9 @@ RFC 5176 定义 Dynamic Authorization：
 
 ToughRADIUS 现状：
 
-- `internal/radiusd/coa_service.go` + `coa_task_manager.go`：任务先落库后发送、固定 Identifier 重投；
-  `internal/radiusd/dynauth_server.go`：3799 入站 DAS，按来源 IP 匹配上游 Secret 校验 MA 后中继到 NAS（默认关闭）。
+- `internal/radiusd/coa_service.go` + `coa_task_manager.go`：任务先落库后发送、固定 Identifier 重投。
+- **认证来源快照（2026-12-01）**：`radius_auth_grant` 在 Access-Accept 前持久化来源；Accounting Start 按 NAS 源 IP + NAS-Identifier + User-Name + Acct-Session-Id 精确关联，固化 `AuthSource`、上游 ID、Realm 与转换后用户名到 `RadiusOnline` / `RadiusAccounting`。没有精确 Grant 时不以用户名猜测。
+- **3799 双来源入口（2026-12-01）**：`dynauth_server.go` 按来源 IP 唯一识别上游 `role=proxy` 或 NAS，分别解析上游 / NAS Secret 类型；身份冲突或多条匹配直接丢弃。上游 CoA/DM 只允许操作其认证快照归属的会话，并转发到该会话 NAS；NAS 主动 CoA/Disconnect 只同步本地 Session，不转发上游。全局 DynAuth Secret 不再作为兜底。
 - `internal/adminapi/proxy_relay.go` 的 `relayDisconnectUpstream`：管理端踢线时按转换后用户名向上游发 Disconnect；
   `internal/radiusd/acct_proxy.go`：PANABIT Stop 向上游 CoA 端口发 Disconnect。
 - **冻结策略（澄清 4，架构基线 9.3；D4 已接线）**：给上游的强制下线按上游对接模式选择
