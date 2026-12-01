@@ -4,7 +4,7 @@
 //   - realm route matching (username@realm → route)
 //   - upstream pool selection (single / round_robin / weight)
 //   - upstream forwarding of Access-Request and Accounting-Request packets
-//   - fire-and-forget replication of request copies ("抄送")
+//   - target selection for durable per-destination replication outbox ("抄送")
 //   - PAP credential transformation (campus account → carrier account)
 //
 // The package is deliberately independent of the radiusd service layer so it
