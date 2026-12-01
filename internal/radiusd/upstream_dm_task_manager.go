@@ -7,14 +7,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
-	"strconv"
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"layeh.com/radius"
+	"layeh.com/radius/rfc2865"
+	"layeh.com/radius/rfc2866"
+	"layeh.com/radius/rfc2869"
 )
 
 const (
@@ -252,6 +254,3 @@ func proxyUpstreamCoAPort(up *domain.RadiusUpstream) int {
 	return DefaultCoAPort
 }
 
-// Keep net/strconv imports local to this manager's endpoint contract.
-var _ = net.JoinHostPort
-var _ = strconv.Itoa
