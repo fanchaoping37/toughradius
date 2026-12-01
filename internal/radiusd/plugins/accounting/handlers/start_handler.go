@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"time"
+	"errors"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/plugins/accounting"
@@ -16,6 +17,7 @@ import (
 	"layeh.com/radius/rfc3162"
 	"layeh.com/radius/rfc4818"
 	"layeh.com/radius/rfc6911"
+	"gorm.io/gorm"
 )
 
 // StartHandler handles Accounting-Start packets and persists both online-session
@@ -65,6 +67,30 @@ func (h *StartHandler) Handle(acctCtx *accounting.AccountingContext) error {
 
 	// Construct the online session record
 	online := h.buildRadiusOnline(acctCtx.Request, vendorReq, acctCtx.NAS, acctCtx.NASIP)
+	online.AuthSource = "unknown"
+
+	// Bind the Access-Accept origin only through the complete protocol identity.
+	// Username-only matching is forbidden because one account may have multiple
+	// simultaneous terminals and upstream realms.
+	if acctCtx.DB != nil && online.AcctSessionId != "" {
+		var grant domain.RadiusAuthGrant
+		grantErr := acctCtx.DB.WithContext(acctCtx.Context).
+			Where("nas_ip = ? AND nas_identifier = ? AND username = ? AND acct_session_id = ?",
+				acctCtx.NASIP,
+				rfc2865.NASIdentifier_GetString(acctCtx.Request.Packet),
+				acctCtx.Username,
+				online.AcctSessionId).
+			First(&grant).Error
+		if grantErr == nil {
+			online.AuthSource = grant.AuthSource
+			online.ProxyUpstreamID = grant.UpstreamID
+			online.ProxyUpstream = grant.UpstreamName
+			online.ProxyRealm = grant.Realm
+			online.ProxyUsername = grant.UpstreamUsername
+		} else if !errors.Is(grantErr, gorm.ErrRecordNotFound) {
+			return grantErr
+		}
+	}
 
 	// Create online session. Create is idempotent on Acct-Session-Id: a
 	// retransmitted Accounting-Start returns created=false instead of
@@ -116,6 +142,26 @@ func (h *StartHandler) Handle(acctCtx *accounting.AccountingContext) error {
 			)
 		}
 		return err
+	}
+
+	// The durable online row now owns the authentication-origin snapshot.
+	// Removing the pending grant is cleanup only; a cleanup failure does not
+	// invalidate the already-created session and is safe to retry operationally.
+	if acctCtx.DB != nil && online.AcctSessionId != "" {
+		if err := acctCtx.DB.WithContext(acctCtx.Context).
+			Where("nas_ip = ? AND nas_identifier = ? AND username = ? AND acct_session_id = ?",
+				acctCtx.NASIP,
+				rfc2865.NASIdentifier_GetString(acctCtx.Request.Packet),
+				acctCtx.Username,
+				online.AcctSessionId).
+			Delete(&domain.RadiusAuthGrant{}).Error; err != nil {
+			zap.L().Warn("delete consumed radius authentication grant failed",
+				zap.String("namespace", "radius"),
+				zap.String("username", acctCtx.Username),
+				zap.String("session_id", online.AcctSessionId),
+				zap.Error(err),
+			)
+		}
 	}
 
 	return nil
