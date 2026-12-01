@@ -334,7 +334,7 @@ ToughRADIUS 现状：
   原始属性快照、45 秒租约 fencing；worker 启动时 drain、每 10 秒执行，单次 2 秒、每轮最多 2 次、总预算 8 次，
   失败 30 秒后重试。发送时通过托管密钥库解析目标 Secret，数据库不保存 Secret。
   该链路仍是旁路镜像，不参与认证决策、不写本地 Session、不计费；`sent` 代表收到合法 RADIUS 响应，
-  Accounting 请求必须收到 Accounting-Response，Access 请求必须收到 Access-Accept / Reject / Challenge；错误响应类型记为 `failed`，超预算无响应标记 `unknown`。镜像目标仍使用现有 `auth_port`，端口策略待部署侧确认。
+  Accounting 请求必须收到 Accounting-Response，Access 请求必须收到 Access-Accept / Reject / Challenge；错误响应类型记为 `failed`，超预算无响应标记 `unknown`。镜像目标仍使用现有 `auth_port`，端口策略待部署侧确认；当前不保证同一目标严格发送顺序，尚未定义已完成任务的保留 / 清理周期。
 - Proxy-State 精确回送与认证响应去重已接线；replicate Outbox 已接线但待迁移、多实例及真实目标验收 → 见偏差 D6。
 
 ### 4.5 Accounting
@@ -596,7 +596,7 @@ D7 / D8 状态不变。** 状态与验收口径以架构基线第 18/19 节为�
 | D3 | 会话增量计费未接线 | 澄清 3：Accounting 按会话增量计费**必需** | **已接线，待账单联调（2026-11-30）**：`acct_charge.go` 在正常 Accounting 路径 Interim / Stop 调用 `ChargeSession`；累计值持久化、幂等键复用、失败不置 consumed 由死信重放；单测覆盖 100s→200s 增量、重放不重复扣费与 Stop 补齐 | 账单侧金额核对与并发压测 | 6.3 / 8.1 |
 | D4 | 上游下线模式选择未实现 | 澄清 4：上游用 CoA → 发 DM；上游仅 RADIUS → 发 Accounting-Stop(2) | **已接线，待互通验收（2026-12-01）**：`radius_upstream.disconnect_mode` + 管理 API / 前端字段；`radius_upstream_stop_task` 覆盖管理端踢线与 PANABIT Stop 的 RADIUS 模式，固定 Identifier / Event-Timestamp、托管 Secret 重解析、租约 fencing、启动及周期恢复、ACK/NAK/UNKNOWN 状态；CoA 模式仍使用上游 Disconnect-Request | 真实上游 AAA 的响应验证、任务恢复/轮换演练；UNKNOWN / NAK / FAILED 仍需运营核对，当前管理端仅提供只读查询，不自动重发 | 9.3 / 11.2 |
 | D5 | MA 默认非 fail-closed | 本文 3.5：不支持 / 未确认组合 fail closed | **已收敛（2026-11-30）**：默认 `enforce`、未知值 fail-closed；EAP 强制 MA；代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS | 存量不发 MA 的 NAS 需显式改 `warn` 或升级；设备侧验证 | 4.2 |
-| D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | **已部分收敛（2026-12-01）**：`auth_response_cache.go` + `radius_auth_dedup` 保证认证精确响应重放；Proxy-State 顺序回送并重算 MA；计费 raw record + dead letter 支持 ACK 后崩溃恢复；上游 RADIUS Accounting-Stop 独立 Outbox 覆盖管理端与 PANABIT RADIUS 模式；新增 `radius_replicate_task`，每个 replicate 目的地独立持久化、去重、稳定包标识、租约与有限重试，并提供只读管理查询 | 多实例共享会话状态、PANABIT DM 可靠投递、真实上游 Accounting-Stop / replicate 目标互通；不得序列化本机 UDP/TLS 资源 | 5.1 / 6.1 / 7.2 |
+| D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | **已部分收敛（2026-12-01）**：`auth_response_cache.go` + `radius_auth_dedup` 保证认证精确响应重放；Proxy-State 顺序回送并重算 MA；计费 raw record + dead letter 支持 ACK 后崩溃恢复；上游 RADIUS Accounting-Stop 独立 Outbox 覆盖管理端与 PANABIT RADIUS 模式；新增 `radius_replicate_task`，每个 replicate 目的地独立持久化、去重、稳定包标识、租约与有限重试，并提供只读管理查询 | 多实例共享会话状态、PANABIT DM 可靠投递、replicate 严格顺序与任务保留策略、真实上游 Accounting-Stop / replicate 目标互通；不得序列化本机 UDP/TLS 资源 | 5.1 / 6.1 / 7.2 |
 | D7 | Portal 头长度 / Profile 未锁定 | 本文 5.1 / 5.2：16 字节头 + Profile 扩展 vs 本项目 32 字节头，字段布局不得互推 | `internal/portal/protocol.go` 固定 32 字节头；无 Profile 版本化配置 | 按 Vendor/Model/Version 引入 Profile；新设备必须有抓包样本与 Authenticator 输入顺序证据 | 10.2 / 10.3 |
 | D8 | MAC-Trigger / NAS Portal Client 未实现 | 本文 5.2 / 5.3、架构基线 10.3 | 仓库无对应实现；`internal/portal` 仅为华为/CMCC Portal V2 Server | 保持 `UNVERIFIED / 边界外`；如立项，另建独立协议包并按 5.4 证据门槛启用 | 10.3 / 11.1 |
 | D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：五类 Secret 独立、KMS/HSM、密文完整性、轮换审计 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`internal/secretvault` 提供五类 Secret、`secret://TYPE/ref`、AES-256-GCM + AAD 完整性、指纹、版本轮换与审计表；管理 API 只返回元数据；`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 拒绝明文；NAS / 上游 / Portal / Web 已接入解析 | 外部 KMS/HSM、主密钥备份/吊销流程和真实部署验证未完成；MAC-Trigger 协议族仍在边界外 | 4.3 |
