@@ -144,12 +144,14 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 		return
 	}
 	if client.kind == "nas" {
-		if err := s.service.SessionRepo.Delete(context.Background(), id.AcctSessionID); err != nil {
+		// Persist the local state transition and its audit event atomically.
+		// Never ACK a NAS-originated action if the audit record was not committed.
+		if err := s.service.applyNASDynamicAuthorization(client, id.AcctSessionID, "nas_disconnect", 0); err != nil {
 			s.reply(packet, client.secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
 			return
 		}
-		// A NAS-originated Disconnect synchronizes only the local session view.
-		// It is not forwarded to the upstream AAA and does not synthesize Stop.
+		// NAS-originated Disconnect updates only local session state. It is not
+		// forwarded upstream and does not synthesize Accounting-Stop.
 		s.reply(packet, client.secret, radius.CodeDisconnectACK, 0, remote)
 		return
 	}
@@ -176,10 +178,7 @@ func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, r
 			s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
 			return
 		}
-		result := s.service.AppContext().DB().WithContext(context.Background()).Model(&domain.RadiusOnline{}).
-			Where("acct_session_id = ? AND nas_paddr = ?", id.AcctSessionID, client.sourceIP).
-			Update("session_timeout", int(st))
-		if result.Error != nil || result.RowsAffected != 1 {
+		if err := s.service.applyNASDynamicAuthorization(client, id.AcctSessionID, "nas_coa", int(st)); err != nil {
 			s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
 			return
 		}
