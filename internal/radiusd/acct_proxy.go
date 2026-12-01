@@ -2,8 +2,6 @@ package radiusd
 
 import (
 	"context"
-	"fmt"
-	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/domain"
@@ -18,8 +16,8 @@ import (
 // Acct proxy/replicate integration.
 //
 // After local Accounting validation, proxy-side intents are prepared before
-// Accounting-Response: PANABIT RADIUS-mode Stop is persisted synchronously to
-// the outbox; route forwarding and replication remain asynchronous side-channels.
+// Accounting-Response: PANABIT RADIUS-Stop and DM intents are persisted synchronously
+// to their outboxes; ordinary route forwarding and replication remain asynchronous.
 
 // acctShouldForward reports whether the route wants this accounting packet
 // forwarded upstream. On/Off packets have no username and are never forwarded.
