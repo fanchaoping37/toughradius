@@ -36,10 +36,6 @@ type RadiusUpstreamStopTask struct {
 
 func (RadiusUpstreamStopTask) TableName() string { return "radius_upstream_stop_task" }
 
-package domain
-
-import "time"
-
 // RadiusReplicateTask is one destination-specific durable mirror delivery.
 // The task stores the original request attributes and packet identity, never a
 // shared secret. The worker resolves the current target credential at send time.
