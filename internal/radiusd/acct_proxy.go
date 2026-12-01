@@ -69,7 +69,13 @@ func (s *AcctService) dispatchAcctProxy(r *radius.Request, username string) {
 		// Persist the final Stop intent before scheduling best-effort forwarding.
 		// If the worker pool is full or the process restarts, the outbox remains.
 		manager := NewUpstreamStopTaskManager(s.AppContext().DB())
-		if err := manager.Enqueue(r.Context(), NewUpstreamStopTaskFromPacket(up, r.Packet)); err != nil {
+		task := NewUpstreamStopTaskFromPacket(up, r.Packet)
+		_, localPart := proxy.SplitUsername(username)
+		task.Username = route.UserPrefix + localPart + route.UserSuffix
+		if task.Username == "" {
+			task.Username = username
+		}
+		if err := manager.Enqueue(r.Context(), task); err != nil {
 			zap.L().Error("enqueue upstream accounting stop failed",
 				zap.String("namespace", "proxy"), zap.String("upstream", up.Name),
 				zap.String("username", username), zap.Error(err))
