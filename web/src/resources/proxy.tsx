@@ -277,6 +277,42 @@ const billingOrder = makeResource({ name: 'billing/orders', label: '订单', fie
 export const BillingOrderList = billingOrder.List;
 export const BillingOrderShow = billingOrder.Show;
 
+// 6. Replicate delivery outbox (read-only operations) -----------------------
+const replicateTaskFields: FieldSpec[] = [
+  { source: 'id', label: '任务ID' },
+  { source: 'upstream_name', label: '镜像目标' },
+  { source: 'upstream_addr', label: '目标地址' },
+  { source: 'username', label: '用户名' },
+  { source: 'packet_code', label: 'RADIUS Code', kind: 'number' },
+  { source: 'status', label: '状态' },
+  { source: 'attempts', label: '发送尝试', kind: 'number' },
+  { source: 'response_code', label: '响应码' },
+  { source: 'error', label: '最后错误' },
+  { source: 'ready', label: '已就绪', kind: 'boolean' },
+  { source: 'created_at', label: '入队时间', kind: 'date' },
+  { source: 'sent_at', label: '发送时间', kind: 'date' },
+  { source: 'finished_at', label: '结束时间', kind: 'date' },
+];
+const replicateTasks = makeResource({
+  name: 'radius-replicate-tasks',
+  label: 'RADIUS 镜像 Outbox',
+  fields: replicateTaskFields,
+  filters: [
+    <SelectInput source="status" label="状态" choices={[
+      { id: 'pending', name: '待发送' },
+      { id: 'sending', name: '发送中' },
+      { id: 'sent', name: '已送达' },
+      { id: 'unknown', name: '结果未知' },
+      { id: 'failed', name: '构造失败' },
+    ]} alwaysOn />,
+    <TextInput source="upstream_id" label="镜像目标ID" />,
+    <TextInput source="username" label="用户名" />,
+  ],
+});
+export const ReplicateTaskList = replicateTasks.List;
+export const ReplicateTaskShow = replicateTasks.Show;
+export const ReplicateTaskIcon = CoAIcon;
+
 // 5. Upstream Accounting-Stop outbox (read-only operations) ----------------
 const upstreamStopTaskFields: FieldSpec[] = [
   { source: 'id', label: '任务ID' },
