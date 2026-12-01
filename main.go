@@ -136,6 +136,25 @@ func main() {
 		return nil
 	})
 
+	// Drain the durable upstream Accounting-Stop outbox. The resolver loads
+	// the upstream by ID and obtains its current secret through the managed vault;
+	// no credential is stored in the task row.
+	g.Go(func() error {
+		manager := radiusd.NewUpstreamStopTaskManager(application.DB()).
+			WithSecretResolver(radiusd.NewUpstreamSecretResolver(application.DB()))
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			sent, err := manager.ProcessPending(context.Background(), 50)
+			if err != nil {
+				log.Printf("upstream Accounting-Stop outbox worker failed: %v", err)
+			} else if sent > 0 {
+				log.Printf("upstream Accounting-Stop outbox: %d task(s) processed", sent)
+			}
+			<-ticker.C
+		}
+	})
+
 	// Initialize plugin system after RadiusService is created
 	plugins.InitPlugins(application, radiusService.SessionRepo, radiusService.AccountingRepo)
 
