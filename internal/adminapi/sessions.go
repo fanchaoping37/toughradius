@@ -218,6 +218,13 @@ func DeleteOnlineSession(c echo.Context) error {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Session not found", nil)
 	}
 
+	// Persist any upstream termination intent before deleting the local
+	// online record. A database failure must not silently drop the upstream leg.
+	if err := enqueueDisconnectUpstream(c, &session); err != nil {
+		return fail(c, http.StatusInternalServerError, "UPSTREAM_OUTBOX_FAILED",
+			"Failed to persist upstream disconnect intent", err.Error())
+	}
+
 	// Fetch the NAS hosting the session for the Disconnect-Request.
 	var nas domain.NetNas
 	nasErr := GetDB(c).Where("ipaddr = ?", session.NasAddr).First(&nas).Error
@@ -268,8 +275,8 @@ func DeleteOnlineSession(c echo.Context) error {
 func registerSessionRoutes() {
 	webserver.ApiGET("/sessions", ListOnlineSessions)
 	webserver.ApiGET("/sessions/:id", GetOnlineSession)
-	// Force-offline deletes the local record and sends a Disconnect-Request to the
-	// NAS, so it is restricted to admin/super like the dynamic-authorization actions.
+	// Force-offline persists any upstream relay intent, deletes the local record,
+	// and sends a Disconnect-Request to the NAS; it is restricted to admin/super.
 	webserver.ApiDELETE("/sessions/:id", DeleteOnlineSession, requireAdmin())
 	// RFC 5176 Dynamic Authorization actions over a live session (admin/super only).
 	webserver.ApiPOST("/sessions/:id/disconnect", DisconnectOnlineSession, requireAdmin())
