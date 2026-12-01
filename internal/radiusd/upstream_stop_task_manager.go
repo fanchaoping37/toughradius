@@ -111,6 +111,7 @@ func (m *UpstreamStopTaskManager) complete(ctx context.Context, task *domain.Rad
 	now := time.Now().UTC()
 	updates := map[string]interface{}{
 		"status": status, "response_code": response, "error": message,
+		"attempts": task.Attempts,
 		"lease_owner": "", "lease_until": time.Time{}, "finished_at": now,
 	}
 	if status == "pending" {
