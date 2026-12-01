@@ -50,8 +50,8 @@ type RadiusReplicateTask struct {
 	Username string `gorm:"index;size:128" json:"username"`
 	PacketCode int `json:"packet_code"`
 	PacketIdentifier int `json:"packet_identifier"`
-	PacketAuthenticator []byte `gorm:"type:blob" json:"-"`
-	AttributesJSON []byte `gorm:"type:blob" json:"-"`
+	PacketAuthenticator []byte `json:"-"`
+	AttributesJSON []byte `json:"-"`
 	EnrichClass string `json:"enrich_class"`
 	Ready bool `gorm:"index" json:"ready"`
 	NextAttemptAt time.Time `gorm:"index" json:"next_attempt_at"`
