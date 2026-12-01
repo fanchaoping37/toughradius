@@ -331,7 +331,7 @@ ToughRADIUS 现状：
   Access 在 `stageNasLookup` 验证 NAS 后，为每个 enabled replicate 上游先创建 prepared task；
   管线返回后补充 `Class=profile=套餐名` 并置 ready。若进程在管线结束前崩溃，prepared task 在 30 秒宽限后仍会投递（不带 Class）。
   Accounting 在本地 Accounting-Response 前按目标逐条落库。每个目的地有独立幂等键、固定 Identifier / Access Authenticator、
-  原始属性快照、45 秒租约 fencing；worker 启动时 drain、每 10 秒执行，单次 2 秒、每轮最多 2 次、总预算 8 次，
+  原始属性快照；Accounting 重试保持属性与 Identifier 不变，遵循 RFC 2866 §4.1 的相同内容重传规则；45 秒租约 fencing；worker 启动时 drain、每 10 秒执行，单次 2 秒、每轮最多 2 次、总预算 8 次，
   失败 30 秒后重试。发送时通过托管密钥库解析目标 Secret，数据库不保存 Secret。
   该链路仍是旁路镜像，不参与认证决策、不写本地 Session、不计费；`sent` 代表收到合法 RADIUS 响应，
   Accounting 请求必须收到 Accounting-Response，Access 请求必须收到 Access-Accept / Reject / Challenge；错误响应类型记为 `failed`，超预算无响应标记 `unknown`。镜像目标仍使用现有 `auth_port`，端口策略待部署侧确认；当前不保证同一目标严格发送顺序，尚未定义已完成任务的保留 / 清理周期。
