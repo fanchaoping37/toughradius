@@ -3,7 +3,7 @@
 > **当前唯一有效的协议规范与业务流程参考文档**
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`dev-freeradius-compare`
-> 代码基准提交：`1c0bb90974ef000898c35d827cb001afe508cdcb`（上游 Stop Outbox 管理查询 API 与前端只读资源）
+> 代码基准提交：`e460c55062e522293681fdf8c1c3e9cfe8081e39`（上游 Stop Outbox 管理查询 API 与前端只读资源）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
 > **定位（与架构基线并列，维度不同）**
@@ -403,7 +403,7 @@ ToughRADIUS 现状：
   也不添加 MA（无 EAP 时 RFC 3579 不要求，且先算 MA 会破坏 keyed Authenticator）。
   `adminapi/proxy_relay.go` 与 PANABIT Stop 联动均按模式分发。**RADIUS 模式现已接入独立 durable outbox**
   `radius_upstream_stop_task`：本地 Accounting-Stop 入站去重后，先持久化上游 Stop 意图再向 NAS 返回
-  Accounting-Response；管理端踢线也将上游 Stop 意图落库。新增只读管理 API `GET /api/v1/radius-upstream-stop-tasks`（支持 status / upstream_id / username / acct_session_id 过滤、分页）与 `GET /api/v1/radius-upstream-stop-tasks/:id`，并在前端提供只读列表 / 详情；接口不暴露内部租约 owner 与 dedup key，也不提供 UNKNOWN 自动重发按钮。任务以 Upstream ID + NAS IP + Acct-Session-Id
+  Accounting-Response；管理端踢线也将上游 Stop 意图落库。新增只读管理 API `GET /api/v1/radius-upstream-stop-tasks`（支持 status / upstream_id / username / acct_session_id 过滤、分页）与 `GET /api/v1/radius-upstream-stop-tasks/:id`，并在前端提供只读列表 / 详情；接口仅限管理员 / 超级管理员，不暴露内部租约 owner 与 dedup key，也不提供 UNKNOWN 自动重发按钮。任务以 Upstream ID + NAS IP + Acct-Session-Id
   建立唯一幂等键，只保存上游目标快照、转换后用户名、Session ID、最终时长/64 位流量、固定 Identifier
   与 Event-Timestamp，不保存任何 Secret。Worker 通过 `NewUpstreamSecretResolver` 从托管密钥库解析上游 Secret，
   使用租约 CAS 防多实例并发，重启后继续处理 `pending/sending`；网络重试复用相同 Identifier 与稳定属性，
