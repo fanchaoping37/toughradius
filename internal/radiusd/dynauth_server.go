@@ -419,7 +419,8 @@ func (s *dynAuthServer) completeDynAuthRequest(packet *radius.Packet, remote net
 	}
 	res := s.service.AppContext().DB().WithContext(context.Background()).
 		Model(&domain.RadiusDynAuthDedup{}).
-		Where("dedup_key = ? AND status = ?", key, "processing").
+		Where("dedup_key = ? AND status = ? AND request_code = ? AND request_authenticator = ?",
+			key, "processing", int(packet.Code), append([]byte(nil), packet.Authenticator[:]...)).
 		Updates(map[string]interface{}{
 			"status": "done", "response_packet": append([]byte(nil), wire...), "updated_at": now,
 		})
