@@ -360,6 +360,8 @@ const upstreamDMTaskFields: FieldSpec[] = [
   { source: 'username', label: '转换后用户名' },
   { source: 'acct_session_id', label: 'Acct-Session-Id' },
   { source: 'nas_ip', label: 'NAS IP' },
+  { source: 'nas_identifier', label: 'NAS-Identifier' },
+  { source: 'nas_port', label: 'NAS-Port', kind: 'number' },
   { source: 'identifier', label: 'Identifier', kind: 'number' },
   { source: 'status', label: '状态' },
   { source: 'attempts', label: '发送尝试', kind: 'number' },
