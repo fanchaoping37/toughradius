@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`60233a17690452206656b335a502c58e630a5813`（认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离；前序 `f05eec5` 为 D6/D9 基线）
+> 基准提交：`4a56142e88bc75ff42b5b2d6afc66dee9cb7e6e1`（认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单；前序 `f05eec5` 为 D6/D9 基线）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -405,7 +405,7 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 
 - 上游 Secret 只用于验证上游入站请求及向上游签名；NAS Secret 只用于验证 NAS 入站请求及向 NAS 出站签名，二者不得混用。上游 Disconnect 如需 NAS 实际下线，必须使用所属 NAS 自己的 Secret。
 - 当前 CoA 任务为简化版 outbox：无租约 fencing、`UNKNOWN` 状态、审计导出与多实例并发验收。NAS 主动 Disconnect 当前删除本地在线行但不合成 Accounting-Stop；NAS 主动 CoA 当前只支持 Session-Timeout 本地同步，Filter-Id 等未支持属性返回 NAK。
-- 属性白名单未建立；不接受任意厂商 VSA 透传变更。
+- DynAuth 入站已建立基础属性白名单：身份定位属性 + Session-Timeout；Filter-Id 仅允许上游请求中继。未知属性及厂商 VSA 均返回 NAK，不做任意透传。NAS 来源 CoA 当前仅支持 Session-Timeout。
 - handoff 后结果未知不得自动重发 Disconnect（Java 基线已实现此约束，Go 侧待补）。
 
 ### 9.3 给上游的强制下线：按上游对接模式选择（澄清 4；D4 已接线，待联调）
@@ -710,7 +710,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
-| 2026-12-01 | `60233a17690452206656b335a502c58e630a5813` | **认证来源快照与 3799 双来源处理**：新增 `radius_auth_grant`，Access-Accept 前持久化来源；Accounting Start 通过 NAS IP + NAS-Identifier + User-Name + Acct-Session-Id 精确消费，固化 `RadiusOnline` 与 `RadiusAccounting` 的认证来源、上游 ID、Realm、转换后用户名。3799 按源 IP 唯一识别上游或 NAS，分别使用对应 Secret 类型；上游请求仅可作用于其认证过的会话并转发所属 NAS，NAS 主动 Disconnect/CoA 只同步本地会话，不转发上游。全局 DynAuth Secret 不再作为兜底。EAP 按用户要求暂缓；本轮未测试、未编译、未联调。 |
+| 2026-12-01 | `4a56142e88bc75ff42b5b2d6afc66dee9cb7e6e1` | **认证来源快照与 3799 双来源处理**：新增 `radius_auth_grant`，Access-Accept 前持久化来源；Accounting Start 通过 NAS IP + NAS-Identifier + User-Name + Acct-Session-Id 精确消费，固化 `RadiusOnline` 与 `RadiusAccounting` 的认证来源、上游 ID、Realm、转换后用户名。3799 按源 IP 唯一识别上游或 NAS，分别使用对应 Secret 类型；上游请求仅可作用于其认证过的会话并转发所属 NAS，NAS 主动 Disconnect/CoA 只同步本地会话，不转发上游。全局 DynAuth Secret 不再作为兜底；DynAuth 增加基础属性白名单，未知属性与 VSA fail-closed。EAP 按用户要求暂缓；本轮未测试、未编译、未联调。 |
 | 2026-11-27 | `3e61b9d` | 建立唯一有效基线。汇总四批二开：`064eeec` 代理子系统核心、`db452b7` DynAuth、`21db012` 管理 API、`094b575` Portal V2、`f118a52` 校园 AAA 核心、`3e61b9d` 九大接入网/认证增强模块。 |
 | 2026-11-27 | `3e61b9d` | 明确"开发前对照、开发后更新、旧版删除"规则；标注孤儿包（payment/cache/analytics/pppoe）与已知失败。 |
 | 2026-11-27 | `8a1966cf1b6271d8acedeb1a969b30ebda6b5822` | **边界冻结**：PPPoE 代拨聚合网关为独立外部系统，本系统只以 RADIUS/CoA 对接代拨设备；删除误置的 `internal/pppoe` 包；新增 `docs/dial-gateway-integration.md` 对接契约（依据 XuJing-Radius `DialProxy.java`）；更新第 2.1/2.3/11/16/18 节。孤儿包标注移除 pppoe。 |
