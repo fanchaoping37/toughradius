@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"layeh.com/radius"
+	"layeh.com/radius/rfc2865"
 )
 
 const (
@@ -107,7 +108,7 @@ func (m *ReplicateTaskManager) Enqueue(ctx context.Context, packet *radius.Packe
 			task := domain.RadiusReplicateTask{
 				ID: common.UUIDint64(), SourceKey: sourceKey, DedupKey: hex.EncodeToString(sum[:]),
 				UpstreamID: target.ID, UpstreamName: target.Name, UpstreamAddr: target.Addr, UpstreamPort: port,
-				PacketCode: int(packet.Code), PacketIdentifier: int(identity[0]),
+				Username: rfc2865.UserName_GetString(packet), PacketCode: int(packet.Code), PacketIdentifier: int(identity[0]),
 				PacketAuthenticator: append([]byte(nil), identity[1:]...),
 				AttributesJSON: attrsJSON, EnrichClass: enrichClass, Ready: ready,
 				Status: "pending", NextAttemptAt: now, CreatedAt: now,
