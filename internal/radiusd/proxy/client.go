@@ -132,10 +132,10 @@ func (s *Service) ForwardAcctTo(ctx context.Context, orig *radius.Request, route
 	)
 }
 
-// ReplicatePacket sends a fire-and-forget copy of a request packet to every
-// role=replicate upstream. The copy carries the profile/user-group Class
-// enrichment when enrichClass is non-empty, so downstream servers receive
-// user plan/group information alongside the original attributes.
+// ReplicatePacket is the legacy in-process best-effort mirror sender. Production
+// Access / Accounting ingress uses radiusd.ReplicateTaskManager so each target
+// has a durable outbox entry; this helper remains for compatibility with callers
+// that explicitly request a one-shot mirror.
 func (s *Service) ReplicatePacket(orig *radius.Packet, enrichClass string) {
 	targets := s.ReplicateTargets()
 	if len(targets) == 0 {
