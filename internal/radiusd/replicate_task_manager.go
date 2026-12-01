@@ -145,7 +145,7 @@ func (m *ReplicateTaskManager) Pending(ctx context.Context, limit int) ([]domain
 	grace := now.Add(-replicatePreparedGrace)
 	var tasks []domain.RadiusReplicateTask
 	err := m.db.WithContext(ctx).
-		Where("status = ? AND next_attempt_at <= ? AND (ready = ? OR created_at <= ?)", "pending", now, true, grace).
+		Where("status IN ? AND next_attempt_at <= ? AND (lease_until IS NULL OR lease_until < ?) AND (ready = ? OR created_at <= ?)", []string{"pending", "sending"}, now, now, true, grace).
 		Order("id ASC").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
@@ -154,8 +154,8 @@ func (m *ReplicateTaskManager) Claim(ctx context.Context, id int64, owner string
 	now := time.Now().UTC()
 	grace := now.Add(-replicatePreparedGrace)
 	res := m.db.WithContext(ctx).Model(&domain.RadiusReplicateTask{}).
-		Where("id = ? AND status = ? AND next_attempt_at <= ? AND (ready = ? OR created_at <= ?) AND (lease_until IS NULL OR lease_until < ?)",
-			id, "pending", now, true, grace, now).
+		Where("id = ? AND status IN ? AND next_attempt_at <= ? AND (ready = ? OR created_at <= ?) AND (lease_until IS NULL OR lease_until < ?)",
+			id, []string{"pending", "sending"}, now, true, grace, now).
 		Updates(map[string]interface{}{"status": "sending", "lease_owner": owner, "lease_until": now.Add(replicateLeaseTTL)})
 	if res.Error != nil {
 		return false, res.Error
@@ -197,7 +197,9 @@ func (m *ReplicateTaskManager) Execute(ctx context.Context, task *domain.RadiusR
 		if err != nil {
 			message += ": " + err.Error()
 		}
-		_ = m.complete(ctx, task, owner, "pending", "", message)
+		if persistErr := m.complete(ctx, task, owner, "pending", "", message); persistErr != nil {
+			return persistErr
+		}
 		return errors.New(message)
 	}
 	var attrs []replicateAttributeSnapshot
