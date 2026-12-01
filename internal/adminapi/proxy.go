@@ -581,8 +581,8 @@ func GetUpstreamStopTask(c echo.Context) error {
 
 // registerProxyRoutes registers the proxy subsystem management routes.
 func registerProxyRoutes() {
-	webserver.ApiGET("/radius-upstream-stop-tasks", ListUpstreamStopTasks)
-	webserver.ApiGET("/radius-upstream-stop-tasks/:id", GetUpstreamStopTask)
+	webserver.ApiGET("/radius-upstream-stop-tasks", ListUpstreamStopTasks, requireAdmin())
+	webserver.ApiGET("/radius-upstream-stop-tasks/:id", GetUpstreamStopTask, requireAdmin())
 	webserver.ApiGET("/radius-upstreams", ListUpstreams)
 	webserver.ApiGET("/radius-upstreams/:id", GetUpstream)
 	webserver.ApiPOST("/radius-upstreams", CreateUpstream, requireAdmin())
