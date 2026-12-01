@@ -87,6 +87,7 @@ type RadiusUpstreamDMTask struct {
 	FramedIP string `json:"framed_ip"`
 	CallingStation string `json:"calling_station"`
 	Identifier int `json:"identifier"`
+	EventTimestamp uint32 `json:"event_timestamp"`
 	Attempts int `json:"attempts"`
 	NextAttemptAt time.Time `gorm:"index" json:"next_attempt_at"`
 	LeaseOwner string `gorm:"size:128" json:"-"`
