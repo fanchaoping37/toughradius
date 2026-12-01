@@ -134,10 +134,17 @@ func (m *UpstreamStopTaskManager) Execute(ctx context.Context, task *domain.Radi
 	}
 	up, secret, err := m.resolveSecret(ctx, task.UpstreamID)
 	if err != nil {
-		return m.complete(ctx, task, owner, "pending", "", "resolve upstream secret: "+err.Error())
+		if persistErr := m.complete(ctx, task, owner, "pending", "", "resolve upstream secret: "+err.Error()); persistErr != nil {
+			return persistErr
+		}
+		return fmt.Errorf("upstream stop outbox: resolve upstream secret: %w", err)
 	}
-	if secret == "" {
-		return m.complete(ctx, task, owner, "pending", "", "resolved upstream secret is empty")
+	if up == nil || secret == "" {
+		message := "resolved upstream identity or secret is empty"
+		if persistErr := m.complete(ctx, task, owner, "pending", "", message); persistErr != nil {
+			return persistErr
+		}
+		return errors.New("upstream stop outbox: " + message)
 	}
 	up = &domain.RadiusUpstream{ID: up.ID, Name: task.UpstreamName, Addr: task.UpstreamAddr, Secret: secret}
 	packet, err := proxy.BuildUpstreamAcctStop(up, proxy.UpstreamStopIdentity{
@@ -203,20 +210,30 @@ func (m *UpstreamStopTaskManager) ProcessPending(ctx context.Context, limit int)
 	}
 	owner := fmt.Sprintf("upstream-stop-%d", common.UUIDint64())
 	processed := 0
+	var firstErr error
 	for i := range tasks {
 		if ctx.Err() != nil {
 			break
 		}
 		claimed, claimErr := m.Claim(ctx, tasks[i].ID, owner)
-		if claimErr != nil || !claimed {
+		if claimErr != nil {
+			if firstErr == nil {
+				firstErr = claimErr
+			}
+			continue
+		}
+		if !claimed {
 			continue
 		}
 		if err := m.Execute(ctx, &tasks[i], owner); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		processed++
 	}
-	return processed, nil
+	return processed, firstErr
 }
 
 // NewUpstreamStopTaskFromOnline snapshots an operator-terminated session
