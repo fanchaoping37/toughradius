@@ -120,6 +120,22 @@ func main() {
 	// can disconnect live sessions through RFC 5176 with durable CoA tasks.
 	application.SetSessionTerminator(radiusd.NewAccountSessionTerminator(radiusService, application.DB()))
 
+	// Replay durable CoA/DM tasks left in `sending` by a crash. The lease CAS
+	// prevents a second instance from replaying the same Disconnect, and the
+	// secret resolver re-resolves managed NAS secrets after restart.
+	g.Go(func() error {
+		manager := radiusd.NewCoATaskManager(application.DB()).
+			WithNASSecretResolver(radiusd.NewNASSecretResolver(application.DB()))
+		client := radiusd.NewCoAService(radiusService)
+		sent, err := manager.RetryPending(context.Background(), client, 50)
+		if err != nil {
+			log.Printf("startup CoA task replay failed: %v", err)
+		} else if sent > 0 {
+			log.Printf("startup CoA task replay: %d task(s) retried", sent)
+		}
+		return nil
+	})
+
 	// Initialize plugin system after RadiusService is created
 	plugins.InitPlugins(application, radiusService.SessionRepo, radiusService.AccountingRepo)
 

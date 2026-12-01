@@ -139,8 +139,14 @@ type CoAResult struct {
 	Attempts       int           // number of transmissions performed
 	RTT            time.Duration // round-trip time of the answered attempt
 	TimedOut       bool          // true when every attempt timed out
-	Err            string        // transport/build error, if any
-	SentAt         time.Time     // wall-clock time of the first transmission
+	// Unknown marks an outcome whose effect on the NAS session cannot be
+	// asserted: a timeout, a discarded (forged) reply, or an Error-Cause that
+	// says the NAS no longer has the session context (201 / 503). A Disconnect
+	// in this state must NOT be auto-retried, because resending could hit a
+	// different, newly established session (RFC 5176 handoff hazard).
+	Unknown bool
+	Err     string    // transport/build error, if any
+	SentAt  time.Time // wall-clock time of the first transmission
 }
 
 // AttributeSetter mutates a CoA-Request to add an authorization-change attribute
@@ -401,6 +407,9 @@ func (s *CoAService) send(ctx context.Context, action CoAAction, target CoATarge
 		result.Err = lastErr.Error()
 	}
 	result.TimedOut = isTimeoutErr(lastErr)
+	// No authentic answer: the session state after our packet is unknown.
+	// Never auto-redeliver a Disconnect in this state (see CoAResult.Unknown).
+	result.Unknown = true
 	s.logResult(result, packet, nil)
 	return result
 }
@@ -412,17 +421,33 @@ func classifyResponse(result *CoAResult, resp *radius.Packet) {
 		return
 	}
 	result.ResponseCode = resp.Code.String()
-	switch resp.Code {
-	case radius.CodeDisconnectACK, radius.CodeCoAACK:
-		result.Success = true
-	case radius.CodeDisconnectNAK, radius.CodeCoANAK:
-		result.Success = false
+	isACK := resp.Code == radius.CodeDisconnectACK || resp.Code == radius.CodeCoAACK
+	isNAK := resp.Code == radius.CodeDisconnectNAK || resp.Code == radius.CodeCoANAK
+
+	// RFC 3576 §5: Error-Cause may accompany either ACK or NAK. Parse both so
+	// an ACK carrying 201 (Residual-Context-Removed) is not mistaken for a
+	// confirmed live session.
+	if isACK || isNAK {
 		if cause, err := rfc3576.ErrorCause_Lookup(resp); err == nil {
 			result.ErrorCause = int(cause)
 			result.ErrorCauseText = cause.String()
 		}
+	}
+	switch {
+	case isACK:
+		result.Success = true
+	case isNAK:
+		result.Success = false
 	default:
 		result.Success = false
+	}
+
+	// 201 on ACK: the NAS removed residual context, so the session is gone.
+	// 503 on NAK: the NAS has no such session context. In both cases the
+	// requested change cannot be asserted and must not be auto-retried.
+	if result.ErrorCause == int(rfc3576.ErrorCause_Value_ResidualContextRemoved) ||
+		result.ErrorCause == int(rfc3576.ErrorCause_Value_SessionContextNotFound) {
+		result.Unknown = true
 	}
 }
 

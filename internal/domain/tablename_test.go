@@ -56,6 +56,11 @@ func TestRadiusSessionActionAudit_TableName(t *testing.T) {
 	assert.Equal(t, "radius_session_action_audit", model.TableName())
 }
 
+func TestRadiusAuthGrant_TableName(t *testing.T) {
+	model := RadiusAuthGrant{}
+	assert.Equal(t, "radius_auth_grant", model.TableName())
+}
+
 // TestAllModelsHaveTableName ensures every model listed in Tables implements TableName
 func TestAllModelsHaveTableName(t *testing.T) {
 	type tableNamer interface {
@@ -97,6 +102,7 @@ func TestTableNameUniqueness(t *testing.T) {
 		"radius_profile":                  true,
 		"radius_user":                     true,
 		"radius_online":                   true,
+		"radius_auth_grant":               true,
 		"radius_session_action_audit":     true,
 		"radius_coa_task":                 true,
 		"radius_accounting":               true,

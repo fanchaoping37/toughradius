@@ -24,7 +24,7 @@ func startCoATask(c echo.Context, sessionID int64, identity radiusd.SessionIdent
 	task := &domain.RadiusCoATask{
 		ID: common.UUIDint64(), SessionID: sessionID,
 		AcctSessionID: identity.AcctSessionID, Username: identity.Username,
-		NasAddr: target.Addr, NasPort: target.Port, Action: action,
+		NasAddr: target.Addr, NasID: identity.NasIdentifier, NasPort: target.Port, Action: action,
 		AttributesJSON: string(attrs), IdentityJSON: string(identityJSON),
 		FilterID: filterID, SessionTimeoutSeconds: sessionTimeout,
 		Status: "pending", CreatedAt: time.Now().UTC(),
@@ -66,7 +66,9 @@ func ListCoATasks(c echo.Context) error {
 func RetryCoATasks(c echo.Context) error {
 	client := radiusd.NewCoAService(nil,
 		radiusd.WithCoATimeout(3*time.Second), radiusd.WithCoARetries(0))
-	sent, err := radiusd.NewCoATaskManager(GetDB(c)).RetryPending(c.Request().Context(), client, 50)
+	manager := radiusd.NewCoATaskManager(GetDB(c)).
+		WithNASSecretResolver(radiusd.NewNASSecretResolver(GetDB(c)))
+	sent, err := manager.RetryPending(c.Request().Context(), client, 50)
 	if err != nil {
 		return fail(c, 500, "RETRY_FAILED", "Failed to retry CoA tasks", err.Error())
 	}

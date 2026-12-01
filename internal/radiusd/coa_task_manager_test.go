@@ -77,7 +77,10 @@ func TestCoATaskNAKIsTerminalState(t *testing.T) {
 		assert.Equal(t, radius.CodeCoARequest, packet.Code)
 		require.NoError(t, rfc2865.FilterID_SetString(packet, "limited"))
 		resp := radius.New(radius.CodeCoANAK, []byte("secret"))
-		require.NoError(t, rfc3576.ErrorCause_Set(resp, rfc3576.ErrorCause_Value_SessionContextNotFound))
+		// A normal NAK cause (unsupported attribute) is a known terminal
+		// failure. Error-Cause 503 (session context not found) is instead an
+		// UNKNOWN outcome and is covered in coa_unknown_test.go.
+		require.NoError(t, rfc3576.ErrorCause_Set(resp, rfc3576.ErrorCause_Value_UnsupportedAttribute))
 		return resp, nil
 	}
 	_, err := mgr.Execute(context.Background(), task, client)
@@ -86,7 +89,7 @@ func TestCoATaskNAKIsTerminalState(t *testing.T) {
 	var stored domain.RadiusCoATask
 	require.NoError(t, db.First(&stored, task.ID).Error)
 	assert.Equal(t, "nak", stored.Status)
-	assert.Equal(t, 503, stored.ErrorCause)
+	assert.Equal(t, int(rfc3576.ErrorCause_Value_UnsupportedAttribute), stored.ErrorCause)
 }
 
 func TestRetryPendingUsesStoredIdentifier(t *testing.T) {

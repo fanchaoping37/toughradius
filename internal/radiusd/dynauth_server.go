@@ -26,11 +26,11 @@ import (
 // or an inventoried NAS. A source IP matching both identities is ambiguous and
 // is dropped; there is no shared/global fallback secret.
 type dynAuthClient struct {
-	kind string // upstream | nas
-	sourceIP string
+	kind       string // upstream | nas
+	sourceIP   string
 	upstreamID int64
-	nasID int64
-	secret []byte
+	nasID      int64
+	secret     []byte
 }
 
 type DynAuthService struct {
@@ -144,7 +144,7 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 		return
 	}
 	if client.kind == "nas" {
-		if err := s.SessionRepo.Delete(context.Background(), id.AcctSessionID); err != nil {
+		if err := s.service.SessionRepo.Delete(context.Background(), id.AcctSessionID); err != nil {
 			s.reply(packet, client.secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
 			return
 		}
@@ -176,7 +176,7 @@ func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, r
 			s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
 			return
 		}
-		result := s.AppContext().DB().WithContext(context.Background()).Model(&domain.RadiusOnline{}).
+		result := s.service.AppContext().DB().WithContext(context.Background()).Model(&domain.RadiusOnline{}).
 			Where("acct_session_id = ? AND nas_paddr = ?", id.AcctSessionID, client.sourceIP).
 			Update("session_timeout", int(st))
 		if result.Error != nil || result.RowsAffected != 1 {
@@ -310,9 +310,13 @@ func validateDynAuthAttributes(packet *radius.Packet, allowSessionTimeout, allow
 			rfc2869.MessageAuthenticator_Type:
 			continue
 		case rfc2865.SessionTimeout_Type:
-			if allowSessionTimeout { continue }
+			if allowSessionTimeout {
+				continue
+			}
 		case rfc2865.FilterID_Type:
-			if allowFilterID { continue }
+			if allowFilterID {
+				continue
+			}
 		}
 		return false
 	}

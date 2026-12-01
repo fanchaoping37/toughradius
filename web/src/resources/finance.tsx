@@ -7,6 +7,7 @@ import {
   List,
   NumberField,
   TextField,
+  BooleanField,
 } from 'react-admin';
 import {
   AccountBalance as LedgerIcon,
@@ -14,6 +15,7 @@ import {
   Receipt as StatementIcon,
   Description as InvoiceIcon,
   WarningAmber as CreditEventIcon,
+  History as SessionAuditIcon,
 } from '@mui/icons-material';
 
 export const LedgerList = () => (
@@ -99,8 +101,28 @@ export const CreditEventList = () => (
   </List>
 );
 
+// Durable dynamic-authorization audit trail (CoA / Disconnect decisions)
+export const SessionActionAuditList = () => (
+  <List perPage={50} sort={{ field: 'id', order: 'ASC' }}>
+    <Datagrid rowClick={false}>
+      <NumberField source="id" label="ID" />
+      <TextField source="action" label="动作" />
+      <TextField source="username" label="用户" />
+      <TextField source="acct_session_id" label="会话ID" />
+      <TextField source="nas_addr" label="NAS" />
+      <TextField source="target" label="目标" />
+      <TextField source="operator_name" label="操作来源" />
+      <BooleanField source="success" label="成功" />
+      <TextField source="response_code" label="响应" />
+      <NumberField source="error_cause" label="原因码" />
+      <DateField source="triggered_at" label="时间" showTime />
+    </Datagrid>
+  </List>
+);
+
 export const LedgerIconExport = LedgerIcon;
 export const RefundIconExport = RefundIcon;
 export const StatementIconExport = StatementIcon;
 export const InvoiceIconExport = InvoiceIcon;
 export const CreditEventIconExport = CreditEventIcon;
+export const SessionAuditIconExport = SessionAuditIcon;

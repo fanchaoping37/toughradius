@@ -83,6 +83,7 @@ import {
   LedgerList, LedgerIconExport, RefundList, RefundIconExport,
   StatementList, StatementIconExport, InvoiceList, InvoiceIconExport,
   CreditEventList, CreditEventIconExport,
+  SessionActionAuditList, SessionAuditIconExport,
 } from './resources/finance';
 
 const App = () => (
@@ -185,6 +186,7 @@ const App = () => (
     <Resource name="billing/statements" list={StatementList} icon={StatementIconExport} />
     <Resource name="billing/invoices" list={InvoiceList} icon={InvoiceIconExport} />
     <Resource name="billing/credit-events" list={CreditEventList} icon={CreditEventIconExport} />
+    <Resource name="session-action-audits" list={SessionActionAuditList} icon={SessionAuditIconExport} />
 
     {/* 自定义路由 */}
     <CustomRoutes>

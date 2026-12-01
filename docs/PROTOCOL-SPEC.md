@@ -401,9 +401,14 @@ ToughRADIUS 现状：
   `Acct-Session-Id/Time`、64 位流量与 `Acct-Terminate-Cause=AdminReset(6)`；不携带 PAP / CHAP 凭据，
   也不添加 MA（无 EAP 时 RFC 3579 不要求，且先算 MA 会破坏 keyed Authenticator）。
   `adminapi/proxy_relay.go` 与 PANABIT Stop 联动均按模式分发，连续重复 Stop 由 30 秒进程内去重抑制；
-  **跨重启持久化重投尚未纳入 `radius_coa_task`**，真实互通待验证 → 见偏差 D4。
+  **给上游的 Accounting-Stop 尚未纳入 durable outbox**（本地 NAS CoA/DM 已经
+  `radius_coa_task` 持久化重投，两者不同），真实互通待验证 → 见偏差 D4。
 - 冻结语义：上游 Secret 不得用于 NAS 出站动态授权；上游 Disconnect 要真正下线，
   必须用该会话 NAS 自己的 Secret。handoff 后结果未知不得自动重发 Disconnect。
+  **实现落地**：`CoAResult.Unknown` 标记 ACK+201 / NAK+503 / 超时 / MA 丢弃；
+  `CoATaskManager.Pending` 仅返回 `sending`，`unknown`/`timeout` 为终局不自动重发。
+  durable CoA 任务发包前固定并持久化 Identifier，`LeaseOwner`/`LeaseUntil` CAS 防止多实例重复下发，
+  重启后经 `NewNASSecretResolver`（D9 托管密钥池）重新解析 NAS Secret 再重投。
 
 ---
 

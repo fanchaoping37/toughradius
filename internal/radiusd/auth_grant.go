@@ -1,7 +1,6 @@
 package radiusd
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"time"
@@ -33,11 +32,11 @@ func (s *RadiusService) persistAuthGrant(ctx *AuthPipelineContext, source string
 	}
 
 	grant := domain.RadiusAuthGrant{
-		NASIP: ctx.RemoteIP,
-		NASIdentifier: strings.TrimSpace(rfc2865.NASIdentifier_GetString(ctx.Request.Packet)),
-		Username: strings.TrimSpace(rfc2865.UserName_GetString(ctx.Request.Packet)),
-		AcctSessionID: sessionID,
-		AuthSource: source,
+		NASIP:           ctx.RemoteIP,
+		NASIdentifier:   strings.TrimSpace(rfc2865.NASIdentifier_GetString(ctx.Request.Packet)),
+		Username:        strings.TrimSpace(rfc2865.UserName_GetString(ctx.Request.Packet)),
+		AcctSessionID:   sessionID,
+		AuthSource:      source,
 		AuthenticatedAt: time.Now(),
 	}
 	if upstream != nil {
@@ -63,12 +62,12 @@ func (s *RadiusService) persistAuthGrant(ctx *AuthPipelineContext, source string
 	return db.WithContext(ctx.Context).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "nas_ip"}, {Name: "nas_identifier"}, {Name: "username"}, {Name: "acct_session_id"}},
 		DoUpdates: clause.Assignments(map[string]interface{}{
-			"auth_source": grant.AuthSource,
-			"upstream_id": grant.UpstreamID,
-			"upstream_name": grant.UpstreamName,
-			"realm": grant.Realm,
+			"auth_source":       grant.AuthSource,
+			"upstream_id":       grant.UpstreamID,
+			"upstream_name":     grant.UpstreamName,
+			"realm":             grant.Realm,
 			"upstream_username": grant.UpstreamUsername,
-			"authenticated_at": grant.AuthenticatedAt,
+			"authenticated_at":  grant.AuthenticatedAt,
 		}),
 	}).Create(&grant).Error
 }

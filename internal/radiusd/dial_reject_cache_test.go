@@ -113,7 +113,11 @@ func TestDialRejectCacheStageAcceptClearsReason(t *testing.T) {
 
 	dialRejectReasons.Set("bob", "previous failure")
 	ctx, writer := dialProxyAuthContext("bob")
-	svc.sendProxiedAccept(ctx, radius.New(radius.CodeAccessAccept, []byte("upsecret")))
+	// sendProxiedAccept records an upstream authentication grant, which
+	// fail-closed requires a non-nil upstream and route. Supply minimal values;
+	// the test only cares about the reject-reason cache clearing.
+	require.NoError(t, svc.sendProxiedAccept(ctx, radius.New(radius.CodeAccessAccept, []byte("upsecret")),
+		&domain.RadiusUpstream{}, &domain.RadiusRealmRoute{}))
 	require.NotNil(t, writer.last)
 	assert.Equal(t, radius.CodeAccessAccept, writer.last.Code)
 	// A cached reject reason must never be attached to an Accept.
