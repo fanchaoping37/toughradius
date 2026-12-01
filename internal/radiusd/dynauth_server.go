@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/domain"
@@ -113,6 +114,19 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 			zap.String("namespace", "dynauth"),
 			zap.String("remote", remoteAddrHost(remote)),
 			zap.Int("result", int(result)),
+		)
+		return
+	}
+
+	// RFC 5176 §6.3: when Event-Timestamp is present, the DAS MUST reject
+	// stale or future-dated requests silently. Absence remains accepted for
+	// compatibility with deployed peers; outbound requests always include it.
+	if !validDynAuthEventTimestamp(packet, time.Now().UTC(), 300*time.Second) {
+		zap.L().Warn("dynauth Event-Timestamp outside replay window, dropped",
+			zap.String("namespace", "dynauth"),
+			zap.String("remote", remoteAddrHost(remote)),
+			zap.Int("identifier", int(packet.Identifier)),
+			zap.String("code", packet.Code.String()),
 		)
 		return
 	}
@@ -364,4 +378,31 @@ func remoteAddrHost(addr net.Addr) string {
 		return host
 	}
 	return addr.String()
+}
+
+const dynAuthEventTimestampWindow = 300 * time.Second
+
+// validDynAuthEventTimestamp enforces RFC 5176 §6.3 for requests carrying
+// Event-Timestamp. Peers that omit the optional attribute remain accepted for
+// backward compatibility; multiple or malformed instances fail closed.
+func validDynAuthEventTimestamp(packet *radius.Packet, now time.Time, window time.Duration) bool {
+	if packet == nil {
+		return false
+	}
+	values, err := rfc2869.EventTimestamp_Gets(packet)
+	if err != nil {
+		return false
+	}
+	if len(values) == 0 {
+		return true
+	}
+	if len(values) != 1 {
+		return false
+	}
+	if window <= 0 {
+		window = dynAuthEventTimestampWindow
+	}
+	timestamp := values[0]
+	delta := now.Sub(timestamp)
+	return delta <= window && delta >= -window
 }
