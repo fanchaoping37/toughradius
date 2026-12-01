@@ -157,6 +157,26 @@ func main() {
 		}
 	}
 
+	// Replicate mirrors are queued independently for every role=replicate
+	// destination. The worker resolves managed secrets at send time and
+	// resumes pending tasks after restart.
+	replicateManager := radiusd.NewReplicateTaskManager(application.DB()).
+		WithSecretResolver(radiusd.NewUpstreamSecretResolver(application.DB()))
+	drainReplicates := func() {
+		processed, err := replicateManager.ProcessPending(context.Background(), 100)
+		if err != nil {
+			log.Printf("RADIUS replicate outbox worker failed: %v", err)
+		} else if processed > 0 {
+			log.Printf("RADIUS replicate outbox: %d task(s) processed", processed)
+		}
+	}
+	drainReplicates()
+	if scheduler := application.Scheduler(); scheduler != nil {
+		if _, err := scheduler.AddFunc("@every 10s", drainReplicates); err != nil {
+			log.Printf("register RADIUS replicate outbox worker failed: %v", err)
+		}
+	}
+
 	// Initialize plugin system after RadiusService is created
 	plugins.InitPlugins(application, radiusService.SessionRepo, radiusService.AccountingRepo)
 
