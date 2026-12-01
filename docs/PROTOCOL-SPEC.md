@@ -3,7 +3,7 @@
 > **当前唯一有效的协议规范与业务流程参考文档**
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`dev-freeradius-compare`
-> 代码基准提交：`b6640fc51da830cea89caeea98281c55856a9e87`（上游 DM 固定 Event-Timestamp、NAS-Port 会话选择器、管理员踢线同步写入 Outbox）
+> 代码基准提交：`c516f1780ee1e6b0b571208b389162dd43a2757c`（上游 DM 固定 Event-Timestamp、NAS-Port 会话选择器、管理员踢线同步写入 Outbox）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
 > **定位（与架构基线并列，维度不同）**
@@ -414,7 +414,7 @@ ToughRADIUS 现状：
   ACK → `ack`、明确非 Accounting-Response → `nak`、超过 8 次无有效响应 → `unknown`，不会把未知结果记为成功。
   本地 NAS CoA/DM 仍使用独立的 `radius_coa_task`，二者 Secret 与任务边界不同。UNKNOWN / NAK / FAILED 仅可查看与线下核对，当前没有人工重投或结案写操作，避免对结果未知的 Stop 造成重复副作用。真实上游互通仍待验证 → 见偏差 D4。
 
-**RFC 5176 Disconnect durable Outbox（2026-12-01，当前代码状态）**：`radius_upstream_dm_task` 覆盖两类上游 DM 来源：① PANABIT Stop 且 `disconnect_mode=coa`，在本地 Accounting-Response 前持久化；② 管理员主动断开代理会话，在执行 NAS Disconnect 前同步持久化。管理员入队失败时返回错误，不继续执行本地踢线；因此消除了 goroutine / Echo request 生命周期导致的上游意图丢失窗口。任务只保存上游 ID / 目标地址端口、转换后用户名、NAS-IP / NAS-Identifier / NAS-Port / NAS-Port-Id、会话定位属性、Identifier、固定 Event-Timestamp 和投递状态，不保存上游 Secret；Worker 通过 `NewUpstreamSecretResolver` 从托管凭据库解析，绝不使用 NAS Secret。唯一键为 Upstream ID + NAS identity + Acct-Session-Id；ACK / NAK 分别记录为终态，超时、无认证响应或会话状态无法确认记录为 UNKNOWN，不提供自动重发。新增管理员只读接口 `GET /api/v1/radius-upstream-dm-tasks` 与 `GET /api/v1/radius-upstream-dm-tasks/:id`，并在 React Admin 提供列表 / 详情和状态、上游 ID、用户名、Session ID 筛选。Disconnect-Request 固定 Identifier，并在入队时持久化 RFC 2869 Event-Timestamp（Unix 秒）；CoAService 在单次交换中重用同一 packet、Identifier、Event-Timestamp 与 Secret，因此同一交换内重传输入不变。Worker 对过期租约做保守恢复：发送尝试计数仍为 0 时回到 pending；已持久化发送意图时直接转 UNKNOWN，绝不因进程重启重新构造并发送 Disconnect。
+**RFC 5176 Disconnect durable Outbox（2026-12-01，当前代码状态）**：`radius_upstream_dm_task` 覆盖两类上游 DM 来源：① PANABIT Stop 且 `disconnect_mode=coa`，在本地 Accounting-Response 前持久化；② 管理员主动断开代理会话，在执行 NAS Disconnect 前同步持久化。管理员 POST Disconnect 在 NAS UDP 请求前同步写入上游 Outbox，入队失败则不发送本地 NAS Disconnect；DELETE force-offline 在同一数据库事务内提交上游 Outbox 与本地在线会话删除，事务失败则不执行后续 NAS UDP 操作。因此消除了 goroutine / Echo request 生命周期导致的上游意图丢失窗口。POST 路径的上游意图在本地 NAS 返回 NAK / 超时前已提交，仍可能继续投递；这是 intent-first 可靠性取舍，必须在运维侧区分本地 NAS 结果与上游 Outbox 结果。任务只保存上游 ID / 目标地址端口、转换后用户名、NAS-IP / NAS-Identifier / NAS-Port / NAS-Port-Id、会话定位属性、Identifier、固定 Event-Timestamp 和投递状态，不保存上游 Secret；Worker 通过 `NewUpstreamSecretResolver` 从托管凭据库解析，绝不使用 NAS Secret。唯一键为 Upstream ID + NAS identity + Acct-Session-Id；ACK / NAK 分别记录为终态，超时、无认证响应或会话状态无法确认记录为 UNKNOWN，不提供自动重发。新增管理员只读接口 `GET /api/v1/radius-upstream-dm-tasks` 与 `GET /api/v1/radius-upstream-dm-tasks/:id`，并在 React Admin 提供列表 / 详情和状态、上游 ID、用户名、Session ID 筛选。Disconnect-Request 固定 Identifier，并在入队时持久化 RFC 2869 Event-Timestamp（Unix 秒）；CoAService 在单次交换中重用同一 packet、Identifier、Event-Timestamp 与 Secret，因此同一交换内重传输入不变。Worker 对过期租约做保守恢复：发送尝试计数仍为 0 时回到 pending；已持久化发送意图时直接转 UNKNOWN，绝不因进程重启重新构造并发送 Disconnect。
 
 **入站 DAS 重放保护（当前实现）**：`dynAuthServer.handlePacket` 在完成来源身份、RADIUS Request Authenticator 与 Message-Authenticator 校验后，对携带的 Event-Timestamp 执行默认 300 秒时间窗检查；过期、未来超窗或重复 Event-Timestamp 属性静默丢弃。未携带 Event-Timestamp 的请求暂时兼容接收，以兼容存量 NAS / 上游。通过校验后，按 RFC 5176 §2.3 的源 IP + 源 UDP 端口 + Identifier 缓存响应报文；窗口内重复请求直接回送原始响应字节，不重复执行本地 Session 修改或下游 NAS relay。去重状态已落入共享表 `radius_dynauth_dedup`：先以源端点 + Identifier 唯一占位 `processing`，完成业务后持久化签名响应字节并转 `done`；其他实例命中 `processing` 时静默丢弃，命中 `done` 时重放原始响应。唯一键冲突与过期行重占位使用数据库唯一约束 / 条件更新，覆盖多实例并发；每 1000 个入站请求机会性清理过期行。若进程在业务处理或响应持久化中崩溃，`processing` 占位会阻止重复副作用，但该次请求可能无法得到响应，需由上游重试 / 运维核查；不自动重新执行不确定的操作。真实数据库并发行为与故障窗口仍待验证。
 
