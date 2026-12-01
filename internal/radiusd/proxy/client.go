@@ -289,8 +289,26 @@ func recomputeAcctAuthenticator(packet *radius.Packet) error {
 // attributes, optionally an appended Class attribute carrying user group /
 // profile information, signed for the replica's shared secret.
 func buildReplicaPacket(orig *radius.Packet, up *domain.RadiusUpstream, enrichClass string) (*radius.Packet, error) {
+	base := radius.New(orig.Code, []byte(up.Secret))
+	return buildReplicaPacketWithIdentity(orig, up, enrichClass, base.Identifier, base.Authenticator)
+}
+
+// BuildReplicaPacketSnapshot reconstructs a destination-specific mirror packet
+// with a persisted Identifier and Access-Request Authenticator. Retries retain
+// the same packet identity; Accounting-Request authenticators are recalculated
+// with the current destination secret and the unchanged attributes.
+func BuildReplicaPacketSnapshot(orig *radius.Packet, up *domain.RadiusUpstream, enrichClass string, identifier uint8, authenticator [16]byte) (*radius.Packet, error) {
+	return buildReplicaPacketWithIdentity(orig, up, enrichClass, identifier, authenticator)
+}
+
+func buildReplicaPacketWithIdentity(orig *radius.Packet, up *domain.RadiusUpstream, enrichClass string, identifier uint8, authenticator [16]byte) (*radius.Packet, error) {
+	if orig == nil || up == nil || up.Secret == "" {
+		return nil, fmt.Errorf("proxy: replica packet and target secret are required")
+	}
 	secret := []byte(up.Secret)
 	packet := radius.New(orig.Code, secret)
+	packet.Identifier = identifier
+	packet.Authenticator = authenticator
 	for _, attr := range orig.Attributes {
 		if attr.Type == rfc2869.MessageAuthenticator_Type {
 			continue // re-signed below
