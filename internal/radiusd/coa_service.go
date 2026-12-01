@@ -274,7 +274,7 @@ func (s *CoAService) Disconnect(ctx context.Context, target CoATarget, id Sessio
 		return nil, fmt.Errorf("coa: build disconnect request: %w", err)
 	}
 	if s.fixedEventTimestamp != nil {
-		if err := rfc2869.EventTimestamp_Set(packet, rfc2869.EventTimestamp(*s.fixedEventTimestamp)); err != nil {
+		if err := rfc2869.EventTimestamp_Set(packet, time.Unix(int64(*s.fixedEventTimestamp), 0).UTC()); err != nil {
 			return nil, fmt.Errorf("coa: set Event-Timestamp: %w", err)
 		}
 	}
