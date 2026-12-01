@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`a58b432b93a3189f925e17a55bc625236be6075d`（CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`1c0bb90974ef000898c35d827cb001afe508cdcb`（上游 Accounting-Stop Outbox 管理只读查询 API 与前端列表 / 详情；此前 CoA 租约 fencing / UNKNOWN 终局 / 重启重投 / 管理端审计导出 / NAS 来源操作事务审计 / 上游 Accounting-Stop durable outbox；前序 `d6c6fa0` 为账务商业化闭环——账期结算 / 发票 / 信用控制 / 欠费自动停机，`b51ea03` 为认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离与动态授权属性白名单，`8f88b9d` / `f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -12,14 +12,14 @@
 > 协议层另见唯一有效手册 [`docs/PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md)：与本文并列、维度不同，
 > 本文管架构状态与验收口径，协议手册管线上规范、业务流程与已知偏差。
 >
-> **2026-12-01 追加（本轮性质）**：本轮按 `docs/PROTOCOL-SPEC.md` 将上游 Accounting-Stop 纳入独立持久化 Outbox，覆盖 PANABIT Stop 与管理端踢线；任务固定 Identifier / Event-Timestamp、租约 fencing、托管上游 Secret 重解析、重启恢复及 ACK/NAK/UNKNOWN 终态。本轮未运行测试、编译或联调。EAP 认证按用户要求暂缓，不纳入当前开发任务。此前按偏差表推进
+> **2026-12-01 追加（本轮性质）**：在上游 Accounting-Stop 独立持久化 Outbox 基础上，新增只读管理查询 API（状态 / 上游 / 用户 / Session 过滤、分页、详情）与 React Admin 列表 / 详情；不开放 UNKNOWN 自动重发，不暴露内部 lease owner / dedup key。本轮未运行测试、编译、前端构建、迁移或联调。EAP 认证按用户要求暂缓，不纳入当前开发任务。此前按偏差表推进
 > **D1 / D2 / D3 / D4 / D5 / D6 / D9**：① 对账不再合成 Stop，只写 `STOP_MISSING` 离线候选（D1，`b235bb3…`）；
 > ② 出站代理统一 PAP（D2）；③ 正常 Accounting 路径按会话增量计费接线（D3）；
 > ④ 上游强制下线按 `disconnect_mode` 选择 DM 或 Accounting-Stop（D4）；
 > ⑤ MA 默认 `enforce`、EAP 强制 MA、代理上游响应 MA 核验（D5，`b235bb3…`）；
 > ⑥ 认证侧 RFC 5080 精确响应缓存与 Proxy-State 回送（D6，`8f88b9d…`）；
 > ⑦ 五类 Secret 分类、AES-GCM 密文完整性、版本轮换与审计（D9，`8f88b9d…`）。
-> 已完成项均有单元测试；**尚未做真实设备 / 商户联调**，按第 1.3 节仍标"待验证"。
+> 历史代码基准上的自动化测试记录见第 19 节；**本轮新增 Outbox 管理 API / 前端资源未执行测试、编译或构建**，且真实设备 / 商户联调尚未完成，均按第 1.3 节标记"待验证"。
 > 2026-11-27 的 7 条业务冻结语义继续有效。
 >
 > **2026-12-01 追加（本轮性质）**：补齐**账务商业化闭环**——账期结算 `billing_statement`、
@@ -125,7 +125,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/radiusd/proxy` | realm 匹配、上游池、凭据转换、转发/抄送客户端 | 已接线 |
 | `internal/radiusd/plugins/eap` | 已有 EAP 代码保留；本阶段暂缓，不纳入商业版当前验收范围 | 暂缓 |
 | `internal/radiusd/plugins/accounting` | Start/Interim/Stop/NAS-On/Off handler、报文合规 | 已接线 |
-| `internal/domain` | 29 个 GORM 实体与迁移清单 | 已接线 |
+| `internal/domain` | 38 个 GORM 实体与迁移清单 | 已接线 |
 | `internal/app` | 应用装配、迁移、动态配置、缓存刷新、cron、metrics | 已接线 |
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
@@ -674,7 +674,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、**出站仅 PAP** 凭据转换、DAS 中继；replicate 异步旁路语义明确（7.3）；**上游下线按模式选择 DM/Stop（D4）** | 主动健康检查、EAP 代理、多实例会话；设备联调 |
 | EAP | **暂缓** | 现有代码保留，不继续开发，不纳入当前商业版验收 | 未经用户重新确认不恢复 EAP 开发 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎及正常 Accounting 路径已接线（D3）；账期结算、发票、账单 CSV 导出、信用控制与欠费自动停机（可注入 terminator，durable CoA outbox） | 账单侧金额核对、并发压测、真实商户回调 |
-| CoA / Disconnect / Upstream Stop Outbox | 已接线，待验收 | RFC 5176、NAS CoA/DM durable task、固定 ID 重投、DAS 双来源隔离与属性白名单、NAS 来源操作事务审计；管理端上游 DM / Accounting-Stop 按模式分发；欠费停机经 `AccountSessionTerminator` 写 durable CoA 任务；新增 `radius_upstream_stop_task`，覆盖管理端与 PANABIT 上游 Accounting-Stop，固定 Identifier / Event-Timestamp、租约 fencing、重启恢复、托管上游 Secret 解析、ACK/NAK/UNKNOWN 状态 | 多实例并发验收、真实 NAS / 上游 AAA 联调、上游 Secret 轮换与任务恢复演练；handoff 跨会话重投仍禁用 |
+| CoA / Disconnect / Upstream Stop Outbox | 已接线，待验收 | RFC 5176、NAS CoA/DM durable task、固定 ID 重投、DAS 双来源隔离与属性白名单、NAS 来源操作事务审计；管理端上游 DM / Accounting-Stop 按模式分发；欠费停机经 `AccountSessionTerminator` 写 durable CoA 任务；新增 `radius_upstream_stop_task`，覆盖管理端与 PANABIT 上游 Accounting-Stop，固定 Identifier / Event-Timestamp、租约 fencing、重启恢复、托管上游 Secret 解析、ACK/NAK/UNKNOWN 状态；新增只读任务列表 / 详情 API 与前端运维页 | 多实例并发验收、真实 NAS / 上游 AAA 联调、上游 Secret 轮换与任务恢复演练；UNKNOWN / NAK / FAILED 仅只读展示，人工重投 / 结案策略待定义；handoff 跨会话重投仍禁用 |
 | Portal V2 | 部分实现 | UDP 协议侧、**50100 监听 / NAS 2000 发送方向明确**（澄清 5）、auth_ticket、HTTP bridge | V3/H3C、MAC-Trigger、设备互通、多实例状态；登录页 URL 由 NAS 配置、本项目不托管（澄清 6） |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅为协议参考实现，默认关闭 | 不纳入商业化交付面；Portal Web 登录页 URL 在 NAS 上配置（11.1），本轮不删代码 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 网关/NAS 认证计费受理、**全接入类型（IPoE/PPPoE/EAP/Portal）统一账号转换转发**（澄清 7）、**出站仅 PAP**（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、CTCC/CMCC/CUCC 固定 IP 模板、DNS 抄送、上游 Stop Outbox 互通与多实例验收；契约见 `docs/dial-gateway-integration.md` |
@@ -719,7 +719,8 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
    该修复只修正测试夹具，不改变生产 MA 策略。
 9. 前端 `web/node_modules` 仍缺失，未执行 `npm run type-check`；此项继续列为待验证。
 10. **2026-12-01 前序轮次：按用户要求未执行任何测试、编译、压力测试或设备联调。**
-11. **2026-12-01 本轮上游 Stop Outbox：按用户要求未执行测试、编译、压力测试、数据库迁移演练或真实上游联调；新表迁移与 worker 运行状态均待验证。**
+11. **2026-12-01 上游 Stop Outbox：按用户要求未执行测试、编译、压力测试、数据库迁移演练或真实上游联调；新表迁移与 worker 运行状态均待验证。**
+12. **2026-12-01 Outbox 运维查询：新增 `GET /api/v1/radius-upstream-stop-tasks` 与 `/:id` 只读 API，并注册 React Admin 列表 / 详情资源；按用户要求未执行 Go 测试 / 编译、前端 type-check / build、数据库迁移或设备联调。该管理面仅观察任务状态，不提供 UNKNOWN 自动重发。**
 
 **2026-11-27 业务澄清的当前归属**：7 条冻结语义继续有效；其中 ② 出站 PAP、③ 增量计费、
 ④ 上游下线模式选择已于本轮落地并有自动化验证，详见第 6.3 / 7.2 / 9.3 / 18 节；
@@ -749,4 +750,5 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 2026-12-01 | `d6c6fa0`（账务商业化闭环，rebase 后） | **账务商业化闭环**：新增 `billing_statement` / `billing_invoice` / `billing_credit_event` 三表与 `internal/billing/commercial.go`（账期汇总、结算、开票/冲销、CSV 导出、信用控制）；`ApplyCreditControl` 经可注入 `SessionTerminator` 终止会话，`radiusd.AccountSessionTerminator` 按用户名查在线会话、写 durable `radius_coa_task` 后发 RFC 5176 Disconnect；`app/jobs.go` 新增每小时 `SchedCreditControl`（opt-in 阈值）；`adminapi/commercial.go` 暴露账单/发票/信用事件/信用策略 API；前端 `finance.tsx` + `App.tsx` 注册 3 个只读资源。测试基础设施：慢速 UDP 集成测试加 `//go:build integration` 标签，共享辅助抽到 `integration_helpers_test.go`，移除重复 `InitDb()`。**待账单侧金额核对、商户回调联调、并发压测。** |
 | 2026-12-01 | `6f6b1df`（CoA 租约与审计补齐） | **CoA/DAS 租约与审计补齐**：① `CoAResult.Unknown` 标记 ACK+201 / NAK+503 / 超时 / MA 丢弃，`CoATaskManager.Pending` 仅返回 `sending`，`unknown`/`timeout` 终局不自动重发 Disconnect；② `radius_coa_task` 增加 `NasID`/`LeaseOwner`/`LeaseUntil`，`Claim` CAS 防多实例重复下发，`CompleteByOwner` 拒绝过期 owner；③ 发包前固定并持久化 Identifier，重启重投经 `NewNASSecretResolver` 走 D9 托管密钥池重新解析 NAS Secret；④ 审计查询与 CSV/JSON 导出 API + 前端只读资源；⑤ 修复远端并行提交遗留的编译错误（`dynauth_server.go` 字段引用、`sendProxiedAccept` 测试签名、`radius_auth_grant` 表名断言、未用 import）。**多实例并发与真实设备联调待验收；给上游的 Accounting-Stop 仍未纳入 durable outbox。**
 | 2026-12-01 | `7b5507a66a4de1ce1efb1e18bd3c0e687abb0e6e`（NAS 来源操作审计） | 扩展 `radius_session_action_audit`，增加来源类型 / 来源 ID / 来源 IP 与请求 Session-Timeout；新增 `DynAuthService.applyNASDynamicAuthorization`，在同一数据库事务内完成 NAS 主动 Disconnect 的本地在线会话删除或 CoA 的 Session-Timeout 更新及审计写入。审计提交失败则回滚会话变更并向 NAS 返回 NAK；NAS 主动操作仍不转发上游、不合成 Accounting-Stop。更新 `docs/PROTOCOL-SPEC.md`。**按用户要求未运行测试、编译、压测或设备联调。**
+| 2026-12-01 | `1c0bb90974ef000898c35d827cb001afe508cdcb`（上游 Stop Outbox 运维查询） | 新增 `GET /api/v1/radius-upstream-stop-tasks`，支持状态、上游 ID、转换后用户名、Acct-Session-Id 过滤及分页；新增任务详情接口；响应 DTO 不暴露内部 dedup key / lease owner；前端新增只读列表与详情资源。UNKNOWN / NAK / FAILED 暂不提供自动重投，避免未核实远端结果时重复发送 Stop。按用户要求未运行测试、编译、前端构建、迁移或联调。 |
 | 2026-12-01 | `a58b432b93a3189f925e17a55bc625236be6075d`（上游 Accounting-Stop durable outbox） | 新增 `radius_upstream_stop_task` 与 `UpstreamStopTaskManager`，管理端踢线及 PANABIT Stop 的 RADIUS 模式统一先落库；任务不存 Secret，发送时按 Upstream ID 经托管密钥库解析；固定 Identifier / Event-Timestamp，尝试次数发包前持久化，租约 CAS 与 owner fencing，启动后及周期 Worker 恢复 `pending/sending`，ACK / NAK / UNKNOWN 明确分态；Accounting 入站去重后先写上游 Stop 意图再回 Accounting-Response。同步更新 `docs/PROTOCOL-SPEC.md`。**按用户要求未运行测试、编译、压测或设备联调，待验证。** |
