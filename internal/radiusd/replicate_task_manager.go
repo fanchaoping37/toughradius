@@ -133,7 +133,7 @@ func (m *ReplicateTaskManager) MarkReady(ctx context.Context, sourceKey, enrichC
 		return nil
 	}
 	return m.db.WithContext(ctx).Model(&domain.RadiusReplicateTask{}).
-		Where("source_key = ? AND status = ? AND ready = ?", sourceKey, "pending", false).
+		Where("source_key = ? AND status IN ? AND ready = ?", sourceKey, []string{"pending", "sending"}, false).
 		Updates(map[string]interface{}{"ready": true, "enrich_class": enrichClass}).Error
 }
 
@@ -242,6 +242,15 @@ func (m *ReplicateTaskManager) Execute(ctx context.Context, task *domain.RadiusR
 		}
 	}
 	if sendErr == nil && response != nil {
+		expected := response.Code == radius.CodeAccessAccept ||
+			response.Code == radius.CodeAccessReject ||
+			response.Code == radius.CodeAccessChallenge
+		if task.PacketCode == int(radius.CodeAccountingRequest) {
+			expected = response.Code == radius.CodeAccountingResponse
+		}
+		if !expected {
+			return m.complete(ctx, task, owner, "failed", response.Code.String(), "unexpected RADIUS response code for mirrored request")
+		}
 		return m.complete(ctx, task, owner, "sent", response.Code.String(), "")
 	}
 	if task.Attempts >= replicateMaxAttempts {
