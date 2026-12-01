@@ -164,13 +164,6 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 	if sendErr != nil {
 		return m.complete(ctx, task, owner, "failed", "", sendErr.Error(), time.Time{})
 	}
-	if result != nil && result.Success && result.ResponseCode == "Disconnect-ACK" {
-		task.SentAt = time.Now().UTC()
-		return m.complete(ctx, task, owner, "ack", result.ResponseCode, "", time.Time{})
-	}
-	if result != nil && result.ResponseCode == "Disconnect-NAK" {
-		return m.complete(ctx, task, owner, "nak", result.ResponseCode, result.ErrorCauseText, time.Time{})
-	}
 	if result != nil && result.Unknown {
 		// CoAService already performs the RFC 5176 retransmission loop using
 		// the same packet and Identifier. If that exchange has no conclusive
@@ -180,6 +173,13 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 			message += ": " + result.Err
 		}
 		return m.complete(ctx, task, owner, "unknown", result.ResponseCode, message, time.Time{})
+	}
+	if result != nil && result.Success && result.ResponseCode == "Disconnect-ACK" {
+		task.SentAt = time.Now().UTC()
+		return m.complete(ctx, task, owner, "ack", result.ResponseCode, "", time.Time{})
+	}
+	if result != nil && result.ResponseCode == "Disconnect-NAK" {
+		return m.complete(ctx, task, owner, "nak", result.ResponseCode, result.ErrorCauseText, time.Time{})
 	}
 	code := ""
 	if result != nil {
