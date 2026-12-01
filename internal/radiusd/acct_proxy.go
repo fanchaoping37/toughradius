@@ -3,8 +3,6 @@ package radiusd
 import (
 	"context"
 	"fmt"
-	"net"
-	"strconv"
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
@@ -75,8 +73,7 @@ func (s *AcctService) dispatchAcctProxy(r *radius.Request, username string) {
 		rfc2866.AcctStatusType_Get(r.Packet) == rfc2866.AcctStatusType_Value_Stop
 	radiusStop := panabitStop && proxy.NormalizeDisconnectMode(up.DisconnectMode) == domain.UpstreamDisconnectRADIUS
 	if radiusStop {
-		// Persist the final Stop intent before scheduling best-effort forwarding.
-		// If the worker pool is full or the process restarts, the outbox remains.
+		// Persist the final Stop intent before acknowledging the NAS.
 		manager := NewUpstreamStopTaskManager(s.AppContext().DB())
 		task := NewUpstreamStopTaskFromPacket(up, r.Packet)
 		_, localPart := proxy.SplitUsername(username)
@@ -92,117 +89,28 @@ func (s *AcctService) dispatchAcctProxy(r *radius.Request, username string) {
 		}
 	}
 
+	if panabitStop && !radiusStop {
+		// PANABIT DM mode is durable too: enqueue before Accounting-Response,
+		// rather than launching a best-effort UDP goroutine after the ACK.
+		_, localPart := proxy.SplitUsername(username)
+		upstreamUsername := route.UserPrefix + localPart + route.UserSuffix
+		if upstreamUsername == "" {
+			upstreamUsername = username
+		}
+		task := NewUpstreamDMTaskFromPacket(up, r.Packet, upstreamUsername)
+		manager := NewUpstreamDMTaskManager(s.AppContext().DB())
+		if err := manager.Enqueue(r.Context(), task); err != nil {
+			zap.L().Error("enqueue PANABIT upstream Disconnect failed",
+				zap.String("namespace", "proxy"), zap.String("upstream", up.Name),
+				zap.String("username", upstreamUsername), zap.Error(err))
+			app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
+		}
+	}
+
 	s.submitAcctTask(func() {
 		ctx := context.Background()
 		s.Proxy.ForwardAcctTo(ctx, r, route, up, username)
-		if panabitStop && !radiusStop {
-			s.sendPanabitStopDisconnect(ctx, r, up, username)
-		}
 	}, username)
-}
-
-// dialDisconnectTimeout bounds one fire-and-forget Disconnect-Request to an
-// upstream AAA. A slow or unreachable upstream must never hold an accounting
-// worker or affect the local accounting result.
-const dialDisconnectTimeout = 5 * time.Second
-
-// dialDisconnectExchange is overridable in tests; production uses a plain
-// radius.Client exchange to the upstream's dynamic-authorization port.
-var dialDisconnectExchange = func(ctx context.Context, packet *radius.Packet, addr string) (*radius.Packet, error) {
-	client := &radius.Client{Retry: 0, MaxPacketErrors: 1}
-	return client.Exchange(ctx, packet, addr)
-}
-
-// dialDisconnectAttrTypes is the RFC 5176 §3 identification set copied from
-// the original accounting request. Credentials and Message-Authenticator are
-// deliberately excluded: only plaintext session identifiers are replayed.
-var dialDisconnectAttrTypes = []radius.Type{
-	rfc2865.UserName_Type,
-	rfc2865.NASIPAddress_Type,
-	rfc2865.NASPort_Type,
-	rfc2865.FramedIPAddress_Type,
-	rfc2865.CalledStationID_Type,
-	rfc2865.CallingStationID_Type,
-	rfc2865.NASIdentifier_Type,
-	rfc2866.AcctSessionID_Type,
-	rfc2869.NASPortID_Type,
-}
-
-// buildDialDisconnectPacket builds a signed Disconnect-Request for the
-// upstream AAA. The upstream shared secret signs the packet and the upstream
-// address is the target: it is never used to operate the local NAS.
-func buildDialDisconnectPacket(orig *radius.Packet, secret string) (*radius.Packet, error) {
-	packet := radius.New(radius.CodeDisconnectRequest, []byte(secret))
-	for _, typ := range dialDisconnectAttrTypes {
-		if value, ok := orig.Attributes.Lookup(typ); ok && len(value) > 0 {
-			packet.Attributes.Set(typ, append(radius.Attribute(nil), value...))
-		}
-	}
-	if err := setMessageAuthenticator(packet, secret); err != nil {
-		return nil, fmt.Errorf("dial: sign panabit disconnect: %w", err)
-	}
-	return packet, nil
-}
-
-// sendPanabitStopDisconnect emits a Disconnect-Request to the CoA port of the
-// upstream chosen for this accounting packet (default 3799). It runs in a
-// detached goroutine: failures are only logged and metered and can never
-// block or alter local accounting. Upstream dynauth relay counters are reused
-// because there is no dedicated PANABIT counter.
-func (s *AcctService) sendPanabitStopDisconnect(ctx context.Context, r *radius.Request, up *domain.RadiusUpstream, username string) {
-	packet, err := buildDialDisconnectPacket(r.Packet, up.Secret)
-	if err != nil {
-		zap.L().Warn("radius dial panabit stop disconnect build failed",
-			zap.String("namespace", "proxy"),
-			zap.String("upstream", up.Name),
-			zap.String("username", username),
-			zap.Error(err),
-		)
-		app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
-		return
-	}
-
-	port := up.CoaPort
-	if port <= 0 {
-		port = DefaultCoAPort
-	}
-	addr := net.JoinHostPort(up.Addr, strconv.Itoa(port))
-	sessionID := rfc2866.AcctSessionID_GetString(r.Packet)
-
-	go func() {
-		attemptCtx, cancel := context.WithTimeout(ctx, dialDisconnectTimeout)
-		defer cancel()
-		resp, err := dialDisconnectExchange(attemptCtx, packet, addr)
-		if err != nil {
-			zap.L().Warn("radius dial panabit stop disconnect failed",
-				zap.String("namespace", "proxy"),
-				zap.String("upstream", up.Name),
-				zap.String("target", addr),
-				zap.String("username", username),
-				zap.String("acct_session_id", sessionID),
-				zap.Error(err),
-			)
-			app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
-			return
-		}
-		if resp == nil || resp.Code != radius.CodeDisconnectACK {
-			code := ""
-			if resp != nil {
-				code = resp.Code.String()
-			}
-			zap.L().Warn("radius dial panabit stop disconnect not acknowledged",
-				zap.String("namespace", "proxy"),
-				zap.String("upstream", up.Name),
-				zap.String("target", addr),
-				zap.String("username", username),
-				zap.String("acct_session_id", sessionID),
-				zap.String("response", code),
-			)
-			app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
-			return
-		}
-		app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelay)
-	}()
 }
 
 // acctProxyRouteRealm resolves the matched realm for logging.
