@@ -83,6 +83,7 @@ type RadiusUpstreamDMTask struct {
 	AcctSessionID string `gorm:"index;size:128" json:"acct_session_id"`
 	NASIP string `json:"nas_ip"`
 	NASIdentifier string `json:"nas_identifier"`
+	NASPort uint32 `json:"nas_port"`
 	NASPortID string `json:"nas_port_id"`
 	FramedIP string `json:"framed_ip"`
 	CallingStation string `json:"calling_station"`
