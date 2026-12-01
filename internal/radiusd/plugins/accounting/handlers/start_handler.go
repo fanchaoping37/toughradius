@@ -217,6 +217,11 @@ func (h *StartHandler) buildRadiusOnline(r *radius.Request, vr *vendorparserspkg
 // terminal record shape used by stop-event updates.
 func (h *StartHandler) buildRadiusAccounting(online *domain.RadiusOnline, start bool) domain.RadiusAccounting {
 	accounting := domain.RadiusAccounting{
+		AuthSource:          online.AuthSource,
+		ProxyUpstreamID:     online.ProxyUpstreamID,
+		ProxyUpstream:       online.ProxyUpstream,
+		ProxyRealm:          online.ProxyRealm,
+		ProxyUsername:       online.ProxyUsername,
 		ID:                  common.UUIDint64(),
 		Username:            online.Username,
 		AcctSessionId:       online.AcctSessionId,
