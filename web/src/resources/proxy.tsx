@@ -44,6 +44,7 @@ interface ResourceSpec {
   fields: FieldSpec[];
   editable?: FieldSpec[];
   creatable?: FieldSpec[];
+  filters?: ReactElement[];
 }
 
 // Shared renderers -----------------------------------------------------------
@@ -91,7 +92,7 @@ const renderField = (spec: FieldSpec, edit: boolean): ReactElement => {
 
 const makeResource = (spec: ResourceSpec) => {
   const List_ = () => (
-    <List>
+    <List filters={spec.filters}>
       <Datagrid rowClick="show">
         {spec.fields.map((f) => cloneElement(renderField(f, false), { key: f.source }))}
       </Datagrid>
@@ -296,6 +297,19 @@ const upstreamStopTasks = makeResource({
   name: 'radius-upstream-stop-tasks',
   label: '上游 Stop Outbox',
   fields: upstreamStopTaskFields,
+  filters: [
+    <SelectInput source="status" label="状态" choices={[
+      { id: 'pending', name: '待发送' },
+      { id: 'sending', name: '发送中' },
+      { id: 'ack', name: '已确认' },
+      { id: 'nak', name: '上游拒绝' },
+      { id: 'unknown', name: '结果未知' },
+      { id: 'failed', name: '构造失败' },
+    ]} alwaysOn />,
+    <TextInput source="upstream_id" label="上游ID" />,
+    <TextInput source="username" label="用户名" />,
+    <TextInput source="acct_session_id" label="Session ID" />,
+  ],
 });
 export const UpstreamStopTaskList = upstreamStopTasks.List;
 export const UpstreamStopTaskShow = upstreamStopTasks.Show;
