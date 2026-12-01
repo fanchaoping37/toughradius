@@ -21,7 +21,6 @@ import (
 
 const (
 	upstreamDMLeaseTTL = 45 * time.Second
-	upstreamDMMaxAttempts = 8
 	upstreamDMRetryDelay = 30 * time.Second
 )
 
@@ -107,7 +106,7 @@ func (m *UpstreamDMTaskManager) complete(ctx context.Context, task *domain.Radiu
 	now := time.Now().UTC()
 	updates := map[string]interface{}{
 		"status": status, "response_code": response, "error": message,
-		"attempts": task.Attempts, "lease_owner": "", "lease_until": time.Time{},
+		"attempts": task.Attempts, "lease_owner": "", "lease_until": time.Time{}, "sent_at": task.SentAt,
 		"next_attempt_at": next, "finished_at": now,
 	}
 	if status == "pending" {
@@ -132,9 +131,6 @@ func (m *UpstreamDMTaskManager) complete(ctx context.Context, task *domain.Radiu
 func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.RadiusUpstreamDMTask, owner string) error {
 	if m.resolveSecret == nil {
 		return errors.New("upstream DM outbox: managed secret resolver is required")
-	}
-	if task.Attempts >= upstreamDMMaxAttempts {
-		return m.complete(ctx, task, owner, "unknown", "", "upstream Disconnect outcome unknown after retry budget", time.Time{})
 	}
 	up, secret, err := m.resolveSecret(ctx, task.UpstreamID)
 	if err != nil {
@@ -163,7 +159,7 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 		CallingStation: task.CallingStation, NasPortID: task.NASPortID,
 	}
 	target := CoATarget{Addr: task.UpstreamAddr, Port: task.UpstreamPort, Secret: secret}
-	client := NewCoAService(nil, WithCoATimeout(5*time.Second), WithCoARetries(0), WithCoAIdentifier(task.Identifier))
+	client := NewCoAService(nil, WithCoATimeout(5*time.Second), WithCoARetries(1), WithCoAIdentifier(task.Identifier))
 	result, sendErr := client.Disconnect(ctx, target, identity)
 	if sendErr != nil {
 		return m.complete(ctx, task, owner, "failed", "", sendErr.Error(), time.Time{})
@@ -176,18 +172,14 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 		return m.complete(ctx, task, owner, "nak", result.ResponseCode, result.ErrorCauseText, time.Time{})
 	}
 	if result != nil && result.Unknown {
-		if task.Attempts >= upstreamDMMaxAttempts {
-			message := "upstream Disconnect outcome unknown after retry budget"
-			if result.Err != "" {
-				message += ": " + result.Err
-			}
-			return m.complete(ctx, task, owner, "unknown", result.ResponseCode, message, time.Time{})
-		}
-		message := "upstream Disconnect response not received"
+		// CoAService already performs the RFC 5176 retransmission loop using
+		// the same packet and Identifier. If that exchange has no conclusive
+		// result, stop here: a later outbox replay could target a new session.
+		message := "upstream Disconnect outcome unknown after in-exchange retransmission"
 		if result.Err != "" {
 			message += ": " + result.Err
 		}
-		return m.complete(ctx, task, owner, "pending", result.ResponseCode, message, time.Now().UTC().Add(upstreamDMRetryDelay))
+		return m.complete(ctx, task, owner, "unknown", result.ResponseCode, message, time.Time{})
 	}
 	code := ""
 	if result != nil {
