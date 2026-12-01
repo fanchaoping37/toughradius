@@ -40,8 +40,20 @@ func (s *AcctService) dispatchAcctProxy(r *radius.Request, username string) {
 		return
 	}
 
-	// Replication: verbatim copy to every role=replicate upstream.
-	s.Proxy.ReplicatePacket(r.Packet, "")
+	// Replication: persist a separate task for every role=replicate target
+	// before Accounting-Response is sent. This remains a side channel and does
+	// not affect local accounting acceptance.
+	if s.AppContext() != nil {
+		manager := NewReplicateTaskManager(s.AppContext().DB())
+		if _, err := manager.Enqueue(r.Context(), r.Packet, ReplicateRemoteAddr(r.RemoteAddr),
+			s.Proxy.ReplicateTargets(), "", true); err != nil {
+			zap.L().Error("enqueue RADIUS accounting replicate failed",
+				zap.String("namespace", "proxy"),
+				zap.String("username", username),
+				zap.Error(err))
+			app.IncRadiusMetric(app.MetricsRadiusProxyReplicateFail)
+		}
+	}
 
 	if username == "" {
 		return
