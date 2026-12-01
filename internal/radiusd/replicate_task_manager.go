@@ -18,7 +18,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"layeh.com/radius"
-	"layeh.com/radius/rfc2866"
 )
 
 const (
@@ -306,7 +305,3 @@ func ReplicatePacketCode(task *domain.RadiusReplicateTask) radius.Code {
 	return radius.Code(task.PacketCode)
 }
 
-// IsReplicateAccounting reports whether a task carries an Accounting-Request.
-func IsReplicateAccounting(task *domain.RadiusReplicateTask) bool {
-	return task != nil && ReplicatePacketCode(task) == radius.CodeAccountingRequest && rfc2866.AcctStatusType_Value_Stop >= 0
-}
