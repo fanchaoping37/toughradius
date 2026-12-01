@@ -7,6 +7,7 @@ import (
 
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"layeh.com/radius"
@@ -21,11 +22,17 @@ import (
 // RADIUS servers (multi-level ISP topology) and relays the operation to the
 // owning NAS through CoAService.
 //
-// Upstream identity resolution: the packet's source IP is matched against
-// enabled role=proxy upstreams; the fallback secret comes from the
-// TOUGHRADIUS_RADIUS_DYNAUTH_SECRET setting. Packets from unknown clients are
-// silently dropped (RFC 5176 does not define a reply to untrusted clients,
-// and answering would leak service existence).
+// Client identity is resolved independently as either an enabled proxy upstream
+// or an inventoried NAS. A source IP matching both identities is ambiguous and
+// is dropped; there is no shared/global fallback secret.
+type dynAuthClient struct {
+	kind string // upstream | nas
+	sourceIP string
+	upstreamID int64
+	nasID int64
+	secret []byte
+}
+
 type DynAuthService struct {
 	*RadiusService
 	coa *CoAService
@@ -79,7 +86,7 @@ func ListenDynAuthServer(appCtx app.AppContext, service *DynAuthService) error {
 
 // handlePacket processes one inbound CoA/Disconnect request.
 func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
-	secret, ok := s.service.resolveSecret(remoteAddrHost(remote))
+	client, ok := s.service.resolveClient(remoteAddrHost(remote))
 	if !ok {
 		zap.L().Warn("dynauth request from unknown client dropped",
 			zap.String("namespace", "dynauth"),
@@ -88,7 +95,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 		return
 	}
 
-	packet, err := radius.Parse(data, secret)
+	packet, err := radius.Parse(data, client.secret)
 	if err != nil {
 		zap.L().Warn("dynauth packet parse failed",
 			zap.String("namespace", "dynauth"),
@@ -98,7 +105,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 		return
 	}
 
-	if result := s.service.verifyMessageAuthenticator(packet, secret); result != msgAuthValid {
+	if result := s.service.verifyMessageAuthenticator(packet, client.secret); result != msgAuthValid {
 		// RFC 5176 §3.4: a request with an invalid Message-Authenticator MUST
 		// be silently discarded. An absent attribute is also rejected here so
 		// only signed requests reach the session relay.
@@ -112,9 +119,9 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 
 	switch packet.Code {
 	case radius.CodeDisconnectRequest:
-		s.handleDisconnect(packet, secret, remote)
+		s.handleDisconnect(packet, client, remote)
 	case radius.CodeCoARequest:
-		s.handleCoA(packet, secret, remote)
+		s.handleCoA(packet, client, remote)
 	default:
 		zap.L().Warn("dynauth unsupported packet code dropped",
 			zap.String("namespace", "dynauth"),
@@ -126,22 +133,49 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 
 // handleDisconnect resolves the targeted session and relays a
 // Disconnect-Request to its NAS, replying ACK/NAK to the upstream.
-func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, secret []byte, remote net.Addr) {
-	target, id, nakCause, ok := s.service.resolveTarget(packet)
+func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
+	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
 		s.reply(packet, secret, radius.CodeDisconnectNAK, nakCause, remote)
 		return
 	}
+	if client.kind == "nas" {
+		if err := s.SessionRepo.Delete(context.Background(), id.AcctSessionID); err != nil {
+			s.reply(packet, client.secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
+			return
+		}
+		// A NAS-originated Disconnect synchronizes only the local session view.
+		// It is not forwarded to the upstream AAA and does not synthesize Stop.
+		s.reply(packet, client.secret, radius.CodeDisconnectACK, 0, remote)
+		return
+	}
 	result, err := s.service.coa.Disconnect(context.Background(), target, id)
-	s.relayResult(packet, secret, radius.CodeDisconnectACK, radius.CodeDisconnectNAK, result, err, remote)
+	s.relayResult(packet, client.secret, radius.CodeDisconnectACK, radius.CodeDisconnectNAK, result, err, remote)
 }
 
 // handleCoA resolves the targeted session and relays a CoA-Request with the
 // authorization-change attributes (Session-Timeout, Filter-Id) to its NAS.
-func (s *dynAuthServer) handleCoA(packet *radius.Packet, secret []byte, remote net.Addr) {
-	target, id, nakCause, ok := s.service.resolveTarget(packet)
+func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
+	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
 		s.reply(packet, secret, radius.CodeCoANAK, nakCause, remote)
+		return
+	}
+
+	if client.kind == "nas" {
+		st := rfc2865.SessionTimeout_Get(packet)
+		if st <= 0 || rfc2865.FilterID_GetString(packet) != "" {
+			s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
+			return
+		}
+		result := s.AppContext().DB().WithContext(context.Background()).Model(&domain.RadiusOnline{}).
+			Where("acct_session_id = ? AND nas_paddr = ?", id.AcctSessionID, client.sourceIP).
+			Update("session_timeout", int(st))
+		if result.Error != nil || result.RowsAffected != 1 {
+			s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
+			return
+		}
+		s.reply(packet, client.secret, radius.CodeCoAACK, 0, remote)
 		return
 	}
 
@@ -154,13 +188,13 @@ func (s *dynAuthServer) handleCoA(packet *radius.Packet, secret []byte, remote n
 	}
 
 	result, err := s.service.coa.CoA(context.Background(), target, id, changes...)
-	s.relayResult(packet, secret, radius.CodeCoAACK, radius.CodeCoANAK, result, err, remote)
+	s.relayResult(packet, client.secret, radius.CodeCoAACK, radius.CodeCoANAK, result, err, remote)
 }
 
 // resolveTarget extracts the session identity from the request, finds the
 // matching online session and NAS. When the session cannot be resolved it
 // returns the RFC 5176 Error-Cause for the NAK reply.
-func (s *DynAuthService) resolveTarget(packet *radius.Packet) (CoATarget, SessionIdentity, rfc3576.ErrorCause, bool) {
+func (s *DynAuthService) resolveTarget(packet *radius.Packet, client dynAuthClient) (CoATarget, SessionIdentity, rfc3576.ErrorCause, bool) {
 	acctSessionID := rfc2866.AcctSessionID_GetString(packet)
 	if acctSessionID == "" {
 		return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
@@ -174,11 +208,36 @@ func (s *DynAuthService) resolveTarget(packet *radius.Packet) (CoATarget, Sessio
 		return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_ResourcesUnavailable, false
 	}
 
+	requestUsername := rfc2865.UserName_GetString(packet)
+	if requestUsername != "" {
+		expectedUsername := online.Username
+		if client.kind == "upstream" {
+			if online.AuthSource != "upstream" || online.ProxyUpstreamID != client.upstreamID {
+				return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
+			}
+			expectedUsername = online.ProxyUsername
+		}
+		if expectedUsername == "" || requestUsername != expectedUsername {
+			return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
+		}
+	}
+	if client.kind == "nas" {
+		if online.NasPaddr != client.sourceIP {
+			return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
+		}
+		requestNASID := rfc2865.NASIdentifier_GetString(packet)
+		if requestNASID != "" && requestNASID != online.NasId {
+			return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
+		}
+		return CoATarget{}, SessionIdentityFromOnline(online), 0, true
+	}
+	if client.kind != "upstream" || online.AuthSource != "upstream" || online.ProxyUpstreamID != client.upstreamID {
+		return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
+	}
 	nas, err := s.GetNas(online.NasAddr, online.NasId)
 	if err != nil {
 		return CoATarget{}, SessionIdentity{}, rfc3576.ErrorCause_Value_SessionContextNotFound, false
 	}
-
 	return CoATargetFromNas(nas), SessionIdentityFromOnline(online), 0, true
 }
 
@@ -216,21 +275,41 @@ func (s *dynAuthServer) reply(packet *radius.Packet, secret []byte, code radius.
 	}
 }
 
-// resolveSecret maps the client source IP onto a shared secret: the matching
-// enabled proxy upstream's secret first, then the configured fallback secret.
-func (s *DynAuthService) resolveSecret(host string) ([]byte, bool) {
-	var upstream domain.RadiusUpstream
-	err := s.AppContext().DB().Where("role = ? AND status = ? AND addr = ?",
-		domain.UpstreamRoleProxy, "enabled", host).First(&upstream).Error
-	if err == nil && upstream.Secret != "" {
-		return []byte(upstream.Secret), true
+// resolveClient identifies exactly one trusted dynamic-authorization peer.
+// Upstream and NAS credentials are resolved with their own secret types. A
+// collision is rejected rather than choosing one identity by lookup order.
+func (s *DynAuthService) resolveClient(host string) (dynAuthClient, bool) {
+	var upstreams []domain.RadiusUpstream
+	if err := s.AppContext().DB().Where("role = ? AND status = ? AND addr = ?",
+		domain.UpstreamRoleProxy, "enabled", host).Find(&upstreams).Error; err != nil {
+		return dynAuthClient{}, false
 	}
-
-	fallback := s.Config().Radiusd.DynAuthSecret
-	if fallback != "" {
-		return []byte(fallback), true
+	var nasList []domain.NetNas
+	if err := s.AppContext().DB().Where("ipaddr = ?", host).Find(&nasList).Error; err != nil {
+		return dynAuthClient{}, false
 	}
-	return nil, false
+	if len(upstreams) > 1 || len(nasList) > 1 || (len(upstreams) == 1 && len(nasList) == 1) {
+		zap.L().Warn("dynauth source identity is ambiguous; request dropped",
+			zap.String("namespace", "dynauth"), zap.String("remote", host))
+		return dynAuthClient{}, false
+	}
+	if len(upstreams) == 1 {
+		up := upstreams[0]
+		secret, err := secretvault.ResolveConfigured(context.Background(), s.Secrets, up.Secret, domain.SecretTypeUpstreamRADIUS)
+		if err != nil || secret == "" {
+			return dynAuthClient{}, false
+		}
+		return dynAuthClient{kind: "upstream", sourceIP: host, upstreamID: up.ID, secret: []byte(secret)}, true
+	}
+	if len(nasList) == 1 {
+		nas := nasList[0]
+		secret, err := secretvault.ResolveConfigured(context.Background(), s.Secrets, nas.Secret, domain.SecretTypeNASRADIUS)
+		if err != nil || secret == "" {
+			return dynAuthClient{}, false
+		}
+		return dynAuthClient{kind: "nas", sourceIP: host, nasID: nas.ID, secret: []byte(secret)}, true
+	}
+	return dynAuthClient{}, false
 }
 
 func remoteAddrHost(addr net.Addr) string {
