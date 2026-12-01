@@ -176,7 +176,7 @@ func (RadiusOnline) TableName() string {
 	return "radius_online"
 }
 
-// RadiusSessionActionAudit records a durable audit trail for operator-triggered
+// RadiusSessionActionAudit records durable operator- and peer-originated
 // dynamic-authorization actions (Disconnect / CoA) on online sessions.
 type RadiusSessionActionAudit struct {
 	ID             int64     `json:"id,string"`
