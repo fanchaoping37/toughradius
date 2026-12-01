@@ -165,6 +165,10 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 		AcctSessionID: task.AcctSessionID, FramedIP: task.FramedIP,
 		CallingStation: task.CallingStation, NasPortID: task.NASPortID,
 	}
+	if task.NASPort > 0 {
+		port := task.NASPort
+		identity.NasPort = &port
+	}
 	target := CoATarget{Addr: task.UpstreamAddr, Port: task.UpstreamPort, Secret: secret}
 	client := NewCoAService(nil, WithCoATimeout(5*time.Second), WithCoARetries(1), WithCoAIdentifier(task.Identifier), WithCoAEventTimestamp(task.EventTimestamp))
 	result, sendErr := client.Disconnect(ctx, target, identity)
@@ -255,7 +259,7 @@ func NewUpstreamDMTaskFromOnline(up *domain.RadiusUpstream, username string, ses
 	return &domain.RadiusUpstreamDMTask{
 		UpstreamID: up.ID, UpstreamName: up.Name, UpstreamAddr: up.Addr, UpstreamPort: proxyUpstreamCoAPort(up),
 		Username: username, AcctSessionID: session.AcctSessionId, NASIP: session.NasAddr,
-		NASIdentifier: session.NasId, NASPortID: session.NasPortId, FramedIP: session.FramedIpaddr,
+		NASIdentifier: session.NasId, NASPort: uint32(maxInt64(session.NasPort, 0)), NASPortID: session.NasPortId, FramedIP: session.FramedIpaddr,
 		CallingStation: session.MacAddr,
 	}
 }
@@ -275,9 +279,14 @@ func NewUpstreamDMTaskFromPacket(up *domain.RadiusUpstream, packet *radius.Packe
 		UpstreamID: up.ID, UpstreamName: up.Name, UpstreamAddr: up.Addr, UpstreamPort: proxyUpstreamCoAPort(up),
 		Username: username, AcctSessionID: rfc2866.AcctSessionID_GetString(packet),
 		NASIP: nasIP, NASIdentifier: rfc2865.NASIdentifier_GetString(packet),
-		NASPortID: rfc2869.NASPortID_GetString(packet), FramedIP: framedIP,
+		NASPort: uint32(rfc2865.NASPort_Get(packet)), NASPortID: rfc2869.NASPortID_GetString(packet), FramedIP: framedIP,
 		CallingStation: rfc2865.CallingStationID_GetString(packet),
 	}
+}
+
+func maxInt64(value, minimum int64) int64 {
+	if value < minimum { return minimum }
+	return value
 }
 
 // proxyUpstreamCoAPort keeps this task constructor independent from the proxy
