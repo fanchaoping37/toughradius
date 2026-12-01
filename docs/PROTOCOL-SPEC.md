@@ -3,7 +3,7 @@
 > **当前唯一有效的协议规范与业务流程参考文档**
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`dev-freeradius-compare`
-> 代码基准提交：`abe29d8909572b521a047e14a66e35afec34c127`（上游 DM 固定 Event-Timestamp、NAS-Port 会话选择器、管理员踢线同步写入 Outbox）
+> 代码基准提交：`b6640fc51da830cea89caeea98281c55856a9e87`（上游 DM 固定 Event-Timestamp、NAS-Port 会话选择器、管理员踢线同步写入 Outbox）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
 > **定位（与架构基线并列，维度不同）**
@@ -416,7 +416,7 @@ ToughRADIUS 现状：
 
 **RFC 5176 Disconnect durable Outbox（2026-12-01，当前代码状态）**：`radius_upstream_dm_task` 覆盖两类上游 DM 来源：① PANABIT Stop 且 `disconnect_mode=coa`，在本地 Accounting-Response 前持久化；② 管理员主动断开代理会话，在执行 NAS Disconnect 前同步持久化。管理员入队失败时返回错误，不继续执行本地踢线；因此消除了 goroutine / Echo request 生命周期导致的上游意图丢失窗口。任务只保存上游 ID / 目标地址端口、转换后用户名、NAS-IP / NAS-Identifier / NAS-Port / NAS-Port-Id、会话定位属性、Identifier、固定 Event-Timestamp 和投递状态，不保存上游 Secret；Worker 通过 `NewUpstreamSecretResolver` 从托管凭据库解析，绝不使用 NAS Secret。唯一键为 Upstream ID + NAS identity + Acct-Session-Id；ACK / NAK 分别记录为终态，超时、无认证响应或会话状态无法确认记录为 UNKNOWN，不提供自动重发。新增管理员只读接口 `GET /api/v1/radius-upstream-dm-tasks` 与 `GET /api/v1/radius-upstream-dm-tasks/:id`，并在 React Admin 提供列表 / 详情和状态、上游 ID、用户名、Session ID 筛选。Disconnect-Request 固定 Identifier，并在入队时持久化 RFC 2869 Event-Timestamp（Unix 秒）；CoAService 在单次交换中重用同一 packet、Identifier、Event-Timestamp 与 Secret，因此同一交换内重传输入不变。Worker 对过期租约做保守恢复：发送尝试计数仍为 0 时回到 pending；已持久化发送意图时直接转 UNKNOWN，绝不因进程重启重新构造并发送 Disconnect。
 
-**入站 DAS 重放保护（当前实现）**：`dynAuthServer.handlePacket` 在完成来源身份、RADIUS Request Authenticator 与 Message-Authenticator 校验后，对携带的 Event-Timestamp 执行默认 300 秒时间窗检查；过期、未来超窗或重复 Event-Timestamp 属性静默丢弃。未携带 Event-Timestamp 的请求暂时兼容接收，以兼容存量 NAS / 上游。通过校验后，按 RFC 5176 §2.3 的源 IP + 源 UDP 端口 + Identifier 缓存响应报文；窗口内重复请求直接回送原始响应字节，不重复执行本地 Session 修改或下游 NAS relay。当前缓存为进程内状态，尚未跨进程 / 多实例共享，重启后短窗口内的重复请求仍可能再次进入业务处理，故完整重放保护仍标记待验证。
+**入站 DAS 重放保护（当前实现）**：`dynAuthServer.handlePacket` 在完成来源身份、RADIUS Request Authenticator 与 Message-Authenticator 校验后，对携带的 Event-Timestamp 执行默认 300 秒时间窗检查；过期、未来超窗或重复 Event-Timestamp 属性静默丢弃。未携带 Event-Timestamp 的请求暂时兼容接收，以兼容存量 NAS / 上游。通过校验后，按 RFC 5176 §2.3 的源 IP + 源 UDP 端口 + Identifier 缓存响应报文；窗口内重复请求直接回送原始响应字节，不重复执行本地 Session 修改或下游 NAS relay。去重状态已落入共享表 `radius_dynauth_dedup`：先以源端点 + Identifier 唯一占位 `processing`，完成业务后持久化签名响应字节并转 `done`；其他实例命中 `processing` 时静默丢弃，命中 `done` 时重放原始响应。唯一键冲突与过期行重占位使用数据库唯一约束 / 条件更新，覆盖多实例并发；每 1000 个入站请求机会性清理过期行。若进程在业务处理或响应持久化中崩溃，`processing` 占位会阻止重复副作用，但该次请求可能无法得到响应，需由上游重试 / 运维核查；不自动重新执行不确定的操作。真实数据库并发行为与故障窗口仍待验证。
 
 **协议边界 / 待验证**：RFC 5176 §6.3 在未使用 IPsec replay protection 时建议请求携带 Event-Timestamp；接收端必须按可接受时间窗校验，且重传不得更新时间戳。当前出站请求已附加并固定该属性；本项目作为 Dynamic Authorization Client，尚未提供 IPsec replay protection 配置。RADIUS Request Authenticator 由报文编码器根据 Code、Identifier、长度、属性和当前上游 Secret 计算；相同属性 / Identifier / Secret 下是确定性的，同一 CoAService exchange 重用相同 Packet。由于已发送任务的过期租约会直接转 UNKNOWN，本实现不跨进程重建并重发 Disconnect。上游 Secret 在任务等待期间轮换时，首次发送使用 Worker 当时解析到的有效 Secret；密钥版本 pinning 尚未实现。真实设备对 Event-Timestamp 时间窗、重放去重与 Secret 轮换的行为仍待互通验收。
 - 冻结语义：上游 Secret 不得用于 NAS 出站动态授权；上游 Disconnect 要真正下线，
