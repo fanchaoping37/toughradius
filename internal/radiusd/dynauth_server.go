@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
@@ -56,6 +57,7 @@ func NewDynAuthService(radiusService *RadiusService) *DynAuthService {
 type dynAuthServer struct {
 	conn    net.PacketConn
 	service *DynAuthService
+	cleanupCounter atomic.Uint64
 }
 
 // ListenDynAuthServer binds the dynamic-authorization UDP listener. It is a
@@ -360,6 +362,13 @@ func (s *dynAuthServer) reserveDynAuthRequest(packet *radius.Packet, remote net.
 		return false, nil, errors.New("dynauth duplicate journal is unavailable")
 	}
 	db := s.service.AppContext().DB().WithContext(context.Background())
+	// Expired duplicate journals are compacted opportunistically rather than
+	// creating a cleanup write for every packet.
+	if s.cleanupCounter.Add(1)%1000 == 0 {
+		if err := db.Where("expires_at < ?", now).Delete(&domain.RadiusDynAuthDedup{}).Error; err != nil {
+			return false, nil, err
+		}
+	}
 	row := domain.RadiusDynAuthDedup{
 		DedupKey: key, SourceEndpoint: remote.String(), Identifier: int(packet.Identifier),
 		RequestCode: int(packet.Code), RequestAuthenticator: append([]byte(nil), packet.Authenticator[:]...),
