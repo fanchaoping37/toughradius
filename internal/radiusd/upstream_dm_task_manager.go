@@ -70,7 +70,7 @@ func (m *UpstreamDMTaskManager) Enqueue(ctx context.Context, task *domain.Radius
 		task.NextAttemptAt = now
 	}
 	if task.DedupKey == "" {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%d|%s|%s", task.UpstreamID, task.NASIP, task.AcctSessionID)))
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%d|%s|%s|%s", task.UpstreamID, task.NASIP, task.NASIdentifier, task.AcctSessionID)))
 		task.DedupKey = hex.EncodeToString(sum[:])
 	}
 	return m.db.WithContext(ctx).Clauses(clause.OnConflict{
@@ -161,6 +161,9 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 	target := CoATarget{Addr: task.UpstreamAddr, Port: task.UpstreamPort, Secret: secret}
 	client := NewCoAService(nil, WithCoATimeout(5*time.Second), WithCoARetries(1), WithCoAIdentifier(task.Identifier))
 	result, sendErr := client.Disconnect(ctx, target, identity)
+	if result != nil && result.Attempts > 1 {
+		task.Attempts += result.Attempts - 1
+	}
 	if sendErr != nil {
 		return m.complete(ctx, task, owner, "failed", "", sendErr.Error(), time.Time{})
 	}
@@ -229,12 +232,19 @@ func NewUpstreamDMTaskFromOnline(up *domain.RadiusUpstream, username string, ses
 // NewUpstreamDMTaskFromPacket snapshots only RFC 5176 identification attributes.
 func NewUpstreamDMTaskFromPacket(up *domain.RadiusUpstream, packet *radius.Packet, username string) *domain.RadiusUpstreamDMTask {
 	if up == nil || packet == nil { return nil }
-	nasIP := rfc2865.NASIPAddress_Get(packet).String()
+	nasIP := ""
+	if ip := rfc2865.NASIPAddress_Get(packet); ip != nil {
+		nasIP = ip.String()
+	}
+	framedIP := ""
+	if ip := rfc2865.FramedIPAddress_Get(packet); ip != nil {
+		framedIP = ip.String()
+	}
 	return &domain.RadiusUpstreamDMTask{
 		UpstreamID: up.ID, UpstreamName: up.Name, UpstreamAddr: up.Addr, UpstreamPort: proxyUpstreamCoAPort(up),
 		Username: username, AcctSessionID: rfc2866.AcctSessionID_GetString(packet),
 		NASIP: nasIP, NASIdentifier: rfc2865.NASIdentifier_GetString(packet),
-		NASPortID: rfc2869.NASPortID_GetString(packet), FramedIP: rfc2865.FramedIPAddress_Get(packet).String(),
+		NASPortID: rfc2869.NASPortID_GetString(packet), FramedIP: framedIP,
 		CallingStation: rfc2865.CallingStationID_GetString(packet),
 	}
 }
