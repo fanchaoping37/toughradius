@@ -191,6 +191,7 @@ type CoAService struct {
 	// fixedIdentifier keeps the RFC 5176 Identifier stable when a durable
 	// CoA task is retried after a process restart with unchanged attributes.
 	fixedIdentifier *byte
+	fixedEventTimestamp *uint32
 }
 
 // CoAOption customizes a CoAService.
@@ -222,6 +223,13 @@ func WithCoARetries(n int) CoAOption {
 func WithCoAIdentifier(id int) CoAOption {
 	b := byte(id)
 	return func(s *CoAService) { s.fixedIdentifier = &b }
+}
+
+// WithCoAEventTimestamp pins RFC 2869 Event-Timestamp (#55) on a
+// Disconnect-Request. Durable tasks persist this value so retransmissions keep
+// the original event time as required by RFC 5176 §6.3.
+func WithCoAEventTimestamp(timestamp uint32) CoAOption {
+	return func(s *CoAService) { s.fixedEventTimestamp = &timestamp }
 }
 
 // NewCoAService constructs a CoAService. radiusService may be nil when only the
@@ -264,6 +272,11 @@ func (s *CoAService) Disconnect(ctx context.Context, target CoATarget, id Sessio
 	}
 	if err := applyIdentity(packet, id); err != nil {
 		return nil, fmt.Errorf("coa: build disconnect request: %w", err)
+	}
+	if s.fixedEventTimestamp != nil {
+		if err := rfc2869.EventTimestamp_Set(packet, rfc2869.EventTimestamp(*s.fixedEventTimestamp)); err != nil {
+			return nil, fmt.Errorf("coa: set Event-Timestamp: %w", err)
+		}
 	}
 	if err := setMessageAuthenticator(packet, target.Secret); err != nil {
 		return nil, fmt.Errorf("coa: sign disconnect request: %w", err)
