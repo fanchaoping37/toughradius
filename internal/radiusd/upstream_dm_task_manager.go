@@ -63,6 +63,9 @@ func (m *UpstreamDMTaskManager) Enqueue(ctx context.Context, task *domain.Radius
 		task.Status = "pending"
 	}
 	now := time.Now().UTC()
+	if task.EventTimestamp == 0 {
+		task.EventTimestamp = uint32(now.Unix())
+	}
 	if task.CreatedAt.IsZero() {
 		task.CreatedAt = now
 	}
@@ -159,7 +162,7 @@ func (m *UpstreamDMTaskManager) Execute(ctx context.Context, task *domain.Radius
 		CallingStation: task.CallingStation, NasPortID: task.NASPortID,
 	}
 	target := CoATarget{Addr: task.UpstreamAddr, Port: task.UpstreamPort, Secret: secret}
-	client := NewCoAService(nil, WithCoATimeout(5*time.Second), WithCoARetries(1), WithCoAIdentifier(task.Identifier))
+	client := NewCoAService(nil, WithCoATimeout(5*time.Second), WithCoARetries(1), WithCoAIdentifier(task.Identifier), WithCoAEventTimestamp(task.EventTimestamp))
 	result, sendErr := client.Disconnect(ctx, target, identity)
 	if result != nil && result.Attempts > 1 {
 		task.Attempts += result.Attempts - 1
