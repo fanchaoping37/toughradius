@@ -1,6 +1,7 @@
 package radiusd
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
@@ -159,5 +160,13 @@ func (s *AuthService) replicateAuthRequest(ctx *AuthPipelineContext) {
 			enrich = fmt.Sprintf("profile=%s", profile.Name)
 		}
 	}
-	s.Proxy.ReplicatePacket(ctx.Request.Packet, enrich)
+	if ctx.ReplicateSourceKey == "" || s.AppContext() == nil {
+		return
+	}
+	manager := NewReplicateTaskManager(s.AppContext().DB())
+	if err := manager.MarkReady(context.Background(), ctx.ReplicateSourceKey, enrich); err != nil {
+		zap.L().Warn("publish RADIUS replicate outbox intent failed",
+			zap.String("namespace", "proxy"), zap.String("username", ctx.Username),
+			zap.Error(err))
+	}
 }
