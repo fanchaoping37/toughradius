@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 	"layeh.com/radius"
 	"layeh.com/radius/rfc2865"
+	"layeh.com/radius/rfc2866"
 )
 
 const (
@@ -281,12 +282,14 @@ func (s *AuthService) stagePluginAuth(ctx *AuthPipelineContext) error {
 		return err
 	}
 
-	s.sendAcceptResponse(ctx, false)
+	if err := s.sendAcceptResponse(ctx, false); err != nil {
+		return err
+	}
 	ctx.Stop()
 	return nil
 }
 
-func (s *AuthService) sendAcceptResponse(ctx *AuthPipelineContext, isEapFlow bool) {
+func (s *AuthService) sendAcceptResponse(ctx *AuthPipelineContext, isEapFlow bool) error {
 	vendorPlugin := ctx.VendorRequestForPlugin
 	if vendorPlugin == nil {
 		vendorPlugin = &vendorparsers.VendorRequest{}
@@ -297,7 +300,13 @@ func (s *AuthService) sendAcceptResponse(ctx *AuthPipelineContext, isEapFlow boo
 			zap.String("namespace", "radius"),
 			zap.Bool("is_eap", isEapFlow),
 		)
-		return
+		return nil
+	}
+
+	if !isEapFlow {
+		if err := s.persistAuthGrant(ctx, "local", nil, nil); err != nil {
+			return fmt.Errorf("persist local authentication grant: %w", err)
+		}
 	}
 
 	s.ApplyAcceptEnhancers(ctx.User, ctx.NAS, vendorPlugin, ctx.Response)
@@ -341,6 +350,7 @@ func (s *AuthService) sendAcceptResponse(ctx *AuthPipelineContext, isEapFlow boo
 		zap.String("result", "success"),
 		zap.String("metrics", app.MetricsRadiusAccept),
 	)
+	return nil
 }
 
 func (s *AuthService) resolveEapMethod(preferred string) string {
