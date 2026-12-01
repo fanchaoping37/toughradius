@@ -12,6 +12,7 @@ var Tables = []interface{}{
 	// Radius
 	&RadiusAccounting{},
 	&RadiusOnline{},
+	&RadiusAuthGrant{},
 	&RadiusSessionActionAudit{},
 	&RadiusCoATask{},
 	&RadiusProfile{},
