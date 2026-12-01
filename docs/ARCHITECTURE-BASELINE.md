@@ -1,10 +1,10 @@
 # ToughRADIUS 架构与开发基线
 
 > **当前唯一有效的架构与开发状态文档**
-> 更新日期：2026-11-30
+> 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`dev-freeradius-compare`
-> 基准提交：`f05eec5`（D6 认证响应精确重放、D9 托管 Secret 与集成测试 MA 修正；前序 `8f88b9d` 为 D6/D9 代码，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`60233a17690452206656b335a502c58e630a5813`（认证来源快照、Accounting Start 精确绑定、3799 双来源身份隔离；前序 `f05eec5` 为 D6/D9 基线）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -12,7 +12,7 @@
 > 协议层另见唯一有效手册 [`docs/PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md)：与本文并列、维度不同，
 > 本文管架构状态与验收口径，协议手册管线上规范、业务流程与已知偏差。
 >
-> **2026-11-30 追加（本轮性质）**：本轮按 `docs/PROTOCOL-SPEC.md` 第 8 节偏差表推进
+> **2026-12-01 追加（本轮性质）**：本轮按 `docs/PROTOCOL-SPEC.md` 推进认证来源快照、Accounting Start 精确关联及 3799 双来源入口；本轮未运行测试、编译或联调。EAP 认证按用户要求暂缓，不纳入当前开发任务。此前按偏差表推进
 > **D1 / D2 / D3 / D4 / D5 / D6 / D9**：① 对账不再合成 Stop，只写 `STOP_MISSING` 离线候选（D1，`b235bb3…`）；
 > ② 出站代理统一 PAP（D2）；③ 正常 Accounting 路径按会话增量计费接线（D3）；
 > ④ 上游强制下线按 `disconnect_mode` 选择 DM 或 Accounting-Stop（D4）；
@@ -117,7 +117,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 |---|---|---|
 | `internal/radiusd` | 认证/计费管线、CoA、DynAuth、RadSec、registry、repository、代理 | 已接线 |
 | `internal/radiusd/proxy` | realm 匹配、上游池、凭据转换、转发/抄送客户端 | 已接线 |
-| `internal/radiusd/plugins/eap` | EAP 方法引擎（MD5/MSCHAPv2/TLS/PEAP/TTLS/PWD） | 已接线 |
+| `internal/radiusd/plugins/eap` | 已有 EAP 代码保留；本阶段暂缓，不纳入商业版当前验收范围 | 暂缓 |
 | `internal/radiusd/plugins/accounting` | Start/Interim/Stop/NAS-On/Off handler、报文合规 | 已接线 |
 | `internal/domain` | 29 个 GORM 实体与迁移清单 | 已接线 |
 | `internal/app` | 应用装配、迁移、动态配置、缓存刷新、cron、metrics | 已接线 |
@@ -238,7 +238,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | 5 | `proxy_dispatch` | **二开**：realm 匹配，命中即转发上游（EAP 跳过） |
 | 6 | `vendor_parsing` | 厂商 VSA 解析 |
 | 7 | `load_user` | 本地用户加载 |
-| 8 | `eap_dispatch` | EAP 方法分发 |
+| 8 | `eap_dispatch` | 暂缓：本阶段不继续实现或扩展 EAP |
 | 9 | `plugin_auth` | 密码校验 / 策略检查 / 响应增强 / 认证守卫 |
 
 管线支持 `Use/InsertBefore/InsertAfter/Replace/Remove`，`AuthPipelineContext.Stop` 可短路。
@@ -278,7 +278,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 ### 6.2 Session 与对账
 
 - `RadiusOnline` 为在线会话，`RadiusAccounting` 为话单；Start/Stop 由 handler 写入。
-- `RadiusOnline` 已加 `ProxyUpstream` / `ProxyRealm` 列（**未写值**，预留会话溯源）。
+- `RadiusOnline` 保存 `AuthSource`、`ProxyUpstreamID`、`ProxyUpstream`、`ProxyRealm`、`ProxyUsername`；认证成功时先写 `radius_auth_grant`，Accounting Start 按 NAS 源 IP + NAS-Identifier + User-Name + Acct-Session-Id 精确读取并固化到在线会话，随后清理待消费 Grant。历史话单同步保留来源快照。无 Access 阶段 Acct-Session-Id 或无匹配 Grant 时标记 `AuthSource=unknown`，不按用户名猜测。
 - **Stop-Missing / 乱序 / NAS 重启对账已实现**（`internal/billing/reconciliation.go`；D1 修正）：
   周期任务每 5 分钟运行；无 Stop 的在线会话用三处累计计数器的最大值写入
   `radius_session_reconcile_marker`（状态 `STOP_MISSING`），同时落一条 `StatusType=0` 的原始审计标记，
@@ -399,12 +399,12 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 - **持久化任务**：`radius_coa_task` 表，`CoATaskManager.Create/MarkSending/Complete/Pending/Execute/RetryPending`，
   先落库后发送；固定 Identifier 支持重启后同 ID 重投。
 - 管理 API：`/api/v1/coa-tasks`（列表 / 重试）；会话动作 `POST /sessions/:id/coa`、`/disconnect` 同步落任务与审计。
-- DynAuth 入站：上游 CoA/DM 按来源 IP 匹配上游 Secret，校验 MA 后中继到 NAS，回 ACK/NAK（含 Error-Cause 503）。
+- DynAuth 入站（双来源）：来源 IP 必须唯一匹配 `radius_upstream(role=proxy)` 或 `net_nas`；分别解析 `SecretTypeUpstreamRADIUS` / `SecretTypeNASRADIUS`，来源重叠或多条匹配均静默丢弃，不再使用全局 `DynAuthSecret` 兜底。上游 CoA/DM 仅允许命中认证来源快照中同一 `ProxyUpstreamID` 的会话，并校验转换后用户名，再用所属 NAS Secret 中继；NAS 主动发起的 Disconnect/CoA 只同步本地 Session，不转发上游。
 
 ### 9.2 冻结语义与缺口
 
-- 上游 Secret 绝不用于 NAS 出站动态授权；上游 Disconnect 如需 NAS 实际下线，应使用 NAS 自己的 Secret。
-- 当前 CoA 任务为简化版 outbox：无租约 fencing、`UNKNOWN` 状态、审计导出与多实例并发验收。
+- 上游 Secret 只用于验证上游入站请求及向上游签名；NAS Secret 只用于验证 NAS 入站请求及向 NAS 出站签名，二者不得混用。上游 Disconnect 如需 NAS 实际下线，必须使用所属 NAS 自己的 Secret。
+- 当前 CoA 任务为简化版 outbox：无租约 fencing、`UNKNOWN` 状态、审计导出与多实例并发验收。NAS 主动 Disconnect 当前删除本地在线行但不合成 Accounting-Stop；NAS 主动 CoA 当前只支持 Session-Timeout 本地同步，Filter-Id 等未支持属性返回 NAK。
 - 属性白名单未建立；不接受任意厂商 VSA 透传变更。
 - handoff 后结果未知不得自动重发 Disconnect（Java 基线已实现此约束，Go 侧待补）。
 
@@ -698,6 +698,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
    `internal/radiusd/integration_test.go` 为 Access-Request 样本补签 MA 后重跑通过。
    该修复只修正测试夹具，不改变生产 MA 策略。
 9. 前端 `web/node_modules` 仍缺失，未执行 `npm run type-check`；此项继续列为待验证。
+10. **2026-12-01 本轮：按用户要求未执行任何测试、编译、压力测试或设备联调。**
 
 **2026-11-27 业务澄清的当前归属**：7 条冻结语义继续有效；其中 ② 出站 PAP、③ 增量计费、
 ④ 上游下线模式选择已于本轮落地并有自动化验证，详见第 6.3 / 7.2 / 9.3 / 18 节；
@@ -709,6 +710,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
+| 2026-12-01 | `60233a17690452206656b335a502c58e630a5813` | **认证来源快照与 3799 双来源处理**：新增 `radius_auth_grant`，Access-Accept 前持久化来源；Accounting Start 通过 NAS IP + NAS-Identifier + User-Name + Acct-Session-Id 精确消费，固化 `RadiusOnline` 与 `RadiusAccounting` 的认证来源、上游 ID、Realm、转换后用户名。3799 按源 IP 唯一识别上游或 NAS，分别使用对应 Secret 类型；上游请求仅可作用于其认证过的会话并转发所属 NAS，NAS 主动 Disconnect/CoA 只同步本地会话，不转发上游。全局 DynAuth Secret 不再作为兜底。EAP 按用户要求暂缓；本轮未测试、未编译、未联调。 |
 | 2026-11-27 | `3e61b9d` | 建立唯一有效基线。汇总四批二开：`064eeec` 代理子系统核心、`db452b7` DynAuth、`21db012` 管理 API、`094b575` Portal V2、`f118a52` 校园 AAA 核心、`3e61b9d` 九大接入网/认证增强模块。 |
 | 2026-11-27 | `3e61b9d` | 明确"开发前对照、开发后更新、旧版删除"规则；标注孤儿包（payment/cache/analytics/pppoe）与已知失败。 |
 | 2026-11-27 | `8a1966cf1b6271d8acedeb1a969b30ebda6b5822` | **边界冻结**：PPPoE 代拨聚合网关为独立外部系统，本系统只以 RADIUS/CoA 对接代拨设备；删除误置的 `internal/pppoe` 包；新增 `docs/dial-gateway-integration.md` 对接契约（依据 XuJing-Radius `DialProxy.java`）；更新第 2.1/2.3/11/16/18 节。孤儿包标注移除 pppoe。 |
