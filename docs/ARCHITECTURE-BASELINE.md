@@ -723,7 +723,6 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 10. **2026-12-01 前序轮次：按用户要求未执行任何测试、编译、压力测试或设备联调。**
 11. **2026-12-01 上游 Stop Outbox：按用户要求未执行测试、编译、压力测试、数据库迁移演练或真实上游联调；新表迁移与 worker 运行状态均待验证。**
 12. **2026-12-01 Outbox 运维查询：新增上游 Stop 任务只读 API / React Admin 页面；按用户要求未执行 Go 测试 / 编译、前端 type-check / build、数据库迁移或设备联调。该管理面仅观察任务状态，不提供 UNKNOWN 自动重发。**
-14. **2026-12-01 上游 Disconnect Outbox：新增 `radius_upstream_dm_task`，PANABIT Stop 的 `disconnect_mode=coa` 在 Accounting-Response 前入队，管理员主动踢线也入队；后台 worker 通过托管 vault 解析上游 Secret，使用固定 Identifier 并由单次 CoAService exchange 完成一次 RFC 5176 重传，ACK/NAK 分别落终态，超时 / 无法确认落 UNKNOWN 且不跨任务自动重发；新增管理员只读 API 与 React Admin 列表 / 详情。按用户要求未执行测试、编译、前端构建、数据库迁移或上游联调。Event-Timestamp 属性尚未加入，跨进程重传的 Request Authenticator 稳定性也未验证，见第 19 节待办。**
 13. **2026-12-01 Replicate Outbox：新增 `radius_replicate_task` 与逐目标 worker，Access 在 NAS 校验后预建任务并在管线后补 Class，Accounting 在本地 ACK 前入队；启动 / 周期 drain、租约 fencing、8 次重试上限、只读管理 API / 前端。按用户要求未执行测试、编译、前端构建、迁移或真实目标联调。**
 14. **2026-12-01 上游 Disconnect Outbox 初始实现**：新增 `radius_upstream_dm_task`，PANABIT Stop 的 `disconnect_mode=coa` 在 Accounting-Response 前入队，管理员主动踢线也入队；后台 worker 使用托管上游 Secret、固定 Identifier、ACK/NAK/UNKNOWN 状态、保守崩溃恢复与只读管理页。该阶段的 Event-Timestamp 与管理员入队时序偏差已由本节 15 收敛。
 15. **2026-12-01 本轮重放保护与管理员踢线可靠性收敛**：新增 `radius_dynauth_dedup`（共享数据库唯一键、processing 占位、原始响应字节、过期行条件重占位与机会性清理），入站 DAS 对携带的 Event-Timestamp 按 300 秒窗口校验；出站 DM 任务固定 Event-Timestamp 与 NAS-Port；管理员 POST Disconnect 在 NAS UDP 请求前同步写上游 Outbox，DELETE force-offline 在同一 DB 事务内写 Outbox 并删除在线记录。按用户要求未运行测试、编译、前端构建、数据库迁移或设备联调；新增表迁移、真实数据库并发和 processing 崩溃窗口仍待验证。**
