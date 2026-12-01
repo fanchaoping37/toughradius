@@ -6,16 +6,16 @@ import "time"
 //
 // The proxy subsystem enables three deployment topologies:
 //
-//  1. Replication ("抄送"): role=replicate upstreams receive a fire-and-forget
-//     copy of every Access-Request / Accounting-Request so a peer server can
-//     maintain its own user/session database.
+//  1. Replication ("抄送"): role=replicate upstreams receive durable per-destination
+//     copies of Access-Request / Accounting-Request so a peer server can maintain
+//     its own user/session database. Delivery is asynchronous and does not affect auth.
 //  2. Cluster load balancing: a realm route with strategy round_robin/weight
 //     distributes proxied authentication across several backend RADIUS nodes.
 //  3. Roaming / multi-level ISP proxy: username@realm traffic is forwarded to
 //     the upstream owning that realm, optionally rewriting the credentials
 //     (campus account → carrier account).
 
-// Upstream role: proxy requires a response, replicate is fire-and-forget.
+// Upstream role: proxy requires a response; replicate is a durable asynchronous mirror.
 const (
 	UpstreamRoleProxy     = "proxy"
 	UpstreamRoleReplicate = "replicate"
@@ -56,9 +56,9 @@ type RadiusUpstream struct {
 	// Empty is treated as "coa" for backward compatibility.
 	DisconnectMode string `gorm:"size:10" json:"disconnect_mode" form:"disconnect_mode"`
 	Secret         string `json:"secret" form:"secret"`
-	// Role selects the forwarding behavior: "proxy" (await upstream response
-	// and relay it back to the NAS) or "replicate" (send a copy and ignore the
-	// response). See UpstreamRoleProxy / UpstreamRoleReplicate.
+	// Role selects forwarding behavior: "proxy" (await upstream response and relay
+	// it to the NAS) or "replicate" (durable asynchronous mirror, response does
+	// not affect authentication). See UpstreamRoleProxy / UpstreamRoleReplicate.
 	Role string `gorm:"index" json:"role" form:"role"`
 	// Weight is used by the "weight" realm strategy; zero is treated as 1.
 	Weight    int       `json:"weight" form:"weight"`
