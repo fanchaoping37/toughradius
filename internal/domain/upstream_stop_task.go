@@ -51,6 +51,7 @@ type RadiusReplicateTask struct {
 	UpstreamName string `json:"upstream_name"`
 	UpstreamAddr string `json:"upstream_addr"`
 	UpstreamPort int `json:"upstream_port"`
+	Username string `gorm:"index;size:128" json:"username"`
 	PacketCode int `json:"packet_code"`
 	PacketIdentifier int `json:"packet_identifier"`
 	PacketAuthenticator []byte `gorm:"type:blob" json:"-"`
