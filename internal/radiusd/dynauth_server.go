@@ -134,6 +134,10 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 // handleDisconnect resolves the targeted session and relays a
 // Disconnect-Request to its NAS, replying ACK/NAK to the upstream.
 func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
+	if !validateDynAuthAttributes(packet, false, false) {
+		s.reply(packet, client.secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
+		return
+	}
 	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
 		s.reply(packet, client.secret, radius.CodeDisconnectNAK, nakCause, remote)
@@ -156,6 +160,10 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 // handleCoA resolves the targeted session and relays a CoA-Request with the
 // authorization-change attributes (Session-Timeout, Filter-Id) to its NAS.
 func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
+	if !validateDynAuthAttributes(packet, true, client.kind == "upstream") {
+		s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
+		return
+	}
 	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
 		s.reply(packet, client.secret, radius.CodeCoANAK, nakCause, remote)
@@ -273,6 +281,35 @@ func (s *dynAuthServer) reply(packet *radius.Packet, secret []byte, code radius.
 	if _, err := s.conn.WriteTo(wire, remote); err != nil {
 		zap.L().Error("dynauth reply write error", zap.Error(err))
 	}
+}
+
+// validateDynAuthAttributes enforces the currently supported RFC 5176 attribute
+// surface. Unsupported standard or vendor attributes are rejected rather than
+// silently acknowledged after being dropped during NAS relay.
+func validateDynAuthAttributes(packet *radius.Packet, allowSessionTimeout, allowFilterID bool) bool {
+	if packet == nil {
+		return false
+	}
+	for _, attr := range packet.Attributes {
+		switch attr.Type {
+		case rfc2865.UserName_Type,
+			rfc2865.NASIPAddress_Type,
+			rfc2865.NASIdentifier_Type,
+			rfc2865.NASPort_Type,
+			rfc2865.FramedIPAddress_Type,
+			rfc2865.CallingStationID_Type,
+			rfc2866.AcctSessionID_Type,
+			rfc2869.NASPortID_Type,
+			rfc2869.MessageAuthenticator_Type:
+			continue
+		case rfc2865.SessionTimeout_Type:
+			if allowSessionTimeout { continue }
+		case rfc2865.FilterID_Type:
+			if allowFilterID { continue }
+		}
+		return false
+	}
+	return true
 }
 
 // resolveClient identifies exactly one trusted dynamic-authorization peer.
