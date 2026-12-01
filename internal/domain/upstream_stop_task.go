@@ -57,6 +57,7 @@ type RadiusReplicateTask struct {
 	AttributesJSON []byte `gorm:"type:blob" json:"-"`
 	EnrichClass string `json:"enrich_class"`
 	Ready bool `gorm:"index" json:"ready"`
+	NextAttemptAt time.Time `gorm:"index" json:"next_attempt_at"`
 	Status string `gorm:"index;size:20" json:"status"` // pending | sending | sent | unknown | failed
 	Attempts int `json:"attempts"`
 	ResponseCode string `json:"response_code"`
