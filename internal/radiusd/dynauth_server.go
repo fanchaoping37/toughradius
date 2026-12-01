@@ -387,7 +387,8 @@ func validateDynAuthAttributes(packet *radius.Packet, allowSessionTimeout, allow
 			rfc2865.CallingStationID_Type,
 			rfc2866.AcctSessionID_Type,
 			rfc2869.NASPortID_Type,
-			rfc2869.MessageAuthenticator_Type:
+			rfc2869.MessageAuthenticator_Type,
+			rfc2869.EventTimestamp_Type:
 			continue
 		case rfc2865.SessionTimeout_Type:
 			if allowSessionTimeout {
