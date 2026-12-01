@@ -186,6 +186,12 @@ type RadiusSessionActionAudit struct {
 	Username       string    `gorm:"index" json:"username"`
 	NasAddr        string    `gorm:"index" json:"nas_addr"`
 	Target         string    `json:"target"`
+	// OriginType/OriginID/OriginIP identify whether an action was initiated by
+	// an operator, an inventoried NAS, or an upstream RADIUS peer.
+	OriginType     string    `gorm:"index" json:"origin_type"`
+	OriginID       int64     `gorm:"index" json:"origin_id,string"`
+	OriginIP       string    `gorm:"index" json:"origin_ip"`
+	RequestedSessionTimeout int `json:"requested_session_timeout"`
 	OperatorID     int64     `gorm:"index" json:"operator_id,string"`
 	OperatorName   string    `gorm:"index" json:"operator_name"`
 	OperatorIP     string    `json:"operator_ip"`
