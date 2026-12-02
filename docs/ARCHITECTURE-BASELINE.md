@@ -1,10 +1,10 @@
 # ToughRADIUS 架构与开发基线
 
 > **当前唯一有效的架构与开发状态文档**
-> 更新日期：2026-12-01
+> 更新日期：2026-12-02
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`bcdb5ca`（商业化前后端闭合：财务/运维写操作 UI、Secret/日志/迁移/计费目录/开放API凭证页面、侧边栏全量可达、开放API凭证可管理化；前序 `23502c2` 为 develop 商业化运维基线——配置发布/回滚、License、Webhook、探针、租户基础、等保框架，`6f6b1df` 为 CoA 租约/审计，`d6c6fa0` 为账务商业化闭环，`b51ea03` 为认证来源快照与 3799 双来源，`8f88b9d`/`f05eec5` 为 D6/D9）
+> 基准提交：`01b4795`（客户部署与操作手册 + 两处交付契约修复：Secret 管理页类型下拉对齐后端有效类型、支付回调免 JWT 但保留渠道签名与金额校验；前序 `bcdb5ca` 为商业化前后端闭合：财务/运维写操作 UI、Secret/日志/迁移/计费目录/开放API凭证页面、侧边栏全量可达、开放API凭证可管理化；前序 `23502c2` 为 develop 商业化运维基线——配置发布/回滚、License、Webhook、探针、租户基础、等保框架，`6f6b1df` 为 CoA 租约/审计，`d6c6fa0` 为账务商业化闭环，`b51ea03` 为认证来源快照与 3799 双来源，`8f88b9d`/`f05eec5` 为 D6/D9）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -670,7 +670,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 真实设备 / 商户 / 运营商 AAA 联调与正式测评仍未完成。
 ---
 
-## 18. 当前状态矩阵（2026-12-02，基准 bcdb5ca）
+## 18. 当前状态矩阵（2026-12-02，基准 01b4795）
 
 | 功能域 | 状态 | 已有实现 | 缺失 / 待验证 |
 |---|---|---|---|
@@ -698,7 +698,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 任何能力只有在**代码、数据库、权限、安全、审计、文档与必要验证**均有证据后才能标记"完成"。
 静态源码、接口契约、数据库表、监听端口或设计文档都不能单独证明业务闭环或生产就绪。
 
-**当前验证状态（2026-12-02，基准 bcdb5ca）**：
+**当前验证状态（2026-12-02，基准 01b4795）**：
 
 1. 按用户要求 **未执行测试、压力测试、真实设备联调**；仅做静态校验并全部通过：
    `go build ./...`、`npm run type-check`、`npm run build`（13651 模块，仅 chunk 体积告警）。
@@ -715,6 +715,13 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
    操作入口；`ActionButton` 对 `,string` 金额/ID 以字符串提交、对 bool 字段以 JSON 布尔提交，
    与后端入参契约一致。该核对为源码级，未做浏览器交互测试。
 6. 7 条业务冻结语义继续有效；EAP-SIM/AKA/FAST/TEAP 与 MAC-Trigger 按证据门槛保持边界外。
+7. 本轮新增客户部署与操作手册 `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md`（部署、配置、
+   开通、日常操作、开放 API / Webhook、备份升级、排障与边界口径），并修正两处交付契约：
+   ① Secret 管理页类型下拉从 `NAS`/`UPSTREAM` 等无效值改为 `secretvault` 接受的
+   `NAS_RADIUS`/`RADIUS_UPSTREAM`/`PORTAL_NAS`/`PORTAL_MAC_TRIGGER`/`WEB_JWT`/`OPEN_API`；
+   ② 支付回调 `/api/v1/billing/payments/notify` 加入免 JWT 前缀，因为商户无法携带管理 JWT，
+   渠道签名与金额校验仍 fail-closed。仅重跑 `go build ./...` 与 `npm run type-check` 静态校验，
+   未执行测试或商户回调联调。
 ---
 
 
@@ -723,6 +730,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
+| 2026-12-02 | `01b4795`（客户部署与操作手册 + 交付契约修复） | **新增客户交付文档并修正两处会导致客户操作失败的问题**：① 新增 `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md`，覆盖产品边界、端口/环境规划、源码与容器构建、配置基线、首次初始化、探针自检、业务开通顺序、31 个 Resource 的日常操作、开放 API 签名规范、Webhook 验签、备份升级回滚、安全加固、已知边界与故障排查；② `web/src/resources/commercialOps.tsx` 的 Secret 类型下拉改为后端 `secretvault` 实际接受的六类（`NAS_RADIUS`/`RADIUS_UPSTREAM`/`PORTAL_NAS`/`PORTAL_MAC_TRIGGER`/`WEB_JWT`/`OPEN_API`），原 `NAS`/`UPSTREAM`/`RADSEC`/`PORTAL`/`WEBHOOK` 会被 `Reference()` 拒绝；③ `internal/webserver/server.go` 将 `/api/v1/billing/payments/notify` 加入 `JwtSkipPrefix`——商户回调依赖渠道 HMAC/RSA2 验签、无法携带管理 JWT，签名与金额校验保持 fail-closed。**仅做 `go build ./...` / `npm run type-check` 静态校验，未执行测试、商户回调联调或部署演练。** |
 | 2026-12-02 | `bcdb5ca`（商业化前后端闭合） | **商业化 AAA 系统前后端完成闭合**：新增通用 `ActionButton`（参数表单 + 确认弹窗 + API 调用 + 通知 + 刷新），把后端约 24 个商业化写端点全部接入前端——① 财务：账期生成/结算/CSV 导出、发票开具/作废、信用控制执行/信用策略、退款（Idempotency-Key）、会话/NAS重启/死信三类对账、会话审计导出；② 运维：配置发布/回滚/快照、License 安装/吊销、Webhook CRUD/重试/探针、租户增删改、CoA 任务重试；③ 新建 5 个此前完全缺失的资源页：Secret 生命周期（含审计抽屉）、操作日志、迁移状态（自定义对象端点）、计费目录（套餐/订阅/计费项）、开放 API 凭证；④ 侧边栏 `CustomMenu` 按 RADIUS/网络/计费/运营/系统五组重写，31 个 Resource 全部可达，双语 i18n 键补齐；⑤ 开放 API 凭证可管理化：新增 `sys_openapi_credential`（44 张表）+ `OPEN_API` 密钥类，AppSecret 存 `credential_secret` 托管密钥库，`openAPIAuth` 改为环境变量/DB 双源解析，管理 CRUD + 轮换 + 状态变更。**安全决策**：不实现 `/api/v1/open/sign`（该前缀跳过 JWT，无鉴权实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实 Portal 流程走已有 auth_ticket）。**本轮未执行测试，仅 `go build ./...` / `npm run type-check` / `npm run build` 静态校验通过；设备/商户/运营商联调、压力测试、生产迁移演练、正式等保测评仍未验收。** |
 | 2026-12-02 | `23502c2`（develop 唯一开发分支基线） | **分支迁移 + 商业化运维能力补齐**：`dev-freeradius-compare` 的 46 个提交（D1–D6/D9、账务商业化、CoA 租约/审计）全量快进合并至 `develop`，其后开发只在 develop。新增 6 张表（`sys_tenant` / `sys_config_release` / `sys_license` / `sys_webhook_subscription` / `sys_webhook_delivery` / `sys_schema_migration`）；① 配置发布/回滚（`sys_config_release` draft→publish→rollback，事务化 + schema 校验 + ReloadAll）；② License 离线 HMAC-SHA256 验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed + API（元数据只读）；③ Webhook 出站（`internal/webhook`：HMAC 签名、投递账本、指数退避重试，支付结算成功为首个事件源）；④ 运维诊断（`/live` `/health` DB Ping `/ready` `/metrics` Prometheus 文本）；⑤ `sys_schema_migration` 版本记录 + 默认租户回填 + `TenantScope` helper + `radius_user`/`radius_online` 的 `tenant_id` 字段；⑥ 等保证据框架 `docs/compliance/EVIDENCE-FRAMEWORK.md`（初始 `未取证`）；⑦ 前端运维/租户/License/Webhook 只读资源页；测试夹具改为 `domain.Tables` 消除漂移。**本轮按用户要求未执行测试/联调，仅 `go build ./...` 与 `npm run type-check` 通过；多租户数据面强制 scope、HA/灾备、安装升级回滚、真实设备/商户联调仍未验收；EAP-SIM/AKA 与 MAC-Trigger 按证据门槛保持边界外。** |
 | 2026-12-01 | `b51ea03b53ee285bc3514400a9888644d5496c50` | **认证来源快照与 3799 双来源处理**：新增 `radius_auth_grant`，Access-Accept 前持久化来源；Accounting Start 通过 NAS IP + NAS-Identifier + User-Name + Acct-Session-Id 精确消费，固化 `RadiusOnline` 与 `RadiusAccounting` 的认证来源、上游 ID、Realm、转换后用户名。3799 按源 IP 唯一识别上游或 NAS，分别使用对应 Secret 类型；上游请求仅可作用于其认证过的会话并转发所属 NAS，NAS 主动 Disconnect/CoA 只同步本地会话，不转发上游。全局 DynAuth Secret 不再作为兜底；DynAuth 增加基础属性白名单，未知属性与 VSA fail-closed；认证来源 Grant 持久化失败时 Access-Accept fail-closed。EAP 按用户要求暂缓；本轮未测试、未编译、未联调。 |
