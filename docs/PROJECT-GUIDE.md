@@ -2,7 +2,7 @@
 
 > 本文面向"第一次接触本项目"的读者：用图和文字讲清**项目是什么、代码怎么分层、一次认证/计费/下线请求
 > 在代码里怎么流转**。状态与验收口径以 [`ARCHITECTURE-BASELINE.md`](./ARCHITECTURE-BASELINE.md) 为准。
-> 基于 `develop` 分支 `23502c2`（2026-12-02；`dev-freeradius-compare` 已完成工作已全量合并至 develop，后续开发只在 develop）。
+> 基于 `develop` 分支 `bcdb5ca`（2026-12-02；`dev-freeradius-compare` 已完成工作已全量合并至 develop，后续开发只在 develop）。
 
 ---
 
@@ -40,7 +40,7 @@ flowchart TB
         APP[装配与配置<br/>internal/app + config]
     end
 
-    DB[(PostgreSQL / SQLite<br/>29 张表)]
+    DB[(PostgreSQL / SQLite<br/>44 张表)]
     EXT[上游 RADIUS / 运营商 AAA<br/>镜像抄送 / DNS 服务器]
 
     U -->|IPoE / PPPoE / EAP / Portal Web| NAS
@@ -83,7 +83,7 @@ flowchart TB
 | `internal/accessnet/` + `dhcp` / `dnsintercept` / `dhcpv6` / `captive` | **边界外参考实现**：接入网引流由 NAS 承担，默认关闭、不纳入交付面 | `bootstrap.go` 看启停开关（仅实验室用） |
 | `internal/adminapi/` | `/api/v1` 管理 API 与开放 API | `adminapi.go` 看路由注册清单 |
 | `internal/webserver/` | Echo HTTP 服务、JWT、静态 UI、captive 中间件 | `server.go` 看中间件链 |
-| `web/src/` | React Admin 前端 | `App.tsx` 看资源页注册 |
+| `web/src/` | React Admin 前端（32 个资源页，商业化写操作均接入） | `App.tsx` 看资源页注册；`components/ActionButton.tsx` 看通用操作按钮 |
 | `miniprogram/` | 微信小程序登录 | `pages/login` |
 | `docs/rfcs/` | 60+ RFC 原文（协议实现依据） | 查协议细节 |
 
@@ -380,7 +380,7 @@ erDiagram
 - **运营侧**：`radius_upstream` + `radius_realm_route`（代理/漫游）；`portal_nas`（Portal 设备）。
 - **计费侧**：`billing_*` 十二张表，覆盖账户、资产流水、套餐、订阅、用量、扣费、订单、支付、充值卡、
   双分录账本与退款单。
-- 完整 29 张表见基线文档第 14 节。
+- 完整 44 张表见基线文档第 14 节。
 
 ---
 

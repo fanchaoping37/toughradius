@@ -4,7 +4,7 @@
 > 更新日期：2026-12-01
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`23502c2`（develop 商业化运维基线：`dev-freeradius-compare` 全部 46 提交已快进合并，新增配置发布/回滚、License 验签与签发、Webhook 出站、运维探针与指标、租户基础与 Schema 版本记录、等保证据框架；前序 `6f6b1df` 为 CoA 租约/审计，`d6c6fa0` 为账务商业化闭环，`b51ea03` 为认证来源快照与 3799 双来源，`8f88b9d`/`f05eec5` 为 D6/D9，`b235bb3` 为 D1/D5，`3f3020a` 为 D2/D3/D4）
+> 基准提交：`bcdb5ca`（商业化前后端闭合：财务/运维写操作 UI、Secret/日志/迁移/计费目录/开放API凭证页面、侧边栏全量可达、开放API凭证可管理化；前序 `23502c2` 为 develop 商业化运维基线——配置发布/回滚、License、Webhook、探针、租户基础、等保框架，`6f6b1df` 为 CoA 租约/审计，`d6c6fa0` 为账务商业化闭环，`b51ea03` 为认证来源快照与 3799 双来源，`8f88b9d`/`f05eec5` 为 D6/D9）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -580,7 +580,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 
 ---
 
-## 14. 数据模型（43 张表）
+## 14. 数据模型（44 张表）
 
 | 分组 | 表 |
 |---|---|
@@ -591,7 +591,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 | 话单 / 去重 | `radius_acct_record`、`radius_acct_dedup`、`radius_auth_dedup`、`radius_session_reconcile_marker` |
 | Secret 生命周期 | `credential_secret`、`credential_secret_audit` |
 | CoA | `radius_coa_task` |
-| 运维商业化 | `sys_tenant`、`sys_config_release`、`sys_license`、`sys_webhook_subscription`、`sys_webhook_delivery`、`sys_schema_migration` |
+| 运维商业化 | `sys_tenant`、`sys_config_release`、`sys_license`、`sys_webhook_subscription`、`sys_webhook_delivery`、`sys_schema_migration`、`sys_openapi_credential`（北向 AppKey 元数据，密钥存 `credential_secret`） |
 | 计费 | `billing_account`、`billing_asset_flow`、`billing_plan`、`billing_subscription`、
   `billing_session_usage`、`billing_charge`、`billing_order`、`billing_payment`、`billing_card`、`billing_card_batch`、
   `billing_ledger_entry`、`billing_refund`、`billing_statement`、`billing_invoice`、`billing_credit_event` |
@@ -656,20 +656,21 @@ FreeRADIUS 是协议与 AAA 成熟度参照，不要求复制其 C 模块架构�
 **已落地（代码层，待部署/联调验收）**：会话对账、财务账务闭环（账期结算/发票/信用控制/欠费停机）、
 CoA 租约与审计导出、配置发布/回滚（draft/publish/rollback 事务化）、License 离线验签与签发工具、
 Webhook 出站事件（HMAC 签名 + 投递账本 + 重试）、运维诊断（`/live`、`/health`、`/metrics`）、
-Schema 版本记录与默认租户回填、等保证据框架。
+Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭证可管理化（AppKey + 托管密钥 + 轮换 + 双源鉴权）。
+
+**前后端闭合（本轮）**：后端 135 个管理 API 的商业化写端点已全部接入前端确认式操作——
+账期生成/结算/CSV 导出、发票开具/作废、信用控制执行/策略设置、退款（带 Idempotency-Key）、
+三类对账、会话审计导出；配置发布/回滚、License 安装/吊销、Webhook CRUD/重试/探针、
+租户增删改、CoA 任务重试；新建 Secret 生命周期（含审计抽屉）、操作日志、迁移状态、
+计费目录（套餐/订阅/计费项）、开放 API 凭证 5 个此前完全缺失的资源页。
+侧边栏按 RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可达。
 
 **部分落地 / 待验证**：多租户隔离仅完成 `sys_tenant` + 核心表 `tenant_id` 字段 + `TenantScope` helper，
 数据面强制 scope 尚未接入全部查询点；HA/灾备依赖多实例共享会话状态验收；安装升级回滚待演练；
 真实设备 / 商户 / 运营商 AAA 联调与正式测评仍未完成。
-
-**不属于本系统（NAS 承担，澄清 6）**：DHCPv4/DHCPv6 地址推送与 Option（含 Portal Web URL）、
-DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库内对应模块为**边界外参考实现**、
-默认关闭、不纳入商业化交付面；**Portal Web 登录页 URL 在 NAS 上配置**，本项目只做 Portal V2 UDP 协议侧。
-**需单独立项**：RadSec 生产 PKI、TACACS+、Diameter、云 PKI、跨区域无损会话切换、EAP-SIM/AKA（需 AuC）。
-
 ---
 
-## 18. 当前状态矩阵（2026-12-02，基准 23502c2）
+## 18. 当前状态矩阵（2026-12-02，基准 bcdb5ca）
 
 | 功能域 | 状态 | 已有实现 | 缺失 / 待验证 |
 |---|---|---|---|
@@ -684,11 +685,11 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 全接入类型统一账号转换转发、出站仅 PAP（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、运营商固定 IP 模板、跨重启上游 Stop 重投 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
 | Redis / ClickHouse | 已接线，待部署验证 | Store 接口 + Redis 支付幂等快路径、MergeTree 话单归档、显式启用失败关闭 | DSN 注入、故障演练、多实例共享验收 |
-| 管理面 / 开放 API | 已实现 | JWT、HMAC、幂等、审计、财务 API；Secret 列表/轮换/审计；账单/发票/信用事件/信用策略 API；配置发布/回滚、License、Webhook、租户、迁移状态、运维日志 API | 配置发布审批流程落地、License 部署验证 |
+| 管理面 / 开放 API | 已实现，待部署验证 | JWT、HMAC、幂等、审计、财务 API；Secret 列表/轮换/审计；账单/发票/信用事件/信用策略 API；配置发布/回滚、License、Webhook、租户、迁移状态、运维日志 API；开放 API 凭证 CRUD + 托管密钥轮换 + 环境变量/DB 双源鉴权 | 配置发布审批流程落地、License 部署验证、开放 API 凭证生产注入 |
 | Secret 生命周期 | 已接线，待部署验证 | 五类 Secret、`secret://TYPE/ref`、AES-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM、主密钥注入/备份/吊销流程 |
 | 运维商业化（新增） | 已实现，待部署验收 | `/live`、`/health`（DB Ping）、`/ready`、`/metrics`；`sys_config_release` draft/publish/rollback 事务化 + 校验；License 离线签名验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed；Webhook 出站（HMAC-SHA256 + 投递账本 + 指数退避重试 + 支付事件源）；`sys_schema_migration` 版本记录 + 默认租户回填 | License 密钥注入与轮换、Webhook 接收端联调、多租户数据面强制 scope 接入、安装升级回滚演练 |
 | 租户隔离 | 部分实现 | `sys_tenant`、`radius_user`/`radius_online` 的 `tenant_id` 字段、`TenantScope` helper、租户管理 API | 数据面全部查询点强制 scope 尚未接入；跨租户唯一键语义待评估 |
-| 前端 / 小程序 | 部分实现 | react-admin 资源页（含财务、审计、运维、租户、License、Webhook 新页）、小程序登录 | 二开页面设备联调 |
+| 前端 / 小程序 | 已实现，待设备联调 | react-admin 32 个资源页，商业化写操作全部有确认式 UI（账期/发票/信用/退款/对账/发布回滚/License/Webhook/租户/CoA/凭证）；Secret/日志/迁移/计费目录/开放API凭证页面；侧边栏五组全覆盖；通用 `ActionButton` 参数表单 + 确认 + 通知 + 刷新；小程序登录 | 二开页面设备联调；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
 | 等保材料 | 文档模板 + 证据框架 | `docs/compliance/README.md` 模板 + `EVIDENCE-FRAMEWORK.md` 可填写取证工作表（初始均 `未取证`） | 正式测评报告、制度落地证据、取证工件填写 |
 ---
 
@@ -697,10 +698,11 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 任何能力只有在**代码、数据库、权限、安全、审计、文档与必要验证**均有证据后才能标记"完成"。
 静态源码、接口契约、数据库表、监听端口或设计文档都不能单独证明业务闭环或生产就绪。
 
-**当前验证状态（2026-12-02，基准 23502c2）**：
+**当前验证状态（2026-12-02，基准 bcdb5ca）**：
 
-1. 本轮按用户要求 **未执行测试、压力测试、真实设备联调**；只做 `go build ./...` 与前端
-   `npm run type-check` 静态校验，两者均通过。新增能力不得据此宣称"生产就绪"。
+1. 按用户要求 **未执行测试、压力测试、真实设备联调**；仅做静态校验并全部通过：
+   `go build ./...`、`npm run type-check`、`npm run build`（13651 模块，仅 chunk 体积告警）。
+   静态构建通过不等于业务闭环验证，新增能力不得据此宣称"生产就绪"。
 2. `dev-freeradius-compare` 的历史验证结果（全量 `go test ./...`、交叉编译、前端构建）
    属于该分支已合并工作，其证据随 46 个提交一并进入 develop，但针对本轮新增代码
    尚未重新做全量测试；不得把历史通过记录直接套用到新代码。
@@ -709,7 +711,10 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 4. **未验收边界**：真实 NAS / 运营商 AAA / 支付商户互通、支付金额核对、压力测试、
    生产数据库迁移演练、外部 KMS/HSM、多实例并发、License 部署、Webhook 接收端、
    安装升级回滚演练、正式等保测评。按第 1.3 节不得写成"生产就绪"。
-5. 7 条业务冻结语义继续有效；EAP-SIM/AKA/FAST/TEAP 与 MAC-Trigger 按证据门槛保持边界外。
+5. 本轮前端补齐经静态核对：32 个 Resource 与侧边栏五组菜单一一对应；商业化写端点均有确认式
+   操作入口；`ActionButton` 对 `,string` 金额/ID 以字符串提交、对 bool 字段以 JSON 布尔提交，
+   与后端入参契约一致。该核对为源码级，未做浏览器交互测试。
+6. 7 条业务冻结语义继续有效；EAP-SIM/AKA/FAST/TEAP 与 MAC-Trigger 按证据门槛保持边界外。
 ---
 
 
@@ -718,6 +723,7 @@ DNS 重定向、Captive 302、NAT/DPI/防私接/IPAM/设备配置下发。仓库
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
+| 2026-12-02 | `bcdb5ca`（商业化前后端闭合） | **商业化 AAA 系统前后端完成闭合**：新增通用 `ActionButton`（参数表单 + 确认弹窗 + API 调用 + 通知 + 刷新），把后端约 24 个商业化写端点全部接入前端——① 财务：账期生成/结算/CSV 导出、发票开具/作废、信用控制执行/信用策略、退款（Idempotency-Key）、会话/NAS重启/死信三类对账、会话审计导出；② 运维：配置发布/回滚/快照、License 安装/吊销、Webhook CRUD/重试/探针、租户增删改、CoA 任务重试；③ 新建 5 个此前完全缺失的资源页：Secret 生命周期（含审计抽屉）、操作日志、迁移状态（自定义对象端点）、计费目录（套餐/订阅/计费项）、开放 API 凭证；④ 侧边栏 `CustomMenu` 按 RADIUS/网络/计费/运营/系统五组重写，32 个 Resource 全部可达，双语 i18n 键补齐；⑤ 开放 API 凭证可管理化：新增 `sys_openapi_credential`（44 张表）+ `OPEN_API` 密钥类，AppSecret 存 `credential_secret` 托管密钥库，`openAPIAuth` 改为环境变量/DB 双源解析，管理 CRUD + 轮换 + 状态变更。**安全决策**：不实现 `/api/v1/open/sign`（该前缀跳过 JWT，无鉴权实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实 Portal 流程走已有 auth_ticket）。**本轮未执行测试，仅 `go build ./...` / `npm run type-check` / `npm run build` 静态校验通过；设备/商户/运营商联调、压力测试、生产迁移演练、正式等保测评仍未验收。** |
 | 2026-12-02 | `23502c2`（develop 唯一开发分支基线） | **分支迁移 + 商业化运维能力补齐**：`dev-freeradius-compare` 的 46 个提交（D1–D6/D9、账务商业化、CoA 租约/审计）全量快进合并至 `develop`，其后开发只在 develop。新增 6 张表（`sys_tenant` / `sys_config_release` / `sys_license` / `sys_webhook_subscription` / `sys_webhook_delivery` / `sys_schema_migration`）；① 配置发布/回滚（`sys_config_release` draft→publish→rollback，事务化 + schema 校验 + ReloadAll）；② License 离线 HMAC-SHA256 验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed + API（元数据只读）；③ Webhook 出站（`internal/webhook`：HMAC 签名、投递账本、指数退避重试，支付结算成功为首个事件源）；④ 运维诊断（`/live` `/health` DB Ping `/ready` `/metrics` Prometheus 文本）；⑤ `sys_schema_migration` 版本记录 + 默认租户回填 + `TenantScope` helper + `radius_user`/`radius_online` 的 `tenant_id` 字段；⑥ 等保证据框架 `docs/compliance/EVIDENCE-FRAMEWORK.md`（初始 `未取证`）；⑦ 前端运维/租户/License/Webhook 只读资源页；测试夹具改为 `domain.Tables` 消除漂移。**本轮按用户要求未执行测试/联调，仅 `go build ./...` 与 `npm run type-check` 通过；多租户数据面强制 scope、HA/灾备、安装升级回滚、真实设备/商户联调仍未验收；EAP-SIM/AKA 与 MAC-Trigger 按证据门槛保持边界外。** |
 | 2026-12-01 | `b51ea03b53ee285bc3514400a9888644d5496c50` | **认证来源快照与 3799 双来源处理**：新增 `radius_auth_grant`，Access-Accept 前持久化来源；Accounting Start 通过 NAS IP + NAS-Identifier + User-Name + Acct-Session-Id 精确消费，固化 `RadiusOnline` 与 `RadiusAccounting` 的认证来源、上游 ID、Realm、转换后用户名。3799 按源 IP 唯一识别上游或 NAS，分别使用对应 Secret 类型；上游请求仅可作用于其认证过的会话并转发所属 NAS，NAS 主动 Disconnect/CoA 只同步本地会话，不转发上游。全局 DynAuth Secret 不再作为兜底；DynAuth 增加基础属性白名单，未知属性与 VSA fail-closed；认证来源 Grant 持久化失败时 Access-Accept fail-closed。EAP 按用户要求暂缓；本轮未测试、未编译、未联调。 |
 | 2026-11-27 | `3e61b9d` | 建立唯一有效基线。汇总四批二开：`064eeec` 代理子系统核心、`db452b7` DynAuth、`21db012` 管理 API、`094b575` Portal V2、`f118a52` 校园 AAA 核心、`3e61b9d` 九大接入网/认证增强模块。 |
