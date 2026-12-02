@@ -2,7 +2,7 @@
 
 > 本文面向"第一次接触本项目"的读者：用图和文字讲清**项目是什么、代码怎么分层、一次认证/计费/下线请求
 > 在代码里怎么流转**。状态与验收口径以 [`ARCHITECTURE-BASELINE.md`](./ARCHITECTURE-BASELINE.md) 为准。
-> 基于 `dev-freeradius-compare` 分支 `ab2175b`（2026-11-27）。
+> 基于 `develop` 分支 `23502c2`（2026-12-02；`dev-freeradius-compare` 已完成工作已全量合并至 develop，后续开发只在 develop）。
 
 ---
 

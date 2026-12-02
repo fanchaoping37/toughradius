@@ -2,7 +2,7 @@
 
 > **当前唯一有效的协议规范与业务流程参考文档**
 > 更新日期：2026-11-27
-> 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`dev-freeradius-compare`
+> 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`develop`（唯一开发分支）
 > 代码基准提交：`ab2175ba77bedf153d4f032064ce57a6fd1b1eea`（与 `docs/ARCHITECTURE-BASELINE.md` 同源）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
@@ -13,7 +13,7 @@
 > - **禁止**创建 `PROTOCOL-SPEC-v2.md`、`协议规范-2026xxxx.md` 等并存版本。规范演进直接修订本文；历史状态只保留在架构基线第 20 节变更记录与各专项文档中。
 >
 > **本轮性质**：纯文档新增，**未改动任何代码**，未运行编译、测试、应用启动、数据库迁移、UDP 联调、压测或真实 NAS 验收。
-> 代码事实以 `dev-freeradius-compare` 分支源码为准；文中所有"现状"均按架构基线第 1.2 节状态术语标注。
+> 代码事实以 `develop` 分支源码为准（`dev-freeradius-compare` 已完成工作已全量并入）；文中所有"现状"均按架构基线第 1.2 节状态术语标注。
 
 ---
 
@@ -548,6 +548,21 @@ Secret 来源与类型、错误码映射、重试与幂等语义。
 - 用 Disconnect-ACK 推断 Portal Web Session、ISP Dial Session 或所有网络链路均已关闭；
 - **用对账生成的 synthetic Stop 替代 NAS 真实 Accounting-Stop**（D1 已修正为 `STOP_MISSING` 离线候选标记，仍禁止）；
 - 混用上游 RADIUS、NAS RADIUS、Portal Client、MAC-Trigger 与 Web JWT Secret。
+
+### 6.1 商业化运维事件与签名（PROJECT-GO，2026-12-02）
+
+- **出站 Webhook**：投递 `POST` JSON，头 `X-ToughRADIUS-Event`、`X-ToughRADIUS-Delivery`，
+  `X-ToughRADIUS-Signature = sha256 + HMAC-SHA256(subscription_secret, raw_body)`；接收方须按
+  原始 body 验签后处理，禁止以重序列化结果验签。`EventID` 在订阅维度去重，失败按 10s/20s/40s/80s
+  指数退避重试，5 次后进入 `dead` 终局；重试时重新读取订阅 secret，使轮换立即生效。
+  首个事件源为支付结算成功 `billing.payment.settled`；投递失败**不得回滚**已结算支付。
+- **License**：离线 HMAC-SHA256 签名，规范化 payload（customer/features/max_nodes/issued_at/expires_at）
+  由 `cmd/genlicense` 签发；验签、过期、撤销与节点数检查每次实时执行，不缓存"有效"结论。
+  `TOUGHRADIUS_LICENSE_REQUIRED=true` 时启动 fail-closed；未启用时 License 仅供查询与告警，不阻断。
+- **配置发布/回滚**：draft 快照先经 schema 校验，发布在单个事务内写全量 `sys_config` 并 ReloadAll；
+  回滚以新版本号追加而非改写历史。禁止绕过发布流程直接改库后声称"已审批"。
+- **运维探针**：`/live` 仅进程存活；`/health` 执行数据库 Ping；`/ready` 就绪；`/metrics` 输出内存
+  计数器/仪表的 Prometheus 文本。这些端点不暴露业务数据，均免 JWT。
 
 ---
 
