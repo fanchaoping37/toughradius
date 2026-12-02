@@ -85,6 +85,12 @@ import {
   CreditEventList, CreditEventIconExport,
   SessionActionAuditList, SessionAuditIconExport,
 } from './resources/finance';
+import {
+  ConfigReleaseList, ConfigReleaseIconExport,
+  LicenseList, LicenseIconExport,
+  WebhookSubscriptionList, WebhookIconExport,
+  WebhookDeliveryList, TenantList, TenantIconExport,
+} from './resources/operations';
 
 const App = () => (
   <Admin
@@ -187,6 +193,11 @@ const App = () => (
     <Resource name="billing/invoices" list={InvoiceList} icon={InvoiceIconExport} />
     <Resource name="billing/credit-events" list={CreditEventList} icon={CreditEventIconExport} />
     <Resource name="session-action-audits" list={SessionActionAuditList} icon={SessionAuditIconExport} />
+    <Resource name="system/config/releases" list={ConfigReleaseList} icon={ConfigReleaseIconExport} />
+    <Resource name="system/licenses" list={LicenseList} icon={LicenseIconExport} />
+    <Resource name="system/webhooks" list={WebhookSubscriptionList} icon={WebhookIconExport} />
+    <Resource name="system/webhook-deliveries" list={WebhookDeliveryList} />
+    <Resource name="system/tenants" list={TenantList} icon={TenantIconExport} />
 
     {/* 自定义路由 */}
     <CustomRoutes>

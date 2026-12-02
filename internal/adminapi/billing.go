@@ -17,6 +17,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/billing"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/payment"
+	"github.com/talkincode/toughradius/v9/internal/webhook"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 	"go.uber.org/zap"
@@ -388,6 +389,16 @@ func PaymentNotify(c echo.Context) error {
 				zap.String("namespace", "payment"), zap.Error(err))
 		}
 	}
+	// Best-effort outbound event. Delivery failures are recorded in the
+	// webhook ledger and must never roll back an already-settled payment.
+	webhook.New(GetDB(c), nil).Emit(webhook.Event{
+		ID: "payment:" + result.TxnID, Type: "billing.payment.settled",
+		OccurredAt: time.Now().UTC(),
+		Data: map[string]interface{}{
+			"order_no": result.OrderNo, "txn_id": result.TxnID,
+			"channel": result.Channel, "amount_fen": result.AmountFen,
+		},
+	})
 	return ok(c, updated)
 }
 

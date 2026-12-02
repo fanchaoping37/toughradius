@@ -42,44 +42,7 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 
 	// Automatically migrate common tables
-	err = db.AutoMigrate(
-		&domain.RadiusProfile{},
-		&domain.RadiusUser{},
-		&domain.NetNode{},
-		&domain.NetNas{},
-		&domain.RadiusAccounting{},
-		&domain.RadiusOnline{},
-		&domain.RadiusSessionActionAudit{},
-		&domain.RadiusUpstream{},
-		&domain.RadiusRealmRoute{},
-		&domain.PortalNas{},
-		&domain.SysOprLog{},
-		&domain.RadiusAcctRecord{},
-		&domain.RadiusAcctDedup{},
-		&domain.RadiusAuthDedup{},
-		&domain.CredentialSecret{},
-		&domain.CredentialSecretAudit{},
-		&domain.RadiusSessionReconcileMarker{},
-		&domain.RadiusCoATask{},
-		&domain.BillingAccount{},
-		&domain.BillingAssetFlow{},
-		&domain.BillingPlan{},
-		&domain.BillingSubscription{},
-		&domain.BillingSessionUsage{},
-		&domain.BillingCharge{},
-		&domain.BillingOrder{},
-		&domain.BillingPayment{},
-		&domain.BillingCard{},
-		&domain.BillingCardBatch{},
-		&domain.BillingLedgerEntry{},
-		&domain.BillingRefund{},
-		&domain.BillingStatement{},
-		&domain.BillingInvoice{},
-		&domain.BillingCreditEvent{},
-		&domain.SysOpr{},
-		&domain.SysConfig{},
-		&domain.SysCert{},
-	)
+	err = db.AutoMigrate(domain.Tables...)
 	require.NoError(t, err)
 
 	return db
@@ -134,45 +97,7 @@ func CreateTestAppContext(t *testing.T) (*gorm.DB, *echo.Echo, app.AppContext) {
 
 	// Migrate test tables
 	db := testApp.DB()
-	err := db.AutoMigrate(
-		&domain.RadiusProfile{},
-		&domain.RadiusUser{},
-		&domain.NetNode{},
-		&domain.NetNas{},
-		&domain.RadiusAccounting{},
-		&domain.RadiusOnline{},
-		&domain.RadiusSessionActionAudit{},
-		&domain.RadiusUpstream{},
-		&domain.RadiusRealmRoute{},
-		&domain.PortalNas{},
-		&domain.SysOprLog{},
-		&domain.RadiusAcctRecord{},
-		&domain.RadiusAcctDedup{},
-		&domain.RadiusAuthDedup{},
-		&domain.CredentialSecret{},
-		&domain.CredentialSecretAudit{},
-		&domain.RadiusSessionReconcileMarker{},
-		&domain.RadiusCoATask{},
-		&domain.BillingAccount{},
-		&domain.BillingAssetFlow{},
-		&domain.BillingPlan{},
-		&domain.BillingSubscription{},
-		&domain.BillingSessionUsage{},
-		&domain.BillingCharge{},
-		&domain.BillingOrder{},
-		&domain.BillingPayment{},
-		&domain.BillingCard{},
-		&domain.BillingCardBatch{},
-		&domain.BillingLedgerEntry{},
-		&domain.BillingRefund{},
-		&domain.BillingStatement{},
-		&domain.BillingInvoice{},
-		&domain.BillingCreditEvent{},
-		&domain.SysOpr{},
-		&domain.SysConfig{},
-		&domain.SysCert{},
-	)
-	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(domain.Tables...))
 
 	e := setupTestEcho()
 

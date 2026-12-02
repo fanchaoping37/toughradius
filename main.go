@@ -105,6 +105,12 @@ func main() {
 	}
 	application.Config().Web.Secret = webSecret
 
+	// Optional strict commercial gate: fail startup when a license is required
+	// but missing, tampered, expired or revoked.
+	if err := application.EnforceLicenseAtStartup(); err != nil {
+		log.Fatalf("license enforcement: %v", err)
+	}
+
 	// Initialize web server and admin API with dependency injection
 	g.Go(func() error {
 		webserver.Init(application)

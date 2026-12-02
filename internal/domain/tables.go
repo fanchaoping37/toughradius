@@ -45,4 +45,11 @@ var Tables = []interface{}{
 	&BillingStatement{},
 	&BillingInvoice{},
 	&BillingCreditEvent{},
+	// Operations / commercial support
+	&Tenant{},
+	&ConfigRelease{},
+	&License{},
+	&WebhookSubscription{},
+	&WebhookDelivery{},
+	&SchemaMigration{},
 }

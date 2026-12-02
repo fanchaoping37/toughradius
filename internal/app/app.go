@@ -267,6 +267,15 @@ func (a *Application) MigrateDB(track bool) (err error) {
 			return mErr
 		}
 	}
+	// Record the applied schema generation and ensure the reserved default
+	// tenant exists. Both are best-effort: they must never block startup on a
+	// read-only or partially migrated database.
+	if err := a.recordSchemaMigration(); err != nil {
+		zap.L().Warn("record schema migration failed", zap.Error(err))
+	}
+	if err := a.EnsureDefaultTenant(); err != nil {
+		zap.L().Warn("ensure default tenant failed", zap.Error(err))
+	}
 	return nil
 }
 

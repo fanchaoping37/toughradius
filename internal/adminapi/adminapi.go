@@ -53,4 +53,7 @@ func Init(appCtx app.AppContext) {
 	registerSecretRoutes()
 	registerSystemLogRoutes()
 	registerSystemBackupRoutes()
+	registerConfigReleaseRoutes()
+	registerLicenseRoutes()
+	registerOpsRoutes()
 }

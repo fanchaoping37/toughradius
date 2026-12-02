@@ -74,6 +74,9 @@ func corsAllowedOrigins() []string {
 
 var JwtSkipPrefix = []string{
 	"/ready",
+	"/live",
+	"/health",
+	"/metrics",
 	"/realip",
 	apiBasePath + "/auth/login",
 	apiBasePath + "/auth/refresh",
@@ -197,6 +200,8 @@ func NewAdminServer(appCtx app.AppContext) *AdminServer {
 	s.root.GET("/ready", func(c echo.Context) error {
 		return c.JSON(200, web.RestSucc("OK"))
 	})
+
+	registerOpsEndpoints(s)
 
 	s.root.GET("/realip", func(c echo.Context) error {
 		return c.String(200, c.RealIP())

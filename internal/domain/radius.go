@@ -41,26 +41,27 @@ func (RadiusProfile) TableName() string {
 
 // RadiusUser RADIUS Authentication account
 type RadiusUser struct {
-	ID             int64  `json:"id,string" form:"id"`                              // Primary key ID
-	NodeId         int64  `json:"node_id,string" form:"node_id"`                    // Node ID
-	ProfileId      int64  `gorm:"index" json:"profile_id,string" form:"profile_id"` // RADIUS profile ID
-	Realname       string `json:"realname" form:"realname"`                         // Contact name
-	Email          string `json:"email" form:"email"`                               // Email address
-	Mobile         string `json:"mobile" form:"mobile"`                             // Contact phone
-	Address        string `json:"address" form:"address"`                           // Contact address
-	Username       string `json:"username" gorm:"uniqueIndex" form:"username"`      // Account name
-	Password       string `json:"password" form:"password"`                         // Password
-	AddrPool       string `json:"addr_pool" form:"addr_pool"`                       // Address pool
-	ActiveNum      int    `gorm:"index" json:"active_num" form:"active_num"`        // Concurrent sessions
-	UpRate         int    `json:"up_rate" form:"up_rate"`                           // Upload rate
-	DownRate       int    `json:"down_rate" form:"down_rate"`                       // Download rate
-	Vlanid1        int    `json:"vlanid1" form:"vlanid1"`                           // VLAN ID 1
-	Vlanid2        int    `json:"vlanid2" form:"vlanid2"`                           // VLAN ID 2
-	IpAddr         string `json:"ip_addr" form:"ip_addr"`                           // Static IP
-	IpV6Addr       string `json:"ipv6_addr" form:"ipv6_addr"`                       // Static IPv6 address
-	MacAddr        string `json:"mac_addr" form:"mac_addr"`                         // MAC address
-	Domain         string `json:"domain" form:"domain"`                             // Domain name for vendor-specific features (e.g., Huawei domain)
-	IPv6PrefixPool string `json:"ipv6_prefix_pool" form:"ipv6_prefix_pool"`         // IPv6 prefix pool name (inherited from profile or user-specific)
+	ID             int64  `json:"id,string" form:"id"`                                      // Primary key ID
+	NodeId         int64  `json:"node_id,string" form:"node_id"`                            // Node ID
+	TenantID       int64  `json:"tenant_id,string" form:"tenant_id" gorm:"index;default:1"` // Owning tenant (1 = default)
+	ProfileId      int64  `gorm:"index" json:"profile_id,string" form:"profile_id"`         // RADIUS profile ID
+	Realname       string `json:"realname" form:"realname"`                                 // Contact name
+	Email          string `json:"email" form:"email"`                                       // Email address
+	Mobile         string `json:"mobile" form:"mobile"`                                     // Contact phone
+	Address        string `json:"address" form:"address"`                                   // Contact address
+	Username       string `json:"username" gorm:"uniqueIndex" form:"username"`              // Account name
+	Password       string `json:"password" form:"password"`                                 // Password
+	AddrPool       string `json:"addr_pool" form:"addr_pool"`                               // Address pool
+	ActiveNum      int    `gorm:"index" json:"active_num" form:"active_num"`                // Concurrent sessions
+	UpRate         int    `json:"up_rate" form:"up_rate"`                                   // Upload rate
+	DownRate       int    `json:"down_rate" form:"down_rate"`                               // Download rate
+	Vlanid1        int    `json:"vlanid1" form:"vlanid1"`                                   // VLAN ID 1
+	Vlanid2        int    `json:"vlanid2" form:"vlanid2"`                                   // VLAN ID 2
+	IpAddr         string `json:"ip_addr" form:"ip_addr"`                                   // Static IP
+	IpV6Addr       string `json:"ipv6_addr" form:"ipv6_addr"`                               // Static IPv6 address
+	MacAddr        string `json:"mac_addr" form:"mac_addr"`                                 // MAC address
+	Domain         string `json:"domain" form:"domain"`                                     // Domain name for vendor-specific features (e.g., Huawei domain)
+	IPv6PrefixPool string `json:"ipv6_prefix_pool" form:"ipv6_prefix_pool"`                 // IPv6 prefix pool name (inherited from profile or user-specific)
 	// DelegatedIpv6Prefix is a static IPv6 prefix delegated to the subscriber via
 	// DHCPv6-PD and issued as the RADIUS Delegated-IPv6-Prefix attribute (RFC 4818,
 	// attribute 123), e.g. "2001:db8:1234::/48". It is per-user because a delegated
@@ -110,17 +111,17 @@ func ExpireTimeUnlimited(expireTime time.Time) bool {
 // the later Accounting-Start. The composite NAS + username + Acct-Session-Id key
 // prevents same-account multi-terminal sessions from sharing authentication origin.
 type RadiusAuthGrant struct {
-	ID int64 `json:"id,string"`
-	NASIP string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"nas_ip"`
-	NASIdentifier string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"nas_identifier"`
-	Username string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"username"`
-	AcctSessionID string `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"acct_session_id"`
-	AuthSource string `gorm:"index" json:"auth_source"`
-	UpstreamID int64 `json:"upstream_id,string"`
-	UpstreamName string `json:"upstream_name"`
-	Realm string `json:"realm"`
-	UpstreamUsername string `json:"upstream_username"`
-	AuthenticatedAt time.Time `gorm:"index" json:"authenticated_at"`
+	ID               int64     `json:"id,string"`
+	NASIP            string    `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"nas_ip"`
+	NASIdentifier    string    `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"nas_identifier"`
+	Username         string    `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"username"`
+	AcctSessionID    string    `gorm:"uniqueIndex:udx_radius_auth_grant_session" json:"acct_session_id"`
+	AuthSource       string    `gorm:"index" json:"auth_source"`
+	UpstreamID       int64     `json:"upstream_id,string"`
+	UpstreamName     string    `json:"upstream_name"`
+	Realm            string    `json:"realm"`
+	UpstreamUsername string    `json:"upstream_username"`
+	AuthenticatedAt  time.Time `gorm:"index" json:"authenticated_at"`
 }
 
 func (RadiusAuthGrant) TableName() string { return "radius_auth_grant" }
@@ -131,9 +132,10 @@ type RadiusOnline struct {
 	// that carried the same NAS identity and Acct-Session-Id. Values: local/upstream/unknown.
 	AuthSource string `gorm:"index" json:"auth_source"`
 	// ProxyUpstreamID and ProxyUsername preserve the exact upstream identity used at auth time.
-	ProxyUpstreamID int64 `gorm:"index" json:"proxy_upstream_id,string"`
-	ProxyUsername string `json:"proxy_username"`
-	ID                  int64     `json:"id,string"` // Primary key ID
+	ProxyUpstreamID     int64     `gorm:"index" json:"proxy_upstream_id,string"`
+	ProxyUsername       string    `json:"proxy_username"`
+	ID                  int64     `json:"id,string"`                               // Primary key ID
+	TenantID            int64     `json:"tenant_id,string" gorm:"index;default:1"` // Owning tenant (1 = default)
 	Username            string    `gorm:"index" json:"username"`
 	NasId               string    `json:"nas_id"`
 	NasAddr             string    `json:"nas_addr"`
@@ -161,7 +163,7 @@ type RadiusOnline struct {
 	// NAS. It is preferred over local wall-clock time for billing attribution.
 	EventTimestamp time.Time `gorm:"index" json:"event_timestamp"`
 	// AcctDelayTime is RFC 2866 §5.2 Acct-Delay-Time (type 41) in seconds.
-	AcctDelayTime int `json:"acct_delay_time"`
+	AcctDelayTime int       `json:"acct_delay_time"`
 	LastUpdate    time.Time `json:"last_update"`
 	// ProxyUpstream records the name of the upstream server this session was
 	// authenticated against (empty for locally-authenticated sessions). It
@@ -209,11 +211,11 @@ func (RadiusSessionActionAudit) TableName() string {
 // RadiusAccounting stores finalized accounting records for session history.
 type RadiusAccounting struct {
 	// Authentication-origin snapshot copied from the online session for historical traceability.
-	AuthSource string `gorm:"index" json:"auth_source"`
-	ProxyUpstreamID int64 `gorm:"index" json:"proxy_upstream_id,string"`
-	ProxyUpstream string `json:"proxy_upstream"`
-	ProxyRealm string `json:"proxy_realm"`
-	ProxyUsername string `json:"proxy_username"`
+	AuthSource          string    `gorm:"index" json:"auth_source"`
+	ProxyUpstreamID     int64     `gorm:"index" json:"proxy_upstream_id,string"`
+	ProxyUpstream       string    `json:"proxy_upstream"`
+	ProxyRealm          string    `json:"proxy_realm"`
+	ProxyUsername       string    `json:"proxy_username"`
 	ID                  int64     `json:"id,string"` // Primary key ID
 	Username            string    `gorm:"index" json:"username"`
 	AcctSessionId       string    `gorm:"index" json:"acct_session_id"`
