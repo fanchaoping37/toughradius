@@ -83,7 +83,7 @@ flowchart TB
 | `internal/accessnet/` + `dhcp` / `dnsintercept` / `dhcpv6` / `captive` | **边界外参考实现**：接入网引流由 NAS 承担，默认关闭、不纳入交付面 | `bootstrap.go` 看启停开关（仅实验室用） |
 | `internal/adminapi/` | `/api/v1` 管理 API 与开放 API | `adminapi.go` 看路由注册清单 |
 | `internal/webserver/` | Echo HTTP 服务、JWT、静态 UI、captive 中间件 | `server.go` 看中间件链 |
-| `web/src/` | React Admin 前端（32 个资源页，商业化写操作均接入） | `App.tsx` 看资源页注册；`components/ActionButton.tsx` 看通用操作按钮 |
+| `web/src/` | React Admin 前端（31 个资源页，商业化写操作均接入） | `App.tsx` 看资源页注册；`components/ActionButton.tsx` 看通用操作按钮 |
 | `miniprogram/` | 微信小程序登录 | `pages/login` |
 | `docs/rfcs/` | 60+ RFC 原文（协议实现依据） | 查协议细节 |
 
