@@ -16,6 +16,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
@@ -176,6 +177,34 @@ func (k *keyedLocks) load(key string) *sync.Mutex {
 	return m
 }
 
+// resolveOpenAPISecret resolves an AppKey secret from two governed sources:
+// environment credentials (backwards compatible, take precedence) and the
+// managed credential table whose secret lives in the secret vault. A disabled
+// table row or a missing vault secret fails closed.
+func resolveOpenAPISecret(c echo.Context, appKey string) (string, bool) {
+	cfg := GetAppContext(c).Config().OpenAPI
+	if secret, ok := cfg.Credentials[appKey]; ok && secret != "" {
+		return secret, true
+	}
+	db := GetDB(c)
+	if db == nil || appKey == "" {
+		return "", false
+	}
+	var row domain.OpenAPICredential
+	if err := db.Where("app_key = ? AND status = ?", appKey, "active").First(&row).Error; err != nil {
+		return "", false
+	}
+	provider, err := secretvault.New(db)
+	if err != nil {
+		return "", false
+	}
+	secret, _, err := provider.Resolve(c.Request().Context(), domain.SecretTypeOpenAPI, row.SecretRef)
+	if err != nil || secret == "" {
+		return "", false
+	}
+	return secret, true
+}
+
 // openAPIAuth validates AppKey + Timestamp + Nonce + HMAC-SHA256 and applies
 // replay, rate-limit and audit controls. It is fail-closed when disabled.
 func openAPIAuth(next echo.HandlerFunc) echo.HandlerFunc {
@@ -183,12 +212,16 @@ func openAPIAuth(next echo.HandlerFunc) echo.HandlerFunc {
 		id := traceID()
 		c.Set("trace_id", id)
 		cfg := GetAppContext(c).Config().OpenAPI
-		if !cfg.Enabled || len(cfg.Credentials) == 0 {
+		if !cfg.Enabled {
 			return openFail(c, http.StatusServiceUnavailable, "DISABLED", "Open API is not enabled", id)
 		}
 		appKey := c.Request().Header.Get("X-App-Key")
-		secret, ok := cfg.Credentials[appKey]
-		if !ok || appKey == "" {
+		if appKey == "" {
+			recordOpenAPIAudit(c, appKey, http.StatusUnauthorized)
+			return openFail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Invalid AppKey", id)
+		}
+		secret, ok := resolveOpenAPISecret(c, appKey)
+		if !ok {
 			recordOpenAPIAudit(c, appKey, http.StatusUnauthorized)
 			return openFail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Invalid AppKey", id)
 		}

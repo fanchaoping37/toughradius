@@ -28,6 +28,8 @@ import {
 } from '@mui/icons-material';
 import type { ReactElement } from 'react';
 import { cloneElement } from 'react';
+import { ActionButton } from '../components/ActionButton';
+import { Replay as RetryIcon } from '@mui/icons-material';
 
 type FieldKind = 'text' | 'number' | 'select' | 'date' | 'boolean';
 
@@ -44,6 +46,7 @@ interface ResourceSpec {
   fields: FieldSpec[];
   editable?: FieldSpec[];
   creatable?: FieldSpec[];
+  actions?: ReactElement;
 }
 
 // Shared renderers -----------------------------------------------------------
@@ -91,7 +94,7 @@ const renderField = (spec: FieldSpec, edit: boolean): ReactElement => {
 
 const makeResource = (spec: ResourceSpec) => {
   const List_ = () => (
-    <List>
+    <List actions={spec.actions}>
       <Datagrid rowClick="show">
         {spec.fields.map((f) => cloneElement(renderField(f, false), { key: f.source }))}
       </Datagrid>
@@ -288,7 +291,21 @@ const coaTaskFields: FieldSpec[] = [
   { source: 'retry_count', label: '重试次数', kind: 'number' },
   { source: 'created_at', label: '创建时间', kind: 'date' },
 ];
-const coaTask = makeResource({ name: 'coa-tasks', label: 'CoA任务', fields: coaTaskFields });
+const coaTask = makeResource({
+  name: 'coa-tasks',
+  label: 'CoA任务',
+  fields: coaTaskFields,
+  actions: (
+    <TopToolbar>
+      <ActionButton
+        label="重试待发任务"
+        path="/coa-tasks/retry"
+        icon={<RetryIcon />}
+        confirmText="重新投递所有 sending 状态的任务；未知/超时终局任务不会被自动重发。"
+      />
+    </TopToolbar>
+  ),
+});
 export const CoATaskList = coaTask.List;
 export const CoATaskShow = coaTask.Show;
 export const CoATaskIcon = CoAIcon;

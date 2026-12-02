@@ -46,6 +46,7 @@ func Init(appCtx app.AppContext) {
 	registerSessionActionAuditRoutes()
 	registerCaptiveRoutes()
 	registerOpenAPIRoutes()
+	registerOpenAPICredentialRoutes()
 	registerSettingsRoutes()
 	registerNodesRoutes()
 	registerOperatorsRoutes()

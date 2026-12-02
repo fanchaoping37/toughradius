@@ -136,6 +136,7 @@ func TestTableNameUniqueness(t *testing.T) {
 		"sys_webhook_subscription":        true,
 		"sys_webhook_delivery":            true,
 		"sys_schema_migration":            true,
+		"sys_openapi_credential":          true,
 	}
 
 	assert.Equal(t, len(expectedNames), len(tableNames), "Table name count should match")

@@ -102,3 +102,20 @@ type SchemaMigration struct {
 }
 
 func (SchemaMigration) TableName() string { return "sys_schema_migration" }
+
+// OpenAPICredential is a managed northbound API client. The AppSecret itself
+// never lives in this row: it is held by the secret vault under type OPEN_API
+// and ref=AppKey, so rotation and audit follow the same governed path as all
+// other secret classes. Environment credentials remain valid for backwards
+// compatibility and take precedence when present.
+type OpenAPICredential struct {
+	ID        int64     `json:"id,string" gorm:"primaryKey"`
+	AppKey    string    `json:"app_key" gorm:"uniqueIndex;size:128"`
+	SecretRef string    `json:"secret_ref" gorm:"size:128"`
+	Status    string    `json:"status" gorm:"size:16;index"` // active | disabled
+	Remark    string    `json:"remark" gorm:"size:255"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (OpenAPICredential) TableName() string { return "sys_openapi_credential" }

@@ -7,6 +7,7 @@ export * from './CustomError';
 export * from './LoadingSkeletons';
 export * from './ConfirmDialog';
 export * from './ActiveFilters';
+export * from './ActionButton';
 
 // Form components
 export * from './form';

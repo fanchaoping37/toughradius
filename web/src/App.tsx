@@ -91,6 +91,15 @@ import {
   WebhookSubscriptionList, WebhookIconExport,
   WebhookDeliveryList, TenantList, TenantIconExport,
 } from './resources/operations';
+import {
+  SecretList, SecretIconExport,
+  OperationLogList, OperationLogIconExport,
+  MigrationStatusPage,
+  BillingPlanList, PlanIconExport,
+  SubscriptionList, SubscriptionIconExport,
+  BillingChargeList, ChargeIconExport,
+} from './resources/commercialOps';
+import { OpenAPICredentialList, OpenAPIKeyIconExport } from './resources/openapiKeys';
 
 const App = () => (
   <Admin
@@ -198,11 +207,18 @@ const App = () => (
     <Resource name="system/webhooks" list={WebhookSubscriptionList} icon={WebhookIconExport} />
     <Resource name="system/webhook-deliveries" list={WebhookDeliveryList} />
     <Resource name="system/tenants" list={TenantList} icon={TenantIconExport} />
+    <Resource name="system/secrets" list={SecretList} icon={SecretIconExport} />
+    <Resource name="system/operation-logs" list={OperationLogList} icon={OperationLogIconExport} />
+    <Resource name="billing/plans" list={BillingPlanList} icon={PlanIconExport} />
+    <Resource name="billing/subscriptions" list={SubscriptionList} icon={SubscriptionIconExport} />
+    <Resource name="billing/charges" list={BillingChargeList} icon={ChargeIconExport} />
+    <Resource name="system/openapi/credentials" list={OpenAPICredentialList} icon={OpenAPIKeyIconExport} />
 
     {/* 自定义路由 */}
     <CustomRoutes>
       <Route path="/account/settings" element={<AccountSettings />} />
       <Route path="/system/config" element={<SystemConfigPage />} />
+      <Route path="/system/migrations" element={<MigrationStatusPage />} />
     </CustomRoutes>
     </Admin>
 );

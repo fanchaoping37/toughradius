@@ -52,4 +52,5 @@ var Tables = []interface{}{
 	&WebhookSubscription{},
 	&WebhookDelivery{},
 	&SchemaMigration{},
+	&OpenAPICredential{},
 }

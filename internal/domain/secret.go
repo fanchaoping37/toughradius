@@ -10,6 +10,9 @@ const (
 	SecretTypePortalNAS        = "PORTAL_NAS"
 	SecretTypePortalMACTrigger = "PORTAL_MAC_TRIGGER"
 	SecretTypeWebJWT           = "WEB_JWT"
+	// SecretTypeOpenAPI is the northbound AppKey secret class. It must not be
+	// interchangeable with RADIUS/Portal/Web secrets.
+	SecretTypeOpenAPI = "OPEN_API"
 )
 
 // CredentialSecret stores one version of a managed secret. Plaintext is never
