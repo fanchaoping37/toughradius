@@ -81,6 +81,11 @@ var JwtSkipPrefix = []string{
 	apiBasePath + "/auth/login",
 	apiBasePath + "/auth/refresh",
 	apiBasePath + "/open",
+	// Provider callbacks authenticate with their own channel signature
+	// (WeChat v3 / Alipay RSA2 / campus-card HMAC) and cannot carry a
+	// management JWT. Signature and amount checks remain fail-closed in
+	// PaymentNotify; skipping JWT here only removes the impossible token.
+	apiBasePath + "/billing/payments/notify",
 }
 
 var server *AdminServer

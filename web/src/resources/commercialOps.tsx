@@ -107,14 +107,17 @@ export const SecretList = () => (
           confirmText="写入后旧版本立即失效；明文不会出现在列表或审计中。"
           fields={[
             {
-              name: 'type', label: '类型', type: 'select', required: true, defaultValue: 'NAS',
+              name: 'type', label: '类型', type: 'select', required: true, defaultValue: 'NAS_RADIUS',
               options: [
-                { value: 'NAS', label: 'NAS' }, { value: 'UPSTREAM', label: 'UPSTREAM' },
-                { value: 'RADSEC', label: 'RADSEC' }, { value: 'PORTAL', label: 'PORTAL' },
-                { value: 'WEBHOOK', label: 'WEBHOOK' },
+                { value: 'NAS_RADIUS', label: 'NAS_RADIUS（NAS 共享密钥）' },
+                { value: 'RADIUS_UPSTREAM', label: 'RADIUS_UPSTREAM（上游 / RadSec）' },
+                { value: 'PORTAL_NAS', label: 'PORTAL_NAS（Portal 设备）' },
+                { value: 'PORTAL_MAC_TRIGGER', label: 'PORTAL_MAC_TRIGGER' },
+                { value: 'WEB_JWT', label: 'WEB_JWT（管理 JWT）' },
+                { value: 'OPEN_API', label: 'OPEN_API（北向 AppSecret）' },
               ],
             },
-            { name: 'ref', label: '引用名', required: true, helperText: '例如 NAS 的 ID 或上游名称' },
+            { name: 'ref', label: '引用名', required: true, helperText: '例如 NAS ID 或上游名称，不可包含 /' },
             { name: 'value', label: '密钥明文', required: true, helperText: '仅在写入时提交一次' },
           ]}
         />
