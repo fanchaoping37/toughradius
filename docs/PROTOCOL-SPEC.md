@@ -471,9 +471,6 @@ CHAP 密码算法为 MD5(ReqID 低 8 位 || Password || 16-byte Challenge)。本
 | 50 (0x32) | NTF_MACUSER_LOGON | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、NAS-Port-ID、Session-Start-Time、HTTP-User-Agent |
 | 52 (0x34) | NTF_MACUSER_LOGOUT | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、Session-Stop-Time、Session-Time、输入/输出 Octets、Packets、Gigawords |
 
-| 50 (0x32) | NTF_MACUSER_LOGON | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、NAS-Port-ID、Session-Start-Time、HTTP-User-Agent |
-| 52 (0x34) | NTF_MACUSER_LOGOUT | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、Session-Stop-Time、Session-Time、输入/输出 Octets、Packets、Gigawords |
-
 **Type 14 心跳报文（Portal → NAS）**
 
 用户提供的 Type 14 报文方向标签为 aaa-nas → NAS，包含 UserIP、SerialNo、ReqID 和 Text-Info 0x05。其抓包解码名称为 NTF_USER_HEARTBEA；新华三公开资料将 Type 14 命名为 NTF_HEARTBEAT（Portal 服务器周期性发往接入设备）。代码提供显式单向发送方法，不启动未确认的周期任务。新华三资料另有 Type 15 NTF_USER_HEARTBEAT / Type 16 ACK_NTF_USER_HEARTBEAT 用户同步交互；本次抓包没有 Type 15/16，暂不实现。
@@ -484,7 +481,7 @@ Type 52 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID
 
 **通知应答与账务边界**
 
-- Type 8 NTF_LOGOUT 的响应名称 ACK_NTF_LOGOUT 已由华为/H3C 官方流程资料确认；公开 Wireshark dissector 将其编号映射为 0x0d。代码发送 16 字节最小 ACK，回显 Version/AuthType/SerialNo/ReqID/UserIP/UserPort，ErrCode=0、AttrNum=0；**该 ACK 的目标设备逐字节响应抓包仍待补充**，不能把最小模板视为所有厂商的最终字段布局。
+- Type 8 NTF_LOGOUT 的响应名称 ACK_NTF_LOGOUT 已由华为/H3C 官方流程资料确认；第三方 Wireshark dissector 将其编号映射为 0x0d。代码发送 16 字节最小 ACK，回显 Version/AuthType/SerialNo/ReqID/UserIP/UserPort，ErrCode=0、AttrNum=0；**该 ACK 的目标设备逐字节响应抓包仍待补充**，不能把最小模板视为所有厂商的最终字段布局。
 - Type 14 是 Portal→NAS 心跳，不是 Type 8 的 ACK；本次样例只实现显式单向发送，不启动周期定时器。Type 50/52 是 NAS→Portal 通知，当前没有对应 ACK 抓包，不发送猜测 ACK；只作为事件分发，不自动创建或关闭 RADIUS Accounting Session。
 - 华为官方流程还描述了另一种特殊时序：Portal 发 REQ_LOGOUT、NAS 回 ACK_LOGOUT，随后 NAS 向 RADIUS 发 Accounting-Stop；RADIUS 回 Accounting-Response 后，Portal 再发 AFF_ACK_LOGOUT。AFF_ACK_LOGOUT 的本项目 Type 编号、字段与 Accounting-Stop 关联机制尚未由本轮抓包确认，暂不实现。
 - Type 52 的流量计数可组合为 Gigawords * 2^32 + Octets，但只作为 Portal 通知提供的计数；不能替代 RADIUS Accounting-Stop、不能合成 Stop，也不能直接作为权威计费事实。
