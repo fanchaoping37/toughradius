@@ -1,49 +1,16 @@
 # Documentation Map
 
-> 中文版本：[文档地图](../zh/documentation-map.md)
+> This English page is a compatibility entry for the bilingual mdBook site. The maintained documentation hierarchy and current repository document links are in the [Chinese documentation map](../zh/documentation-map.md).
 
-This handbook is being assembled incrementally. The first table lists the
-handbook's own chapters; the second points to documents that still live
-elsewhere in the repository, so everything is reachable from a single place.
+## Authoritative Chinese documents
 
-## Handbook chapters
+- [Architecture and development baseline](https://github.com/fanchaoping37/toughradius/blob/develop/docs/ARCHITECTURE-BASELINE.md)
+- [Protocol specification and business-flow handbook](https://github.com/fanchaoping37/toughradius/blob/develop/docs/PROTOCOL-SPEC.md)
+- [Feature checklist](https://github.com/fanchaoping37/toughradius/blob/develop/docs/feature-checklist.md)
+- [Development roadmap](https://github.com/fanchaoping37/toughradius/blob/develop/docs/roadmap.zh.md)
+- [Project architecture guide](https://github.com/fanchaoping37/toughradius/blob/develop/docs/PROJECT-GUIDE.md)
+- [Customer deployment and operations manual](https://github.com/fanchaoping37/toughradius/blob/develop/docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md)
+- [Portal V2 integration guide](https://github.com/fanchaoping37/toughradius/blob/develop/docs/portal-v2-integration.md)
+- [Dial gateway integration contract](https://github.com/fanchaoping37/toughradius/blob/develop/docs/dial-gateway-integration.md)
 
-| Chapter | Contents |
-| ------- | -------- |
-| [Overview](./overview.md) | Project introduction, core capabilities, service model |
-| [Concepts & Terminology](./concepts.md) | AAA vocabulary, the authentication flow, password protocols |
-| [Quick Start](./quickstart.md) | Install, initialize, first user, debugging |
-| [Vendor Integration Guide](./vendor-guide.md) | Case studies: MikroTik, Huawei, Cisco, H3C, ZTE, iKuai, … |
-| [Portal / Hotspot Integration Boundary](./portal-hotspot-boundary.md) | Commercial edition hosts `/index` / `/indexvN` login + self-service pages; the NAS only pushes the URL and handles Portal V2 / RADIUS; single shared UDP 50100, dual entry and per-NAS page mapping |
-| [Scenario Cookbook](./cookbook.md) | End-to-end ops scenarios (five-part): MikroTik PPPoE / Hotspot / CoA; Huawei BRAS speed tiers / line binding / CoA; H3C / ZTE / iKuai / Cisco per-vendor diffs |
-| [Admin UI Manual](./admin-manual.md) | The management console, page by page |
-| [Operations Guide](./ops-guide.md) | Configuration reference, certificates, monitoring, backup, CLI tools |
-| [LDAP / AD Authentication](./auth-ldap.md) | Verify passwords against an LDAP/AD directory (PAP-family only): bind modes, TLS, security, metrics |
-| [FAQ](./faq.md) | Frequently asked questions by theme |
-| [Protocol & RFC Reference](./rfc-index.md) | Protocol standards mapped to the code |
-| [Security Policy](./security-policy.md) | Security advisories and update guidance |
-| [Agent Development Guide](./agent-guide.md) | Contributor digest of the AI-agent workflow, quality gates, and auto-delegation loop |
-
-## Repository documents
-
-| Document            | Description                                            | Current location |
-| ------------------- | ----------------------------------------------------- | ---------------- |
-| README              | Project introduction, features, and quick start       | [README.md](https://github.com/talkincode/toughradius/blob/main/README.md) |
-| Agent guide         | AI-agent development guide and working rules           | [Agent Development Guide](./agent-guide.md) (handbook digest) · [AGENT.md](https://github.com/talkincode/toughradius/blob/main/AGENT.md) (canonical) |
-| Security policy     | Security advisories and update guidance                | [Security Policy](./security-policy.md) (canonical) · [SECURITY.md](https://github.com/talkincode/toughradius/blob/main/SECURITY.md) (pointer) |
-| Architecture baseline | **Single authoritative** architecture and dev-status baseline, status matrix, acceptance criteria | [docs/ARCHITECTURE-BASELINE.md](https://github.com/talkincode/toughradius/blob/main/docs/ARCHITECTURE-BASELINE.md) |
-| Project guide       | Architecture and business flows (layers, sequences, data model, code tour) | [docs/PROJECT-GUIDE.md](https://github.com/talkincode/toughradius/blob/main/docs/PROJECT-GUIDE.md) |
-| Protocol specification | **Single authoritative** protocol handbook: RADIUS / Portal / MAC-Trigger families and port disambiguation, packet structures, AAA flows, security validation, FreeRADIUS 3.2.x mapping, known-deviation checklist | [docs/PROTOCOL-SPEC.md](https://github.com/talkincode/toughradius/blob/main/docs/PROTOCOL-SPEC.md) |
-| Dial / upstream AAA integration | Contract between an external dial gateway (or upstream operator AAA) and this AAA over RADIUS/CoA across all access types (IPoE, PPPoE, EAP, Portal Web), with PAP-only egress, attributes and vendor variants | [docs/dial-gateway-integration.md](https://github.com/talkincode/toughradius/blob/main/docs/dial-gateway-integration.md) |
-| Feature checklist   | Feature scope baseline (`TR-F` IDs)                    | [docs/feature-checklist.md](https://github.com/talkincode/toughradius/blob/main/docs/feature-checklist.md) · [English](https://github.com/talkincode/toughradius/blob/main/docs/feature-checklist.en.md) |
-| Roadmap             | Long-term roadmap and milestones                       | [docs/roadmap.md](https://github.com/talkincode/toughradius/blob/main/docs/roadmap.md) |
-| RFC index           | Protocol standards index used by the project           | [Protocol & RFC Reference](./rfc-index.md) (canonical) · [docs/rfcs/README.md](https://github.com/talkincode/toughradius/blob/main/docs/rfcs/README.md) (raw catalog) |
-
-> **Migration plan.** The handbook now covers the README's user-facing content
-> (overview, quick start, vendor integration, admin manual, operations, FAQ);
-> the README remains the GitHub landing page and links here. The agent guide now
-> has a handbook [digest chapter](./agent-guide.md) that points to the canonical
-> [`AGENT.md`](https://github.com/talkincode/toughradius/blob/main/AGENT.md),
-> which stays in the repository root because the agent tooling references it
-> directly. The feature checklist and roadmap are **living documents** maintained
-> in `docs/` by dedicated workflows and are linked rather than migrated.
+The repository's engineering documents use Chinese as the primary maintenance language. Protocol names, RFC titles, code symbols, configuration keys, and vendor-defined wire values remain in their original form where precision requires it. English handbook pages are retained as a bilingual-site compatibility layer and must not define a competing implementation status.
