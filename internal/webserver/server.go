@@ -81,6 +81,10 @@ var JwtSkipPrefix = []string{
 	apiBasePath + "/auth/login",
 	apiBasePath + "/auth/refresh",
 	apiBasePath + "/open",
+	// The hosted subscriber Portal page has no management JWT. Its calls are
+	// authenticated by short-lived NAS binding tokens and signed subscriber
+	// sessions (see internal/portalweb and internal/adminapi/portal_web.go).
+	apiBasePath + "/portal/web",
 	// Provider callbacks authenticate with their own channel signature
 	// (WeChat v3 / Alipay RSA2 / campus-card HMAC) and cannot carry a
 	// management JWT. Signature and amount checks remain fail-closed in
@@ -191,6 +195,8 @@ func NewAdminServer(appCtx app.AppContext) *AdminServer {
 
 	// Serve React Admin web UI static files
 	s.setupReactAdminStatic()
+	// Serve the hosted subscriber Portal page at the URL configured on the NAS.
+	s.setupPortalWebStatic()
 
 	s.root.HideBanner = true
 	// Set the log level
@@ -303,6 +309,31 @@ func (s *AdminServer) setupReactAdminStatic() {
 	})
 
 	zap.S().Info("React Admin static files loaded successfully")
+}
+
+// setupPortalWebStatic serves the subscriber-facing login page. The NAS is
+// configured with this URL; it performs the browser redirect and Portal V2
+// exchange, while the page itself is embedded in the same binary.
+func (s *AdminServer) setupPortalWebStatic() {
+	fsys, err := webui.GetPortalFileSystem()
+	if err != nil {
+		zap.S().Warnf("Failed to load embedded Portal page: %v", err)
+		return
+	}
+	render := func(c echo.Context) error {
+		file, err := fsys.Open("/index.html")
+		if err != nil {
+			return c.String(http.StatusNotFound, "Portal page not found")
+		}
+		defer func() { _ = file.Close() }() //nolint:errcheck
+		c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
+		c.Response().Header().Set("Cache-Control", "no-store")
+		return c.Stream(http.StatusOK, "text/html", file)
+	}
+	staticHandler := echo.WrapHandler(http.StripPrefix("/portal", http.FileServer(fsys)))
+	s.root.GET("/portal", render)
+	s.root.GET("/portal/login", render)
+	s.root.GET("/portal/assets/*", staticHandler)
 }
 
 // getWebStaticFS returns the embedded web static filesystem

@@ -13,8 +13,9 @@ ToughRADIUS 是一个用 Go 写的 RADIUS/AAA 服务器：设备（NAS/BRAS/AP�
 以及经过四批二开扩展的代理转发/抄送/漫游、Portal V2 协议侧、账务与对账等商业化能力。
 
 它既是一个标准的 RADIUS daemon（1812/1813/2083/3799），也在向"可运营的认证计费平台"演进。
-**边界**：接入层（IPoE/PPPoE/EAP/Portal Web）、DHCP/DNS/DHCPv6 引流与 Portal Web 登录页 URL
-均由 **NAS** 承担；PPPoE 代拨聚合网关是**外部独立系统**，本项目只以 RADIUS/CoA 对接。
+**边界**：接入层（IPoE/PPPoE/EAP/Portal Web）与 DHCP/DNS/DHCPv6 引流由 **NAS** 承担；
+**Portal Web 登录页 URL 在 NAS 上配置，但页面由本项目托管在 `/portal`**，用户在该页输入账号密码后由本项目经 Portal V2 与 NAS 交互，
+最终认证结果由 NAS 的 RADIUS 与 ACK_AUTH 决定。PPPoE 代拨聚合网关是**外部独立系统**，本项目只以 RADIUS/CoA 对接。
 
 ---
 
@@ -26,7 +27,6 @@ flowchart TB
         U[终端用户]
         NAS[NAS / BRAS / AP<br/>接入层: IPoE / PPPoE / EAP / Portal Web<br/>地址推送 / 引流 / Portal URL 配置]
         DIAL[外部代拨网关 / 上游运营商 AAA<br/>外部独立系统, 本项目不实现<br/>全接入类型账号转换目标]
-        PORTAL[外部 Portal Web 登录页<br/>URL 在 NAS 上配置]
     end
 
     subgraph ToughRADIUS 单二进制进程
@@ -35,6 +35,7 @@ flowchart TB
         RAD[AAA 数据面<br/>internal/radiusd]
         PROXY[代理子系统<br/>radiusd/proxy]
         PORTALSRV[Portal V2 协议侧<br/>internal/portal]
+        PORTAL[用户 Portal Web /portal<br/>本项目托管, NAS 配置 URL]
         BILL[计费引擎<br/>internal/billing]
         CTRL[管理控制面<br/>adminapi + webserver]
         APP[装配与配置<br/>internal/app + config]
@@ -54,6 +55,7 @@ flowchart TB
     RAD -->|话单 / 会话| DB
     RAD -->|计费事件| BILL
     BILL <--> DB
+    PORTAL -->|binding_token / 登录与自助 API| CTRL
     PORTALSRV -->|auth_ticket / HTTP bridge| CTRL
     CTRL <--> DB
     APP --- RAD & CTRL & BILL & NET
@@ -221,44 +223,48 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant U as 终端浏览器
-    participant L as 登录页(内置/外部)
-    participant API as adminapi HTTP bridge
-    participant PS as portal.Server
     participant NAS
+    participant W as 本项目 /portal（托管登录页）
+    participant API as /api/v1/portal/web
+    participant PS as portal.Server
     participant RAD as RADIUS 认证
 
-    U->>L: 访问被拦截，302 到登录页
-    L->>API: POST /portal/challenge (user_ip, mac)
+    U->>NAS: 访问网页
+    NAS-->>U: 302 到 /portal?nasip=...&wlanuserip=...
+    U->>W: 打开登录页
+    W->>API: GET /bootstrap（解析并签名绑定终端 IP / NAS）
+    U->>W: 输入账号密码
+    W->>API: POST /login（binding_token + 账号密码）
     API->>PS: Challenge → 发往 NAS UDP 2000
     NAS-->>PS: ACK_CHALLENGE (Challenge + ReqID)
     PS-->>API: auth_ticket（HMAC 签名，一次性）
-    API-->>L: 返回 ticket + ReqID
-    L->>API: POST /portal/auth (用户名/密码 + ticket)
     API->>PS: 校验 ticket → Auth 请求（CHAP/PAP 密码）
     PS->>NAS: UDP 2000 REQ_AUTH
     NAS->>RAD: 自行发 RADIUS Access-Request
     RAD-->>NAS: Access-Accept/Reject
-    NAS-->>PS: ACK_AUTH
-    PS-->>API: 结果
-    API-->>L: 认证成功，放行
-    Note over RAD: 关键：RADIUS 由 NAS 发，<br/>Portal 服务器不直接调 RADIUS
+    NAS-->>PS: ACK_AUTH（最终 ErrCode）
+    PS-->>API: ACCEPT / REJECT
+    API-->>W: authenticated=true/false；成功则签发自助令牌
+    W-->>U: 显示最终认证结果；成功后展示自助服务
+    Note over RAD: 关键：RADIUS 由 NAS 发，<br/>Portal 服务器不直接调 RADIUS 或放行网络
 ```
 
-`auth_ticket` 绑定用户名/IP/MAC/Challenge、2 分钟有效、一次性消费，防重放与开放重定向。
+`binding_token` 将终端 IP / NAS 地址在 10 分钟内绑定到登录页；`auth_ticket` 绑定用户名/IP/MAC/Challenge、
+2 分钟有效、一次性消费，防重放。自助服务令牌只按令牌中的用户名查数据。
 
 **端口方向（用户确认）**：Portal Web 认证（华为/CMCC V2）报文由本项目**发给 NAS**，
 **NAS 使用 UDP 2000**（`portal.nas_port=2000`、`portal_nas.port=2000`）；本项目 Portal Server
 监听 **UDP 50100**，用于接收 NAS 的 ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / 心跳。
 设备侧把 Portal Server 指向本项目 50100，RADIUS Access-Request 仍由 NAS 发到本项目 1812。
 
-**登录页归属（边界）**：**Portal Web 登录页 URL 在 NAS 上配置**，DHCP/DNS/DHCPv6 引流也由 NAS
-给用户推送；本项目 Portal 模块只做 UDP 协议侧，**不托管登录页、不做用户引流**。
-内置登录页（`internal/captive`）与 302 仅为参考实现，默认关闭且不纳入商业化交付面（见 4.6）。
+**登录页归属（2026-12-03 商业化边界更新）**：**Portal Web 登录页 URL 在 NAS 上配置，但页面由本项目托管在 `/portal`**。
+DHCP/DNS/DHCPv6 引流仍由 NAS 给用户推送；本项目不做用户引流，也不做 Captive 302。
+`internal/captive` 内置表单仅为边界外参考实现，默认关闭；托管登录页不依赖它。
 
 ### 4.6 接入网引流（DHCP/DNS/DHCPv6）—— **NAS 职责，本项目边界外**
 
 **边界修正（用户确认）**：接入网引流**是 NAS 给用户推送**的，不是本项目的职责。
-**Portal Web 登录页 URL 在 NAS 上配置**；本项目只接收 NAS 送来的 RADIUS（1812/1813）与
+**Portal Web 登录页 URL 在 NAS 上配置，页面由本项目托管在 `/portal`**；本项目接收 NAS 送来的 RADIUS（1812/1813）与
 Portal V2 协议报文（50100 ↔ NAS 2000），不负责把用户引到登录页。
 
 | 能力 | 依据 | 由谁承担 |

@@ -2,93 +2,46 @@
 
 > 中文版本：[Portal / Hotspot 对接边界](../zh/portal-hotspot-boundary.md)
 
-This chapter defines the hard product boundary for captive portal and hotspot
-deployments.
+This chapter defines the responsibility boundary for commercial Portal / Hotspot deployments.
 
-## Iron rule
+## Commercial boundary (updated 2026-12-03)
 
-**ToughRADIUS does not provide, host, or operate a captive portal login page.**
+**The commercial edition hosts the subscriber Portal login page at `/portal`; the NAS only redirects the browser to that URL and enforces network access.**
 
-Portal server, guest onboarding, voucher issuance, SMS/WeChat login, payment
-flows, advertising pages, and captive network enforcement belong to a separate
-portal / gateway product. They are not part of the ToughRADIUS product scope.
-
-ToughRADIUS stays a RADIUS AAA system:
-
-- authentication on UDP `1812`;
-- accounting on UDP `1813`;
-- session policy and audit through RADIUS attributes, accounting records, and
-  optional CoA / Disconnect;
-- vendor-specific RADIUS attributes where they can be expressed safely inside
-  the existing vendor parser / enhancer model.
-
-## Supported shape
-
-The supported integration model is:
+The RADIUS chain is unchanged: the page packages the credentials into Portal V2 packets for the NAS, the NAS sends a RADIUS Access-Request to this project on UDP 1812, and the final result is decided by the NAS ACK_AUTH. The page never calls RADIUS directly and never grants network access by itself.
 
 ```text
-Client -> NAS / WLAN controller / gateway portal -> RADIUS -> ToughRADIUS
+Browser ──HTTPS──> ToughRADIUS /portal (hosted login + self-service)
+                        │ Portal V2 UDP 50100 ↔ NAS UDP 2000
+                        ▼
+                  NAS / AC / WLAN controller ──RADIUS 1812/1813──> ToughRADIUS
 ```
 
-The NAS, WLAN controller, hotspot gateway, or external portal product owns:
+## Responsibilities
 
-- HTTP/HTTPS captive-portal redirection;
-- the login page and user interaction;
-- pre-auth / post-auth network enforcement;
-- vendor portal callbacks or proprietary portal protocols;
-- device-side session admission and release.
+### NAS / WLAN controller / Hotspot gateway
 
-ToughRADIUS owns:
+- HTTP/HTTPS 302, DNS redirection, DHCP Option 160/243 for unauthenticated users;
+- configure the Portal Web login URL and append client IP, NAS IP and SSID parameters;
+- Portal V2 protocol exchange and RADIUS Access-Request / Accounting;
+- pre-auth and post-auth network admission and release.
 
-- user, profile, NAS, and policy data;
-- Access-Accept / Access-Reject decisions;
-- accounting records and online-session state;
-- standard and vendor RADIUS attributes such as timeout, pool, rate, VLAN,
-  role, or portal URL where a supported vendor enhancer emits them;
-- CoA / Disconnect where the NAS supports it.
+### This project
 
-## What this means for Hotspot
+- host the `/portal` login page and self-service screens;
+- parse NAS redirect parameters and pin the client IP / NAS address into a signed binding token;
+- build REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT via `internal/portal` and send them to the NAS;
+- report the final success/failure from the NAS ErrCode, and issue a signed self-service session on success;
+- expose only the token-bound account for self-service: session status, usage, plans, prepaid cards and password change;
+- own RADIUS users, profiles, billing, orders, audit and CoA/Disconnect data.
 
-MikroTik Hotspot, Huawei/H3C/iKuai/Cisco WLAN controllers, Aruba captive portal
-flows, and similar devices can still integrate with ToughRADIUS when the device
-uses RADIUS as its backend. The device remains the portal implementation; this
-project remains the AAA backend.
+## Still out of scope
 
-Common supported cases:
+- DHCP / DNS / DHCPv6 / Captive 302 servers remain NAS responsibilities; the reference implementations in this repository are disabled by default.
+- Portal V3, H3C dialects, MAC-Trigger and NAS Portal Client remain outside the boundary unless vendor captures and interoperability evidence are provided.
+- SMS, WeChat, QR codes, advertising, visitor marketing and generic CRM are not part of this system; they can be provided by a separate portal product in front of the NAS and integrated through RADIUS.
+- A successful Portal auth does not mean the user is online or accounting has started; that still follows the NAS RADIUS Accounting Start.
 
-- Hotspot / PPPoE / WLAN controller sends Access-Request to ToughRADIUS.
-- MAC authentication admits known devices without showing a portal page.
-- Accounting updates keep online-session and traffic data current.
-- CoA / Disconnect removes or refreshes a session when supported by the NAS.
-- Vendor attributes may steer device-side behavior, but only as RADIUS
-  attributes. They do not make ToughRADIUS a portal server.
+## Multi-instance note
 
-## Explicit non-goals
-
-Do not add these to ToughRADIUS:
-
-- hosted login pages for guests or subscribers;
-- voucher, coupon, QR-code, SMS, WeChat, OAuth, or payment onboarding flows;
-- captive-portal JavaScript applications or customer self-service portals;
-- proprietary portal-server callback protocols as first-class subsystems;
-- per-vendor portal state machines that duplicate the NAS / controller role;
-- generic campaign, advertisement, CRM, or visitor-management features.
-
-If a deployment needs those functions, use a dedicated portal product in front
-of the NAS / controller and integrate it with ToughRADIUS through RADIUS.
-
-## Allowed narrow extensions
-
-Portal-related work is acceptable only when it stays inside the existing RADIUS
-boundary:
-
-1. Add or fix vendor dictionaries, parsers, or enhancers for RADIUS attributes
-   such as captive-portal URL, user role, filter ID, VLAN, session timeout, or
-   rate limit.
-2. Document a specific NAS / controller configuration that uses ToughRADIUS as
-   the RADIUS backend.
-3. Add tests for request parsing, response attributes, accounting, or CoA
-   behavior.
-
-Any request to build a hosted portal must be rejected or moved to another
-product before implementation starts.
+Portal protocol sessions and the self-service token revocation table are in-process. Multi-instance deployments need sticky routing or a shared cache; otherwise Challenge/Auth packets and revocations may land on different instances.

@@ -1,0 +1,483 @@
+package adminapi
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"gorm.io/gorm"
+
+	"github.com/talkincode/toughradius/v9/internal/app"
+	"github.com/talkincode/toughradius/v9/internal/billing"
+	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/portal"
+	"github.com/talkincode/toughradius/v9/internal/portalweb"
+	"github.com/talkincode/toughradius/v9/internal/webserver"
+	"github.com/talkincode/toughradius/v9/pkg/common"
+)
+
+// The hosted Portal Web page is served by ToughRADIUS; the NAS only redirects
+// the browser to /portal and executes the Portal V2 / RADIUS exchange. These
+// endpoints are intentionally outside the management JWT group, but every
+// call is protected by either a short-lived NAS redirect binding token or a
+// signed subscriber session token issued after a successful NAS auth.
+
+var (
+	portalWebManager *portalweb.Manager
+	portalWebLimiter = portalweb.NewRateLimiter(60, time.Minute)
+)
+
+func initPortalWeb(appCtx app.AppContext) {
+	cfg := appCtx.Config()
+	portalWebManager = portalweb.NewManager(cfg.Web.Secret, time.Duration(cfg.Portal.WebSessionHours)*time.Hour)
+}
+
+func portalWeb() *portalweb.Manager {
+	if portalWebManager == nil {
+		portalWebManager = portalweb.NewManager("portal-web-default", 12*time.Hour)
+	}
+	return portalWebManager
+}
+
+func portalWebAllow(c echo.Context, action string) bool {
+	ip, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
+	if err != nil {
+		ip = c.RealIP()
+	}
+	return portalWebLimiter.Allow(ip + ":" + action)
+}
+
+func portalWebRateLimited(c echo.Context) error {
+	return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试", nil)
+}
+
+func portalWebAudit(c echo.Context, username, action, description string) {
+	db := GetDB(c)
+	if db == nil {
+		return
+	}
+	_ = db.Create(&domain.SysOprLog{
+		ID: common.UUIDint64(), OprName: "portal_web:" + username, OprIp: c.RealIP(),
+		OptAction: action, OptDesc: description, OptTime: time.Now().UTC(),
+	}).Error
+}
+
+// resolvePortalWebNAS accepts a NAS address from the redirect URL only when it
+// is registered with the Portal protocol server. A single registered device
+// can be used implicitly, which keeps the NAS URL template simple.
+func resolvePortalWebNAS(c echo.Context, addr string) (string, error) {
+	svc := portal.GetActiveService()
+	if svc == nil {
+		return "", errors.New("Portal 协议服务未启用")
+	}
+	if addr != "" {
+		if _, err := svc.Server.ResolveNAS(addr); err == nil {
+			return addr, nil
+		}
+	}
+	var items []domain.PortalNas
+	if err := GetDB(c).Where("status = ?", "enabled").Find(&items).Error; err != nil {
+		return "", err
+	}
+	if len(items) == 1 {
+		return items[0].Addr, nil
+	}
+	return "", errors.New("重定向 URL 中的 NAS 未注册，或存在多个 Portal NAS 需明确指定 nasip 参数")
+}
+
+// PortalWebBootstrap signs the redirect context observed by the server. The
+// browser receives this token and must echo it on login so it cannot change
+// the NAS address or client IP between page load and authentication.
+func PortalWebBootstrap(c echo.Context) error {
+	if !portalWebAllow(c, "bootstrap") {
+		return portalWebRateLimited(c)
+	}
+	if portal.GetActiveService() == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil)
+	}
+	cfg := GetAppContext(c).Config()
+	params, err := portalweb.ParseRedirect(c.QueryParams(), c.Request().RemoteAddr, cfg.Portal.TrustClientIPHint)
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REDIRECT", err.Error(), nil)
+	}
+	nasAddr, err := resolvePortalWebNAS(c, params.NASAddr)
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "NAS_NOT_FOUND", err.Error(), nil)
+	}
+	token, err := portalWeb().IssueBinding(portalweb.Binding{
+		UserIP: params.UserIP, NASAddr: nasAddr, MAC: params.MAC,
+		SSID: params.SSID, ReturnURL: params.ReturnURL,
+	})
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法生成接入绑定令牌", nil)
+	}
+	return ok(c, map[string]interface{}{
+		"user_ip": params.UserIP, "nas_addr": nasAddr, "mac": params.MAC,
+		"ssid": params.SSID, "return_url": params.ReturnURL,
+		"binding_token": token, "expires_in": 600,
+		"payment_enabled": cfg.Payment.Enabled,
+	})
+}
+
+// PortalWebLogin drives Challenge → Auth against the NAS and reports the
+// final NAS decision. A successful attempt issues a signed self-service
+// bearer token; a rejected attempt returns authenticated=false without one.
+func PortalWebLogin(c echo.Context) error {
+	if !portalWebAllow(c, "login") {
+		return portalWebRateLimited(c)
+	}
+	svc := portal.GetActiveService()
+	if svc == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil)
+	}
+	var payload struct {
+		Username     string `json:"username" validate:"required,min=1,max=128"`
+		Password     string `json:"password" validate:"required,min=1,max=128"`
+		BindingToken string `json:"binding_token" validate:"required"`
+		AuthMode     string `json:"auth_mode" validate:"omitempty,oneof=chap pap"`
+	}
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
+	binding, err := portalWeb().VerifyBinding(payload.BindingToken)
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_BINDING", "接入绑定已失效，请刷新页面", nil)
+	}
+	cfg := GetAppContext(c).Config()
+	if !cfg.Portal.TrustClientIPHint {
+		clientIP, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
+		if err != nil || clientIP != binding.UserIP {
+			return fail(c, http.StatusForbidden, "CLIENT_IP_MISMATCH", "终端 IP 与登录页绑定不一致", nil)
+		}
+	}
+
+	challenge, err := svc.Challenge(portal.ChallengeRequest{
+		NASAddr: binding.NASAddr, Username: payload.Username,
+		UserIP: binding.UserIP, MAC: binding.MAC,
+	})
+	if err != nil {
+		return fail(c, http.StatusBadGateway, "PORTAL_CHALLENGE_FAILED", "接入设备挑战失败："+err.Error(), nil)
+	}
+	result, err := svc.Authenticate(portal.AuthRequest{
+		NASAddr: binding.NASAddr, Username: payload.Username, Password: payload.Password,
+		UserIP: binding.UserIP, MAC: binding.MAC, AuthMode: payload.AuthMode,
+		Ticket: challenge.Ticket,
+	})
+	if err != nil {
+		return fail(c, http.StatusBadGateway, "PORTAL_AUTH_FAILED", "接入设备认证失败："+err.Error(), nil)
+	}
+	if !result.Authenticated {
+		portalWebAudit(c, payload.Username, "portal_web:login", "status=rejected err_code="+strconv.Itoa(int(result.ErrCode)))
+		return ok(c, map[string]interface{}{
+			"authenticated": false, "message": result.Message,
+			"nas_info": result.NASInfo, "err_code": result.ErrCode,
+		})
+	}
+
+	token, err := portalWeb().IssueSession(payload.Username, binding.UserIP, binding.NASAddr, binding.MAC)
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法生成会话令牌", nil)
+	}
+	portalWebAudit(c, payload.Username, "portal_web:login", "status=accepted nas="+binding.NASAddr+" ip="+binding.UserIP)
+	return ok(c, map[string]interface{}{
+		"authenticated": true,
+		"token":         token,
+		"expires_in":    int(portalWeb().SessionTTL().Seconds()),
+		"username":      payload.Username,
+		"message":       result.Message,
+		"account":       portalAccountSummary(c, payload.Username),
+	})
+}
+
+func requirePortalWebSession(c echo.Context) (*portalweb.Session, string, error) {
+	header := c.Request().Header.Get(echo.HeaderAuthorization)
+	if !strings.HasPrefix(header, "Bearer ") {
+		return nil, "", errors.New("缺少自助服务会话令牌")
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	session, err := portalWeb().VerifySession(token)
+	if err != nil {
+		return nil, "", err
+	}
+	if !GetAppContext(c).Config().Portal.TrustClientIPHint {
+		clientIP, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
+		if err != nil || clientIP != session.UserIP {
+			return nil, "", errors.New("会话与终端 IP 不匹配")
+		}
+	}
+	return session, token, nil
+}
+
+func portalSessionError(c echo.Context, err error) error {
+	return fail(c, http.StatusUnauthorized, "PORTAL_SESSION_REQUIRED", err.Error(), nil)
+}
+
+func portalAccountSummary(c echo.Context, username string) map[string]interface{} {
+	account, err := billingEngine(c).GetAccount(c.Request().Context(), username)
+	if errors.Is(err, billing.ErrNotFound) || account == nil {
+		return map[string]interface{}{
+			"status": "unbound", "cash_fen": "0", "time_seconds": "0",
+			"gift_time_seconds": "0", "bytes_quota": "0", "gift_bytes": "0",
+		}
+	}
+	if err != nil {
+		return map[string]interface{}{"status": "error"}
+	}
+	return map[string]interface{}{
+		"status": account.Status, "cash_fen": account.CashFen,
+		"time_seconds": account.TimeSeconds, "gift_time_seconds": account.GiftTimeSeconds,
+		"bytes_quota": account.BytesQuota, "gift_bytes": account.GiftBytes,
+		"expire_at": account.ExpireAt,
+	}
+}
+
+// PortalWebSession combines the Portal protocol session, RADIUS online rows
+// and billing account summary for the authenticated subscriber.
+func PortalWebSession(c echo.Context) error {
+	if !portalWebAllow(c, "session") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	var online []domain.RadiusOnline
+	if err := GetDB(c).Where("username = ?", session.Username).Order("id DESC").Limit(10).Find(&online).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询在线会话失败", nil)
+	}
+	portalState := map[string]interface{}{"online": false}
+	if svc := portal.GetActiveService(); svc != nil {
+		if state, found := svc.SessionStatus(session.UserIP); found {
+			portalState = map[string]interface{}{
+				"online": true, "username": state.Username, "serial": state.SerialNo,
+				"user_ip": state.UserIP.String(), "updated_at": state.UpdatedAt,
+			}
+		}
+	}
+	if portalState["online"] == false && len(online) > 0 {
+		portalState["online"] = true
+	}
+	return ok(c, map[string]interface{}{
+		"username": session.Username,
+		"session":  portalState,
+		"account":  portalAccountSummary(c, session.Username),
+		"online_sessions": online,
+	})
+}
+
+// PortalWebLogout sends REQ_LOGOUT to the NAS and revokes the bearer token.
+func PortalWebLogout(c echo.Context) error {
+	if !portalWebAllow(c, "logout") {
+		return portalWebRateLimited(c)
+	}
+	session, token, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	svc := portal.GetActiveService()
+	if svc == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil)
+	}
+	if err := svc.Logout(portal.LogoutRequest{NASAddr: session.NASAddr, UserIP: session.UserIP}); err != nil {
+		return fail(c, http.StatusBadGateway, "PORTAL_LOGOUT_FAILED", "下线通知失败："+err.Error(), nil)
+	}
+	portalWeb().Revoke(token)
+	portalWebAudit(c, session.Username, "portal_web:logout", "ip="+session.UserIP)
+	return ok(c, map[string]interface{}{"message": "已下线"})
+}
+
+// PortalWebAccount returns only the calling subscriber's billing account.
+func PortalWebAccount(c echo.Context) error {
+	if !portalWebAllow(c, "account") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	return ok(c, portalAccountSummary(c, session.Username))
+}
+
+// PortalWebUsage returns recent asset flows and bills for the calling account
+// only. Account IDs are resolved from the bearer token, never from the request.
+func PortalWebUsage(c echo.Context) error {
+	if !portalWebAllow(c, "usage") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	var account domain.BillingAccount
+	if err := GetDB(c).Where("username = ?", session.Username).First(&account).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}})
+		}
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询账户失败", nil)
+	}
+	var flows []domain.BillingAssetFlow
+	if err := GetDB(c).Where("account_id = ?", account.ID).Order("id DESC").Limit(20).Find(&flows).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询流水失败", nil)
+	}
+	var charges []domain.BillingCharge
+	if err := GetDB(c).Where("account_id = ?", account.ID).Order("id DESC").Limit(20).Find(&charges).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询账单失败", nil)
+	}
+	return ok(c, map[string]interface{}{"flows": flows, "charges": charges})
+}
+
+// PortalWebPlans lists only enabled plans; pricing rules are not exposed.
+func PortalWebPlans(c echo.Context) error {
+	if !portalWebAllow(c, "plans") {
+		return portalWebRateLimited(c)
+	}
+	if _, _, err := requirePortalWebSession(c); err != nil {
+		return portalSessionError(c, err)
+	}
+	var plans []domain.BillingPlan
+	if err := GetDB(c).Where("status = ?", "enabled").Order("id DESC").Limit(50).Find(&plans).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询套餐失败", nil)
+	}
+	return ok(c, map[string]interface{}{"plans": plans})
+}
+
+// PortalWebOrder creates a pending recharge order using the plan's own price.
+// The client cannot choose an account or an arbitrary amount.
+func PortalWebOrder(c echo.Context) error {
+	if !portalWebAllow(c, "order") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	cfg := GetAppContext(c).Config()
+	if !cfg.Payment.Enabled || cfg.Payment.DefaultChannel == "" {
+		return fail(c, http.StatusServiceUnavailable, "PAYMENT_DISABLED", "支付渠道尚未配置，无法下单", nil)
+	}
+	var payload struct {
+		PlanID string `json:"plan_id" validate:"required"`
+	}
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
+	planID, err := strconv.ParseInt(payload.PlanID, 10, 64)
+	if err != nil || planID <= 0 {
+		return fail(c, http.StatusBadRequest, "INVALID_PLAN", "套餐编号无效", nil)
+	}
+	var plan domain.BillingPlan
+	if err := GetDB(c).Where("id = ? AND status = ?", planID, "enabled").First(&plan).Error; err != nil {
+		return fail(c, http.StatusNotFound, "PLAN_NOT_FOUND", "套餐不存在或已下架", nil)
+	}
+	account, err := billingEngine(c).GetAccount(c.Request().Context(), session.Username)
+	if err != nil {
+		return fail(c, http.StatusNotFound, "ACCOUNT_NOT_FOUND", "账务账户不存在", nil)
+	}
+	if plan.PriceFen <= 0 {
+		return fail(c, http.StatusBadRequest, "INVALID_PLAN", "套餐未配置价格", nil)
+	}
+	key := c.Request().Header.Get("Idempotency-Key")
+	if key == "" {
+		return fail(c, http.StatusBadRequest, "IDEMPOTENCY_REQUIRED", "缺少 Idempotency-Key", nil)
+	}
+	order, err := billingEngine(c).CreateOrder(c.Request().Context(), account.ID, plan.ID,
+		plan.PriceFen, cfg.Payment.DefaultChannel, key)
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "ORDER_FAILED", "订单创建失败："+err.Error(), nil)
+	}
+	portalWebAudit(c, session.Username, "portal_web:order", "order="+order.OrderNo+" plan="+strconv.FormatInt(plan.ID, 10))
+	return ok(c, map[string]interface{}{"order_no": order.OrderNo, "status": order.Status, "amount_fen": order.AmountFen})
+}
+
+// PortalWebCard redeems a prepaid card into the calling subscriber's account.
+func PortalWebCard(c echo.Context) error {
+	if !portalWebAllow(c, "card") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	if !GetAppContext(c).Config().Payment.Enabled {
+		return fail(c, http.StatusServiceUnavailable, "PAYMENT_DISABLED", "充值卡功能未启用", nil)
+	}
+	var payload struct {
+		CardNo string `json:"card_no" validate:"required,max=100"`
+		Code   string `json:"code" validate:"required,max=200"`
+	}
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
+	var account domain.BillingAccount
+	if err := GetDB(c).Where("username = ?", session.Username).First(&account).Error; err != nil {
+		return fail(c, http.StatusNotFound, "ACCOUNT_NOT_FOUND", "账务账户不存在", nil)
+	}
+	if err := billingEngine(c).RedeemCard(c.Request().Context(), payload.CardNo, payload.Code, account.ID); err != nil {
+		return fail(c, http.StatusBadRequest, "CARD_REDEEM_FAILED", "充值失败："+err.Error(), nil)
+	}
+	portalWebAudit(c, session.Username, "portal_web:card", "card="+payload.CardNo)
+	return ok(c, map[string]interface{}{"message": "充值成功"})
+}
+
+// PortalWebPassword changes the subscriber's RADIUS password after checking
+// the current one. The RADIUS pipeline still uses legacy plaintext passwords,
+// so the value is written as-is to remain compatible with Access-Request.
+func PortalWebPassword(c echo.Context) error {
+	if !portalWebAllow(c, "password") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	var payload struct {
+		CurrentPassword string `json:"current_password" validate:"required"`
+		NewPassword     string `json:"new_password" validate:"required,min=6,max=128"`
+	}
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
+	var user domain.RadiusUser
+	if err := GetDB(c).Where("username = ?", session.Username).First(&user).Error; err != nil {
+		return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在", nil)
+	}
+	if user.Password != payload.CurrentPassword {
+		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
+	}
+	res := GetDB(c).Model(&domain.RadiusUser{}).Where("id = ?", user.ID).
+		Updates(map[string]interface{}{"password": payload.NewPassword, "updated_at": time.Now().UTC()})
+	if res.Error != nil || res.RowsAffected == 0 {
+		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
+	}
+	portalWebAudit(c, session.Username, "portal_web:password", "status=changed")
+	return ok(c, map[string]interface{}{"message": "密码已修改"})
+}
+
+func registerPortalWebRoutes() {
+	webserver.ApiGET("/portal/web/bootstrap", PortalWebBootstrap)
+	webserver.ApiPOST("/portal/web/login", PortalWebLogin)
+	webserver.ApiGET("/portal/web/session", PortalWebSession)
+	webserver.ApiPOST("/portal/web/logout", PortalWebLogout)
+	webserver.ApiGET("/portal/web/account", PortalWebAccount)
+	webserver.ApiGET("/portal/web/usage", PortalWebUsage)
+	webserver.ApiGET("/portal/web/plans", PortalWebPlans)
+	webserver.ApiPOST("/portal/web/orders", PortalWebOrder)
+	webserver.ApiPOST("/portal/web/card", PortalWebCard)
+	webserver.ApiPOST("/portal/web/password", PortalWebPassword)
+}
+

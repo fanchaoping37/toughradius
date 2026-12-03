@@ -418,18 +418,22 @@ ToughRADIUS 现状：
 
 完整报文算法、启用配置与 API 见 `docs/portal-v2-integration.md`；本节只固化边界与易错点。
 
-- **链路**：终端 → NAS（引流 + Portal Web 登录页 URL 配置）→ Portal V2（本项目 50100 与 NAS 2000）→
-  NAS → RADIUS 1812 → ToughRADIUS。RADIUS Access-Request **由 NAS 发出**，本模块不代发。
+- **链路**：终端 → NAS（302 到本项目 `/portal`）→ 托管登录页 → Portal V2（本项目 50100 ↔ NAS 2000）→
+  NAS → RADIUS 1812 → ToughRADIUS → NAS ACK_AUTH → 登录页显示最终成功 / 失败。
+  RADIUS Access-Request **由 NAS 发出**，本模块不代发；登录页不自行放行网络。
 - **端口方向（澄清 5）**：本项目 Portal Server 监听 UDP 50100 收 NAS 的 ACK/NTF；
   REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / ACK **发往 NAS UDP 2000**（`portal.nas_port=2000`、`portal_nas.port=2000`）。
 - **报文**：V2 32 字节头、全大端；请求验证字 `MD5(包头(Auth 清零) || 属性 || Secret)`，
   响应验证字 `MD5(包头(Auth 替换为请求 Auth) || 属性 || Secret)`；
   CHAP 密码 `MD5(ReqID 低 8 位 || 密码 || 16 字节 Challenge)` 放属性 0x04。
 - **状态机**：Challenge / Auth / Logout / Info / 心跳、SerialNo 会话状态机、ACK 匹配、重传、NTF_LOGOUT；
-  `auth_ticket` 绑定用户名 / IP / MAC / Challenge，2 分钟一次性消费；HTTP bridge 供外部登录页调用。
-- **边界**：不托管登录页、不做 HTTP 302 / 用户引流、不做短信/微信/券码开户。
-  DHCP/DHCPv6 Option（含 Portal URL）、DNS 重定向、Captive 302 由 **NAS 给用户推送**，
-  **Portal Web 登录页 URL 在 NAS 上配置**（澄清 6，架构基线 11.1）。
+  `auth_ticket` 绑定用户名 / IP / MAC / Challenge，2 分钟一次性消费；HTTP bridge 供托管登录页与小程序调用。
+- **托管登录页与自助服务（2026-12-03 商业化边界更新）**：本项目在 `/portal` 托管账号密码登录页，
+  NAS 只配置该 URL 并推送用户浏览器；签名 `binding_token` 固定重定向参数中的终端 IP 与 NAS，
+  `auth_ticket` 防重放，认证成功后签发自助服务令牌。自助服务仅暴露令牌绑定账号的状态、账单、套餐、
+  充值卡与改密；不做短信/微信/券码开户，也不做 HTTP 302 / 用户引流。
+- **边界澄清**：DHCP/DHCPv6 Option（含 Portal URL）、DNS 重定向、Captive 302 仍由 **NAS 给用户推送**；
+  **Portal Web 登录页 URL 在 NAS 上配置，但页面由本项目托管**（原“本项目不托管登录页”口径已废止）。
 - **未验证 / 未实现**：V3（48 字节头 / SHA256）、H3C iMC 私有方言、MAC-Trigger Type 48/52 业务闭环、
   真实设备抓包复核（Portal 逐字节格式无厂商公开权威全文，重点复核 NAS 侧 2000 端口方向）、
   多实例会话状态共享（当前仅进程内存）。

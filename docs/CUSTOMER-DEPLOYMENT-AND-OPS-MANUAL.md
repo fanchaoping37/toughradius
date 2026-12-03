@@ -46,14 +46,15 @@
   Secret 托管与轮换、操作审计、租户与 Schema 迁移状态。
 - **管理后台**：React Admin 单页应用，31 个资源页，五组业务菜单 + 仪表盘；中英文切换、明暗主题。
 - **北向开放 API**：AppKey + HMAC-SHA256 签名、Nonce 防重放、QPS 限流、幂等键、审计。
+- **用户 Portal Web**：本系统托管 `/portal` 账号密码登录页与自助服务；NAS 只配置该 URL 并执行 Portal V2 / RADIUS 交互，最终成功或失败以 NAS ACK_AUTH 为准。
 
 ### 1.2 本系统不负责什么（请勿按"已交付"验收）
 
 | 边界 | 说明 |
 |---|---|
 | PPPoE 拨号 | 代拨聚合网关是**外部独立系统**。本系统只通过 RADIUS/CoA 与其对接，不实现 PADI/PADO/PADR/PADS、LCP/IPCP 或内核转发。 |
-| 接入网引流 | DHCP/DHCPv6 地址推送、Option 160/243、DNS 重定向、Captive 302、Portal 登录页 URL 由 **NAS** 配置与推送。仓库内相关模块默认关闭，仅为边界外参考实现。 |
-| Portal V3 / H3C / MAC-Trigger | 当前仅 Portal V2 协议侧（监听 UDP 50100，报文发往 NAS UDP 2000）与 `auth_ticket` 流程。新 Profile 必须按 [`PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md) 第 5.4 节证据门槛启用，不得以"端口相同/名字相同"推断兼容。 |
+| 接入网引流 | DHCP/DHCPv6 地址推送、Option 160/243、DNS 重定向、Captive 302 由 **NAS** 配置与推送。仓库内相关模块默认关闭，仅为边界外参考实现。**Portal 登录页 URL 在 NAS 上配置，但页面由本系统托管在 `/portal`。** |
+| Portal V3 / H3C / MAC-Trigger | 当前仅 Portal V2 协议侧（监听 UDP 50100，报文发往 NAS UDP 2000）、托管登录页与 `auth_ticket` 流程。新 Profile 必须按 [`PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md) 第 5.4 节证据门槛启用，不得以"端口相同/名字相同"推断兼容。 |
 | EAP-SIM / AKA / FAST / TEAP / OTP | 需外部 AuC/OTP 服务，保持边界外；不得视为已交付。新部署建议优先 EAP-TLS。 |
 | 多租户数据面强制隔离 | 已完成 `sys_tenant`、`tenant_id` 字段与 `TenantScope` helper，但**全部查询点强制 scope 尚未接入验收**。生产请以单租户部署为主，多租户作为后续验收项。 |
 | 生产就绪结论 | 真实设备/商户/运营商互通、压力测试、HA/灾备、安装升级回滚演练、正式等保测评均待客户验收。 |
@@ -71,7 +72,7 @@ Accounting-Stop；Disconnect-ACK 不代表 Portal 会话或运营商链路全部
 
 | 端口 | 协议 | 用途 | 默认 | 配置/说明 |
 |---|---|---|---|---|
-| 1816 | TCP | 管理界面 + 管理 REST API | 开启 | `web.port`；根路径 `/` 重定向到 `/admin` |
+| 1816 | TCP | 管理界面 + 管理 REST API + 用户 Portal 页面 | 开启 | `web.port`；`/` 重定向到 `/admin`，`/portal` 为用户登录页 |
 | 1817 | TCP | 内置 HTTPS 管理监听 | 开启 | `web.tls_enabled` / `web.tls_port`；证书加载失败只记日志，不影响 1816 |
 | 1812 | UDP | RADIUS Authentication | 开启 | `radiusd.auth_port` |
 | 1813 | UDP | RADIUS Accounting | 开启 | `radiusd.acct_port`；支付回调也经 1816 的 API，与此无关 |
@@ -306,6 +307,11 @@ TOUGHRADIUS_ANALYTICS_ENABLED=false
 TOUGHRADIUS_RADIUS_PROXY_ENABLED=false
 TOUGHRADIUS_RADIUS_DYNAUTH_ENABLED=false
 TOUGHRADIUS_PORTAL_ENABLED=false
+# 用户 Portal Web（NAS 配置 /portal URL；页面由本系统托管）
+TOUGHRADIUS_PORTAL_BIND_PORT=50100
+TOUGHRADIUS_PORTAL_NAS_PORT=2000
+TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS=12
+TOUGHRADIUS_PORTAL_WEB_TRUST_CLIENT_IP_HINT=false
 ```
 
 完整变量清单见仓库根目录 `.env.example`；详细分组说明见附录 A。
@@ -414,13 +420,36 @@ curl -s http://127.0.0.1:1816/metrics | head
 `radtest` 使用默认密钥 `testing123`、默认用户 `test1`，生产验证请显式覆盖全部参数。
 在 **在线会话** 与 **计费记录** 页面确认会话与话单落库。
 
-### 6.4 首次开通核对清单
+### 6.4 用户 Portal Web 登录页自检
+
+托管登录页位于 `http(s)://<服务器>:1816|1817/portal`。NAS 上需把该 URL 配置给未认证用户，
+并按设备 URL template 附加参数（参数别名见 [`portal-v2-integration.md`](./portal-v2-integration.md)）：
+
+```text
+http://<服务器>:1816/portal?nasip=<NAS-IP>&wlanuserip=<终端-IP>&usermac=<MAC>&ssid=<SSID>&url=<原始URL>
+```
+
+自检步骤：
+
+1. 在 **网络 → Portal NAS** 登记设备（IP、UDP 2000 端口、`secret://PORTAL_NAS/<ref>`）；
+2. 设置 `portal.enabled=true`、`portal.bind_port=50100`、`portal.nas_port=2000`；
+3. 设备侧把 Portal Server 指向本机 50100、RADIUS 认证服务器指向 1812；
+4. 浏览器直接打开上面的 `/portal?...` URL，应显示终端 IP 与 NAS 地址；
+5. 输入 RADIUS 用户账号密码，页面显示 NAS ACK_AUTH 的最终成功 / 失败；
+6. 成功后进入自助服务：在线状态、账单用量、套餐与充值卡、修改密码。
+
+终端 IP 默认取浏览器 TCP 源地址并与 URL 参数校验；NAT / 反向代理场景才设置
+`TOUGHRADIUS_PORTAL_WEB_TRUST_CLIENT_IP_HINT=true`，自助服务令牌有效期由
+`TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS` 控制（默认 12 小时）。
+
+### 6.5 首次开通核对清单
 
 - [ ] 端口可达且防火墙仅放通可信 NAS/管理网段；
 - [ ] 探针四项正常，管理界面可登录且口令已修改；
 - [ ] 节点、NAS、计费策略、RADIUS 用户已建立；
 - [ ] `radtest flow` 产生 Access-Accept、Start/Stop 与话单；
 - [ ] 在线会话可执行 CoA/Disconnect（真实 NAS 联调时验证 ACK/NAK 语义）；
+- [ ] 如启用 Portal：Portal NAS 已登记、`/portal?...` 可打开、账号密码登录能收到 NAS 最终 ACK_AUTH；
 - [ ] 托管密钥、License、Webhook、开放 API、支付按实际启用项逐项验证。
 
 ---
@@ -764,6 +793,7 @@ systemctl start toughradius
 | Secret 生命周期 | 系统 → Secret 管理 → 审计抽屉 |
 | 配置版本历史 | 系统 → 配置发布（append-only 版本号） |
 | Webhook 投递账本 | 运营 → Webhook 投递 |
+| 用户 Portal 登录 / 下线 / 下单 / 改密 | 操作日志中 `opr_name = portal_web:<账号>` |
 
 ---
 
@@ -794,6 +824,10 @@ systemctl start toughradius
 | Access-Reject 且原因未知 | 用户过期/停用、策略并发限制、EAP 未配置证书 | 在用户/策略页核对；证书型 EAP 检查 `EapTlsServerCert` |
 | CoA/Disconnect 返回 NAK 或 503 | NAS CoA 端口错误、Secret 不一致、属性不在白名单 | 核对 NAS 的 CoA 端口/密钥与厂商 VSA；审计页看终局状态 |
 | CoA 任务一直 `sending` | 进程异常退出、租约未释放 | 重启后由租约 CAS 与托管密钥解析重投；必要时页面重试 |
+| `/portal` 显示“终端 IP 与请求地址不一致” | NAS URL 携带的 `wlanuserip` 与浏览器源 IP 不同（NAT/反代） | 确认是否真的需要 `TOUGHRADIUS_PORTAL_WEB_TRUST_CLIENT_IP_HINT=true`，开启后由 URL 参数决定终端 IP |
+| `/portal` 提示 NAS 未注册 | 重定向 URL 中 `nasip/wlanacip` 与 `portal_nas.addr` 不一致或未登记 | 在“网络 → Portal NAS”登记设备；多设备时必须显式传 NAS 参数 |
+| Portal 登录显示 `PORTAL_CHALLENGE_FAILED` / `PORTAL_AUTH_FAILED` | UDP 50100 不可达、NAS 2000 端口/密钥错误、报文格式与设备 Profile 不符 | 核对设备 Portal Server 指向与共享密钥；抓包复核 V2 32 字节头；不要套用 V3/H3C 参数 |
+| 自助服务 401 | 自助令牌过期、被下线撤销、终端 IP 变更 | 重新登录；确认 `TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS` 与多实例 sticky 路由 |
 | Webhook 一直 `failed`/`dead` | 接收端非 2xx、验签失败、网络不可达 | 用探针事件复现；按原始 body 验签；查看投递账本 `last_error` |
 | 支付回调 401 | 渠道签名/金额不匹配、时间窗或证书配置错误 | 核对渠道凭证与回调原文；不得跳过验签 |
 | License `invalid` | 验签密钥与签发密钥不一致、过期、撤销、节点数超限 | 核对 `TOUGHRADIUS_LICENSE_KEY` 与 payload；重新安装有效 License |
@@ -819,6 +853,7 @@ systemctl start toughradius
 | `TOUGHRADIUS_RADIUS_PROXY_ENABLED` / `_TIMEOUT` / `_RETRY` | 上游代理 |
 | `TOUGHRADIUS_RADIUS_DYNAUTH_ENABLED` / `_PORT` | DAS 入站 |
 | `TOUGHRADIUS_PORTAL_ENABLED` / `_BIND_PORT` / `_NAS_PORT` / `_SESSION_TTL` | Portal V2 |
+| `TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS` / `_TRUST_CLIENT_IP_HINT` | 用户 Portal 自助令牌有效期 / NAT 终端 IP 取值 |
 | `TOUGHRADIUS_SECRET_MASTER_KEYS` / `_MASTER_KEY` / `TOUGHRADIUS_REQUIRE_MANAGED_SECRETS` | 托管密钥 |
 | `TOUGHRADIUS_LICENSE_KEY` / `_LICENSE_SIGNING_KEY` / `TOUGHRADIUS_LICENSE_REQUIRED` | License |
 | `TOUGHRADIUS_OPENAPI_ENABLED` / `_CREDENTIALS` / `_QPS` / `_NONCE_TTL` / `_IDEMPOTENCY_TTL` | 开放 API |

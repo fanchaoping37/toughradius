@@ -9,7 +9,7 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-//go:embed dist/*
+//go:embed dist/* portal/*
 var distFS embed.FS
 
 func getSubFS(path string) (http.FileSystem, error) {
@@ -28,6 +28,13 @@ func GetFileSystem() (http.FileSystem, error) {
 // GetAdminFileSystem returns the dist/admin directory
 func GetAdminFileSystem() (http.FileSystem, error) {
 	return getSubFS("dist/admin")
+}
+
+// GetPortalFileSystem returns the hosted subscriber Portal page assets. The
+// NAS is configured with the /portal URL; it only redirects the browser and
+// never hosts the page itself.
+func GetPortalFileSystem() (http.FileSystem, error) {
+	return getSubFS("portal")
 }
 
 // RegisterStaticRoutes registers static file routes

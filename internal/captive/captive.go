@@ -177,7 +177,11 @@ func (h *Handler) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		path := r.URL.Path
+		// The hosted subscriber Portal page (/portal) is always reachable: it
+		// is the URL configured on the NAS and must not be redirected by the
+		// optional captive redirector.
 		if path == "/health" || path == h.cfg.LoginPath || path == "/favicon.ico" ||
+			path == "/portal" || strings.HasPrefix(path, "/portal/") ||
 			strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/static/") {
 			next.ServeHTTP(w, r)
 			return

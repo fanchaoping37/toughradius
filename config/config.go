@@ -178,6 +178,7 @@ type RadiusdConfig struct {
 //   - TOUGHRADIUS_PORTAL_ENABLED
 //   - TOUGHRADIUS_PORTAL_BIND_HOST / _BIND_PORT / _NAS_PORT
 //   - TOUGHRADIUS_PORTAL_TIMEOUT / _RETRY / _SESSION_TTL
+//   - TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS / _TRUST_CLIENT_IP_HINT
 type PortalConfig struct {
 	Enabled    bool   `yaml:"enabled" json:"enabled"`
 	BindHost   string `yaml:"bind_host" json:"bind_host"`
@@ -186,6 +187,13 @@ type PortalConfig struct {
 	Timeout    int    `yaml:"timeout" json:"timeout"`         // seconds, default 5
 	Retry      int    `yaml:"retry" json:"retry"`             // retransmissions, default 2
 	SessionTTL int    `yaml:"session_ttl" json:"session_ttl"` // seconds, default 600
+
+	// The hosted subscriber login page is served at /portal and is the URL
+	// configured on the NAS. WebSessionHours bounds the signed self-service
+	// bearer token. TrustClientIPHint is opt-in for NAT / reverse-proxy
+	// deployments where the redirect parameter is the authoritative client IP.
+	WebSessionHours   int  `yaml:"web_session_hours" json:"web_session_hours"`
+	TrustClientIPHint bool `yaml:"trust_client_ip_hint" json:"trust_client_ip_hint"`
 }
 
 // CaptiveConfig configures HTTP 302 redirection and the built-in login page.
@@ -680,16 +688,18 @@ var DefaultAppConfig = &AppConfig{
 		Debug:          true,
 	},
 	Portal: PortalConfig{
-		Enabled:    false,
-		BindHost:   "0.0.0.0",
-		BindPort:   50100,
-		NASPort:    2000,
-		Timeout:    5,
-		Retry:      2,
-		SessionTTL: 600,
+		Enabled:           false,
+		BindHost:          "0.0.0.0",
+		BindPort:          50100,
+		NASPort:           2000,
+		Timeout:           5,
+		Retry:             2,
+		SessionTTL:        600,
+		WebSessionHours:   12,
+		TrustClientIPHint: false,
 	},
 	Captive: CaptiveConfig{
-		Enabled: false, BindAddr: ":80", LoginPath: "/portal/login", AuthorizedTTL: 86400,
+		Enabled: false, BindAddr: ":80", LoginPath: "/captive/login", AuthorizedTTL: 86400,
 	},
 	DHCP:        DHCPConfig{Enabled: false, BindAddr: ":67", Lease: 3600},
 	DNSRedirect: DNSRedirectConfig{Enabled: false, BindAddr: ":53", TTL: 0},
@@ -822,6 +832,8 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvIntValue("TOUGHRADIUS_PORTAL_TIMEOUT", &cfg.Portal.Timeout)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_RETRY", &cfg.Portal.Retry)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_SESSION_TTL", &cfg.Portal.SessionTTL)
+	setEnvIntValue("TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS", &cfg.Portal.WebSessionHours)
+	setEnvBoolValue("TOUGHRADIUS_PORTAL_WEB_TRUST_CLIENT_IP_HINT", &cfg.Portal.TrustClientIPHint)
 
 	setEnvBoolValue("TOUGHRADIUS_CAPTIVE_ENABLED", &cfg.Captive.Enabled)
 	setEnvValue("TOUGHRADIUS_CAPTIVE_BIND_ADDR", &cfg.Captive.BindAddr)
