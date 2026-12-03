@@ -60,7 +60,7 @@ RADIUS 认证/计费服务器指向本项目 1812 / 1813。
 
 本节以用户提供的真实 Portal 报文解码结果为当前实现依据；尚未取得完整原始十六进制报文与设备型号/软件版本，因此不推断未提供的 TLV 数值或厂商扩展。
 
-- NAS → Portal UDP 50100：`REQ_MACBINDING_INFO`（Type **48 / 0x30**）。本次原始十六进制确认固定头为 16 字节：Version(1)、Type(1)、AuthType(1)、Reserved(1)、SerialNo(2)、ReqID(2)、UserIP(4)、UserPort(2)、ErrCode(1)、AttrNum(1)，TLV 从偏移 `0x10` 开始；报文开头为 `01 30`，不含 `00 00` 前缀。
+- NAS → Portal UDP 50100：`REQ_MACBINDING_INFO`（Type **48 / 0x30**）。本次原始十六进制确认固定头为 16 字节：Version(1)、Type(1)、Pap/Chap(1)、Reserved(1)、SerialNo(2)、ReqID(2)、UserIP(4)、UserPort(2)、ErrCode(1)、AttrNum(1)，TLV 从偏移 `0x10` 开始；报文开头为 `01 30`，不含 `00 00` 前缀。
 - 本次 Type 48 的 TLV 数值已确认：`0x0b` / 长度 8 为六字节二进制终端 MAC；`0x0a` / 长度 6 为四字节二进制 BAS-IP；`0x30` / 长度 12 为 NAS-ID 字符串。示例 MAC 为 `7C:67:A2:C2:8C:AB`，BAS-IP 为 `172.10.3.25`，NAS-ID 为 `SX-QZY-bas`。
 - Portal → NAS UDP 2000：`ACK_MACBINDING_INFO`（Type **49 / 0x31**）。**ErrCode=0 表示查询成功；ErrCode=1 表示查询失败或没有有效绑定。无论命中与否都必须返回 Type 49**，不能用“不回复”表示未绑定。
 - MAC 查询只读取 RADIUS 用户数据中的 MAC 绑定字段 `radius_user.mac_addr`，并要求 `bind_mac > 0`，与 RADIUS MAC/VLAN 绑定策略共用同一份权威数据；不以独立 `portal_mac_binding` 表作为认证依据。Portal 查询与 RADIUS MacBindChecker 共用 MAC 规范化。
@@ -189,7 +189,7 @@ POST /api/v1/portal-nases
 
 ## 8. 报文与算法
 
-- 现有 Portal Challenge/Auth 登录流程使用 32 字节头，全大端；Type 48/49 MAC 绑定查询使用抓包确认的 16 字节 Version=1 固定头，TLV 从偏移 16 开始。**Portal 协议没有独立 MD5 Authenticator 字段，也没有整包 MD5/MD5-Secret 校验流程**；不得在 Portal 头部插入 Authenticator、计算 Portal 请求/响应摘要或复用 RADIUS 的校验逻辑。
+- 普通 Portal V2 Challenge/Auth/Logout 等报文使用 16 字节固定头，全大端：`Ver(1) | Type(1) | Pap/Chap(1) | Rsv(1) | SerialNo(2) | ReqID(2) | UserIP(4) | UserPort(2) | ErrCode(1) | AttrNum(1)`，TLV 从偏移 16 开始。Type 48/49 MAC 绑定查询抓包也符合该 16 字节 Version=1 头。**Portal 协议没有独立 MD5 Authenticator 字段，也没有整包 MD5/MD5-Secret 校验流程**；不得在 Portal 头部插入 Authenticator、计算 Portal 请求/响应摘要或复用 RADIUS 的校验逻辑。
 - CHAP 密码 = `MD5(ReqID 低 8 位 || 密码 || 16 字节 Challenge)`，放在属性 0x04。
 - 消息类型：`0x01` REQ_CHALLENGE / `0x02` ACK_CHALLENGE / `0x03` REQ_AUTH /
   `0x04` ACK_AUTH / `0x05` REQ_LOGOUT / `0x06` ACK_LOGOUT / `0x07` AFF_ACK_AUTH /
@@ -200,8 +200,8 @@ POST /api/v1/portal-nases
 
 ## 9. 已知限制与验收边界
 
-- 暂不支持 V3（48 字节头；其字段与安全机制需单独依据设备资料确认，不预设 SHA256 验证字）、H3C iMC 私有方言、IPv6 用户属性 0xf1、USER_SYN 同步。
-- Type 48/49 MAC 绑定查询应按用户最新提供的 Type 48 原始十六进制实现 16 字节 Version=1 固定头与 TLV `0x0b/0x0a/0x30`；查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号，Type 49 ErrCode=0/1。Type 49 完整响应属性布局和真实设备放行行为仍需抓包验收；默认关闭。
+- 暂不支持 V3（字段布局与安全机制需单独依据设备资料确认，不预设 SHA256 验证字）、H3C iMC 私有方言、IPv6 用户属性 0xf1、USER_SYN 同步。
+- Type 48/49 协议格式已由用户抓包确认是 16 字节 Version=1 固定头与 TLV `0x0b/0x0a/0x30`；查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号，Type 49 ErrCode=0/1。**当前 `internal/portal/protocol.go` 仍保留旧 20 字节 Type 48/49 解析和 32 字节 Challenge/Auth + MD5 Authenticator 实现，尚未按本节修正，因此不能标记为协议实现完成**。Type 49 完整响应属性布局和真实设备放行行为仍需抓包验收；默认关闭。
 - NTF_LOGOUT / STATUS_NOTIFY 的应答 Type 与属性语义仍需设备抓包复核；Portal 不存在独立 MD5 Authenticator 或请求式/响应式整包验证字。
 - Portal 协议会话、自助服务令牌撤销表、MAC 绑定查询并发状态在进程内存，多实例需 sticky 路由或共享缓存。
 - RADIUS 用户密码当前是明文兼容字段，修改密码后仍以明文写回；密码哈希化需要同步改造 RADIUS 认证管线。
