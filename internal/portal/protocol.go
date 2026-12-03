@@ -40,10 +40,10 @@ const (
 	TypeNtfLogout         MessageType = 0x08 // NAS → Portal (forced logout)
 	TypeReqInfo           MessageType = 0x09 // Portal → NAS
 	TypeAckInfo           MessageType = 0x0a // NAS → Portal
-	TypeAckNtfLogout     MessageType = 0x0d // Portal → NAS, forced-logout notification ACK (H3C profile)
+	TypeAckNtfLogout     MessageType = 0x0d // Portal → NAS; H3C ACK name, Type ID from public dissector
 	TypeNtfHeartbeat            MessageType = 0x0e // Portal → NAS, heartbeat (capture decoder label: NTF_USER_HEARTBEA)
-	TypeNtfUserHeartbeatH3C     MessageType = 0x0f // H3C profile only; not present in supplied captures
-	TypeAckNtfUserHeartbeatH3C MessageType = 0x10 // H3C profile only; not present in supplied captures
+	TypeNtfUserHeartbeatH3C     MessageType = 0x0f // H3C name; Type ID from public dissector, not captured
+	TypeAckNtfUserHeartbeatH3C MessageType = 0x10 // H3C name; Type ID from public dissector, not captured
 	TypeNtfMacUserLogon         MessageType = 0x32 // NAS → Portal, observed MAC user logon notification (type 50)
 	TypeNtfMacUserLogout MessageType = 0x34 // NAS → Portal, observed MAC user logout notification (type 52)
 	TypeReqMacBindingInfo MessageType = 0x30 // NAS → Portal, MAC binding lookup (type 48)
