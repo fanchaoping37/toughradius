@@ -63,7 +63,7 @@
 | 生产就绪结论 | 真实设备/商户/运营商互通、压力测试、HA/灾备、安装升级回滚演练、正式等保测评均待客户验收。 |
 
 **业务事实边界（禁止替代）**：Portal 登录成功不能替代 RADIUS Access-Accept；
-MAC 查询应答（私有 MAC-Trigger Type 49 / Portal V2 标准 `ACK_MAC_QUERY 0x31`，两者同编号但不同协议族）
+MAC 查询应答（私有 MAC-Trigger Type 49 / Portal V2 标准 `ACK_MACBINDING_INFO 0x31`，两者同编号但不同协议族）
 都不能替代 Portal ACK_AUTH 或 Access-Accept；对账生成的 `STOP_MISSING` 标记不是真实
 Accounting-Stop；Disconnect-ACK 不代表 Portal 会话或运营商链路全部关闭。
 详见 [`PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md) 第 6 节。
@@ -82,7 +82,7 @@ Accounting-Stop；Disconnect-ACK 不代表 Portal 会话或运营商链路全部
 | 1813 | UDP | RADIUS Accounting | 开启 | `radiusd.acct_port`；支付回调也经 1816 的 API，与此无关 |
 | 2083 | TCP | RadSec（RADIUS over TLS） | 开启 | `radiusd.radsec_port` |
 | 3799 | UDP | CoA/Disconnect | 按需 | 出站发往 NAS 的 CoA 端口；入站 DAS 由 `radiusd.dynauth_enabled` 控制 |
-| 50100 | UDP | Portal V2 单一协议端口（收发共用，主流商业产品不分离） | 关闭 | `portal.enabled`；既接收 NAS 的 ACK/NTF/标准 MAC_QUERY(48)，也作为 REQ_CHALLENGE/REQ_AUTH/ACK_MAC_QUERY(49) 的本地源端口；目标为 NAS UDP 2000 |
+| 50100 | UDP | Portal V2 单一协议端口（收发共用，主流商业产品不分离） | 关闭 | `portal.enabled`；既接收 NAS 的 ACK/NTF/标准 REQ_MACBINDING_INFO(48)，也作为 REQ_CHALLENGE/REQ_AUTH/ACK_MACBINDING_INFO(49) 的本地源端口；目标为 NAS UDP 2000 |
 | 80 / 67 / 53 / 547 | TCP/UDP | Captive / DHCP / DNS 重定向 / DHCPv6 | 关闭 | 边界外参考实现，生产部署不应启用 |
 
 进程模型：**一个静态二进制并发承载全部已启用服务；任一服务失败则进程退出**。
@@ -324,7 +324,6 @@ TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE=
 # Portal Type 48 MAC 绑定查询：复用 radius_user.mac_addr，Type 49 ErrCode 0/1，默认关闭
 TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED=false
 TOUGHRADIUS_PORTAL_MAC_BINDING_TTL_HOURS=2
-TOUGHRADIUS_PORTAL_MAC_AUTH_PASSWORD=
 ```
 
 完整变量清单见仓库根目录 `.env.example`；详细分组说明见附录 A。
