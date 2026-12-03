@@ -201,9 +201,8 @@ POST /api/v1/portal-nases
 ## 9. 已知限制与验收边界
 
 - 暂不支持 V3（字段布局与安全机制需单独依据设备资料确认，不预设 SHA256 验证字）、H3C iMC 私有方言、IPv6 用户属性 0xf1、USER_SYN 同步。
-- Type 48/49 协议格式已由用户抓包确认是 16 字节 Version=1 固定头与 TLV `0x0b/0x0a/0x30`；查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号，Type 49 ErrCode=0/1。**当前 `internal/portal/protocol.go` 仍保留旧 20 字节 Type 48/49 解析和 32 字节 Challenge/Auth + MD5 Authenticator 实现，尚未按本节修正，因此不能标记为协议实现完成**。Type 49 完整响应属性布局和真实设备放行行为仍需抓包验收；默认关闭。
+- 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 均已在源码中统一为 16 字节 Version=1 固定头，TLV 从偏移 16 开始；Portal 整包 MD5 Authenticator 的计算与校验已删除，仅保留 CHAP `ChapPassWord` 的 MD5。Type 48/49 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号，Type 49 ErrCode=0/1。**本轮未运行测试，尚未进行真实设备互通验收**；Type 49 成功响应属性布局和 NAS 放行行为仍需设备抓包确认。
 - NTF_LOGOUT / STATUS_NOTIFY 的应答 Type 与属性语义仍需设备抓包复核；Portal 不存在独立 MD5 Authenticator 或请求式/响应式整包验证字。
 - Portal 协议会话、自助服务令牌撤销表、MAC 绑定查询并发状态在进程内存，多实例需 sticky 路由或共享缓存。
 - RADIUS 用户密码当前是明文兼容字段，修改密码后仍以明文写回；密码哈希化需要同步改造 RADIUS 认证管线。
-- 按项目要求本轮未执行测试套件、浏览器交互或真实设备联调，仅做
-  `go build ./...`、`npm run type-check`、`npm run build` 静态校验。
+- 按项目要求，本轮未执行测试套件、构建、浏览器交互或真实设备联调。
