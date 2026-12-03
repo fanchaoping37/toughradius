@@ -306,11 +306,11 @@ func TestNtfLogoutRemovesSession(t *testing.T) {
 	})
 }
 
-func TestSendUserHeartbeatOneWay(t *testing.T) {
+func TestSendPortalHeartbeatOneWay(t *testing.T) {
 	nas := newFakeNAS(t)
 	s := newTestServer(t, nas)
 	userIP := net.ParseIP("10.220.61.15")
-	if err := s.SendUserHeartbeat(&NAS{Addr: nas.addr()}, userIP, 0x6874, "User request"); err != nil {
+	if err := s.SendHeartbeat(&NAS{Addr: nas.addr()}, userIP, 0x6874, "User request"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
