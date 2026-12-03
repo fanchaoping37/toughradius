@@ -79,7 +79,7 @@ RADIUS 认证/计费服务器指向本项目 1812 / 1813。
 | 场景 | URL 示例 | 终端 IP 来源 | 目标 NAS 来源 |
 |---|---|---|---|
 | **NAS 推送**（用户被拦截） | `http://<server>/indexv1?nasip=<NAS-IP>&wlanuserip=<终端-IP>&usermac=<MAC>&ssid=<SSID>&url=<原始URL>` | URL 参数 `wlanuserip` / `uaddress`（默认信任，`trust_redirect_user_ip=true`） | 优先用 `nasip`，并**强制匹配已登记的 Portal NAS** |
-| **主动访问**（用户自己输入） | `http://<server>/index` 或 `/indexv1` | **TCP 请求源地址**（忽略 URL 里的 IP 参数，防伪造） | 页面路径 `profile`（`/indexv1` → 该 `portal_nas.login_path` 对应的设备） |
+| **主动访问**（用户自己输入） | `http://<server>/index` 或 `/indexv1` | 默认使用 **TCP 请求源地址**，忽略 URL IP 参数；仅反向代理 / NAT 部署显式启用 `portal.trust_client_ip_hint=true` 时，才允许受信 URL 提示覆盖 | 页面路径 `profile`（`/indexv1` → 该 `portal_nas.login_path` 对应的设备） |
 
 组装 `REQ_CHALLENGE / REQ_AUTH` 所需的业务输入只有 **终端 IP + 账号 + 密码**；
 Challenge 由服务端自动完成（CHAP），MAC / SSID / 原始 URL 只作为可选上下文与回跳，不参与必需校验。
