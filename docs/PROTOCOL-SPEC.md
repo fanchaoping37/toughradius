@@ -468,9 +468,15 @@ CHAP 密码算法为 MD5(ReqID 低 8 位 || Password || 16-byte Challenge)。本
 | Type | 名称 | 方向 | 抓包确认内容 |
 |---:|---|---|---|
 | 8 | NTF_LOGOUT | NAS → Portal | 用户 IP、SerialNo、ReqID；Text-Info 0x05，样例为 User request |
-| 14 (0x0e) | NTF_USER_HEARTBEAT | NAS → Portal | 用户 IP、SerialNo、ReqID；Text-Info 0x05，样例为 User request |
 | 50 (0x32) | NTF_MACUSER_LOGON | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、NAS-Port-ID、Session-Start-Time、HTTP-User-Agent |
 | 52 (0x34) | NTF_MACUSER_LOGOUT | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、Session-Stop-Time、Session-Time、输入/输出 Octets、Packets、Gigawords |
+
+| 50 (0x32) | NTF_MACUSER_LOGON | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、NAS-Port-ID、Session-Start-Time、HTTP-User-Agent |
+| 52 (0x34) | NTF_MACUSER_LOGOUT | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、Session-Stop-Time、Session-Time、输入/输出 Octets、Packets、Gigawords |
+
+**Type 14 心跳报文（Portal → NAS）**
+
+用户提供的 Type 14 报文方向标签为 aaa-nas → NAS，包含 UserIP、SerialNo、ReqID 和 Text-Info 0x05。其抓包解码名称为 NTF_USER_HEARTBEA；新华三公开资料将 Type 14 命名为 NTF_HEARTBEAT（Portal 服务器周期性发往接入设备）。代码提供显式单向发送方法，不启动未确认的周期任务。新华三资料另有 Type 15 NTF_USER_HEARTBEAT / Type 16 ACK_NTF_USER_HEARTBEAT 用户同步交互；本次抓包没有 Type 15/16，暂不实现。
 
 Type 50 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID 0x30、NAS-Port-ID 0x50、Session-Start-Time 0x31、HTTP-User-Agent 0x34。
 
@@ -478,8 +484,9 @@ Type 52 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID
 
 **通知应答与账务边界**
 
-- 当前证据没有 Type 8、14、50、52 对应的 ACK 报文；因此不定义 ACK Type、ACK TLV、成功码或重传策略。特别是 0x0e 已由抓包确认是 NAS→Portal 的 NTF_USER_HEARTBEAT，不能作为 ACK_NTF_LOGOUT 使用。
-- Type 8 收到后清理本地同一 NAS 的 Portal 临时认证上下文并发送 ACK_NTF_LOGOUT；Type 14 由 Portal 显式发往 NAS；Type 50/52 作为 NAS 通知事件分发。Type 50/52 不自动创建或关闭 RADIUS Accounting Session。
+- Type 8 NTF_LOGOUT 的响应名称 ACK_NTF_LOGOUT 已由华为/H3C 官方流程资料确认；公开 Wireshark dissector 将其编号映射为 0x0d。代码发送 16 字节最小 ACK，回显 Version/AuthType/SerialNo/ReqID/UserIP/UserPort，ErrCode=0、AttrNum=0；**该 ACK 的目标设备逐字节响应抓包仍待补充**，不能把最小模板视为所有厂商的最终字段布局。
+- Type 14 是 Portal→NAS 心跳，不是 Type 8 的 ACK；本次样例只实现显式单向发送，不启动周期定时器。Type 50/52 是 NAS→Portal 通知，当前没有对应 ACK 抓包，不发送猜测 ACK；只作为事件分发，不自动创建或关闭 RADIUS Accounting Session。
+- 华为官方流程还描述了另一种特殊时序：Portal 发 REQ_LOGOUT、NAS 回 ACK_LOGOUT，随后 NAS 向 RADIUS 发 Accounting-Stop；RADIUS 回 Accounting-Response 后，Portal 再发 AFF_ACK_LOGOUT。AFF_ACK_LOGOUT 的本项目 Type 编号、字段与 Accounting-Stop 关联机制尚未由本轮抓包确认，暂不实现。
 - Type 52 的流量计数可组合为 Gigawords * 2^32 + Octets，但只作为 Portal 通知提供的计数；不能替代 RADIUS Accounting-Stop、不能合成 Stop，也不能直接作为权威计费事实。
 - 本轮提供的 Type 50/52 属于本小节普通 Portal V2 抓包；不得与 5.3 节 PROJECT-JAVA 私有 MAC-Trigger 中同编号消息混为一谈。编号相同不表示协议族、方向、字段或 ACK 语义相同。
 - Type 9/10 REQ_INFO / ACK_INFO 当前仅保留代码兼容常量，本次没有对应抓包；Type 0x81/0x82 STATUS_NOTIFY / ACK_STATUS_NOTIFY 也没有本次抓包证据，不能列为已确认消息或发送应答。
