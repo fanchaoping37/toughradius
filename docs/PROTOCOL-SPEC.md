@@ -455,7 +455,7 @@ ToughRADIUS 现状：
   充值卡与改密；不做短信/微信/券码开户，也不做 HTTP 302 / 用户引流。
 - **两种入口**：① **NAS 推送**：URL 带 `nasip` / `wlanuserip` / `usermac` / `ssid` / `url`，
   终端信息取 URL，`nasip` 必须在已登记 `portal_nas` 白名单内；② **主动访问**：用户直接输入
-  `/index` 或 `/indexvN`，无参数，终端 IP **只取 TCP 请求源地址**，忽略 URL 中的 IP 参数。
+  `/index` 或 `/indexvN` 默认无参数，终端 IP 使用 TCP 请求源地址并忽略 URL IP 参数；只有明确部署反向代理 / NAT 且显式启用 `portal.trust_client_ip_hint=true` 时，才允许受信 URL 提示覆盖 TCP 源地址。
   组装 `REQ_CHALLENGE / REQ_AUTH` 的业务输入只有 **终端 IP + 账号 + 密码**，Challenge 由服务端自动完成。
 - **多 NAS 页面映射**：`portal_nas.login_path` 把 `/indexv1` / `/indexv2` / `/indexv3` 分别映射到
   具体设备；用户主动输入时以页面路径作为 NAS 标识，页面提供「选择接入设备」下拉纠正输错的不匹配页面，
