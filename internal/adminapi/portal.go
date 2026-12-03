@@ -10,17 +10,8 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portal"
-	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
-
-func resolvePortalNASSecret(c echo.Context, configured string) (string, error) {
-	vault, err := secretvault.New(GetDB(c))
-	if err != nil {
-		return "", err
-	}
-	return secretvault.ResolveConfigured(c.Request().Context(), vault, configured, domain.SecretTypePortalNAS)
-}
 
 // Portal subsystem management API and the HTTP bridge for external login
 // pages. The login page itself lives outside ToughRADIUS; these endpoints
@@ -43,7 +34,7 @@ type portalNasPayload struct {
 	Name      string `json:"name" validate:"required,min=1,max=100"`
 	Addr      string `json:"addr" validate:"required,min=1,max=100"`
 	Port      *int   `json:"port" validate:"omitempty,port"`
-	Secret    string `json:"secret" validate:"required,min=6,max=100"`
+	Secret    string `json:"secret" validate:"omitempty,max=100"` // legacy field; not used by Portal V2
 	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
 	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	Remark    string `json:"remark" validate:"omitempty,max=500"`
@@ -54,7 +45,7 @@ type portalNasUpdatePayload struct {
 	Name      string `json:"name" validate:"omitempty,min=1,max=100"`
 	Addr      string `json:"addr" validate:"omitempty,min=1,max=100"`
 	Port      *int   `json:"port" validate:"omitempty,port"`
-	Secret    string `json:"secret" validate:"omitempty,min=6,max=100"`
+	Secret    string `json:"secret" validate:"omitempty,max=100"` // legacy field; not used by Portal V2
 	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
 	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	Remark    string `json:"remark" validate:"omitempty,max=500"`
@@ -128,11 +119,7 @@ func CreatePortalNAS(c echo.Context) error {
 	}
 	if item.Status == "enabled" {
 		if svc := portal.GetActiveService(); svc != nil {
-			secret, err := resolvePortalNASSecret(c, item.Secret)
-			if err != nil {
-				return fail(c, http.StatusBadRequest, "INVALID_SECRET_REFERENCE", "Unable to resolve Portal NAS secret", err.Error())
-			}
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr, Secret: secret})
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr})
 		}
 	}
 	return ok(c, item)
@@ -186,11 +173,7 @@ func UpdatePortalNAS(c echo.Context) error {
 	}
 	if svc := portal.GetActiveService(); svc != nil {
 		if item.Status == "enabled" {
-			secret, err := resolvePortalNASSecret(c, item.Secret)
-			if err != nil {
-				return fail(c, http.StatusBadRequest, "INVALID_SECRET_REFERENCE", "Unable to resolve Portal NAS secret", err.Error())
-			}
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr, Secret: secret})
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr})
 		} else {
 			svc.Server.UnregisterNAS(item.Addr)
 		}
