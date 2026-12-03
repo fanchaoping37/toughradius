@@ -11,7 +11,7 @@ type PortalNas struct {
 	Name      string    `json:"name" form:"name"`
 	Addr      string    `json:"addr" form:"addr"`                  // device IP or hostname
 	Port      int       `json:"port" form:"port"`                  // device Portal port (default 2000)
-	Secret    string    `json:"secret,omitempty" form:"secret"`        // legacy field retained for compatibility; unused by Portal V2
+	Secret    string    `gorm:"column:secret" json:"-" form:"-"` // legacy DB field; never used or exposed by Portal V2
 	LoginPath string    `json:"login_path" form:"login_path"`      // hosted login page path, e.g. /indexv1
 	Status    string    `gorm:"index" json:"status" form:"status"` // enabled | disabled
 	Remark    string    `json:"remark" form:"remark"`
