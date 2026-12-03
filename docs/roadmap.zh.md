@@ -44,6 +44,7 @@
 | M12 | EAP-PWD 口令认证（按需） | TR-F004 | P3 | 计划中 |
 | M13 | 双语文档站点（mdbook） | TR-F023 | P2（优先） | 已交付 |
 | M14 | 认证后端扩展（LDAP / AD bind，PAP 族） | TR-F025 | P2 | 进行中 |
+| M15 | Portal MAC 绑定查询协议对齐 | TR-F006 / TR-F018 | P1 | 进行中（本次 PR） |
 
 ---
 
@@ -329,6 +330,16 @@
 验收口径：配置 LDAP / AD 后，PAP 族（含 `EAP-TTLS/PAP`）可用目录账号经 bind 完成认证，且对 `CHAP/MS-CHAP/MS-CHAPv2/EAP-MD5/PEAP-MSCHAPv2` 明确拒绝并给出可诊断原因；**验收由 `test/integration/` 的 CI 用例背书**。
 
 ---
+
+## M15 — Portal MAC 绑定查询协议对齐
+
+- **关联编号**：`TR-F006` / `TR-F018`
+- **目标**：以实际设备抓包实现 Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO`，并与 RADIUS 用户 MAC 绑定字段共用权威数据。
+- [x] M15.1 Type 49 ErrCode 0/1 语义、无论命中与否均响应；Type 48 不触发 Portal Challenge/Auth。
+- [x] M15.2 Type 48 查询 `radius_user.mac_addr`，统一 MAC 格式，重复绑定 fail-closed；保留 RADIUS NAS 侧发起 Access-Request 的职责。
+- [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
+- [ ] M15.4 补充原始 UDP 报文逐字节集成验收（当前缺少 Session-ID / Bas-IP / NAS-ID TLV 数值类型及完整十六进制报文，标记待证据）。
+- **交付状态**：实现已进入功能分支 PR；测试 / 构建 / lint 尚未在本执行环境运行，真实 NAS 联调待验证。
 
 ## Agent 排期约定
 
