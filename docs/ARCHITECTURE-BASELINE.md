@@ -198,8 +198,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 - **MAC 绑定查询（type 48/49）**：同一 50100 通道处理 `REQ_MACBINDING_INFO 0x30` /
   `ACK_MACBINDING_INFO 0x31`；Type 48 只查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，Type 49 始终响应且 ErrCode=0/1 表示成功/失败；
   不主动触发 Challenge/Auth，后续 RADIUS Access-Request 由 NAS 发起。默认由 `portal.mac_auth_enabled` 控制查询开关；
-  `portal_mac_binding` 仅保留 Portal Web 终端登记用途，不是认证权威源。Version=1 已兼容并由 Type 49 回显；
-  Session-ID TLV 数值类型待原始报文确认。与 PROTOCOL-SPEC 5.3 的 PROJECT-JAVA 私有 MAC-Trigger（同编号 48/49）**不是同一协议族**。
+  `portal_mac_binding` 仅保留 Portal Web 终端登记用途，不是认证权威源。Type 48/49 按原始抓包使用独立 18 字节 Version=1 头（保留前缀 00 00），MAC/BAS-IP/NAS-ID TLV 分别为 0x0b/0x0a/0x30；Type 49 完整响应属性仍待原始响应抓包确认。与 PROTOCOL-SPEC 5.3 的 PROJECT-JAVA 私有 MAC-Trigger（同编号 48/49）**不是同一协议族**。
 - **接入网引流（澄清 6）**：DHCP/DHCPv6 地址与 Option（含 Portal URL）、DNS 重定向、Captive 302
   由 NAS 给用户推送，本项目不提供这些 Server；仓库内对应服务为边界外参考实现，全部默认关闭，
   不纳入商业化交付面。
@@ -498,13 +497,13 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
 
 ### 10.2 已实现
 
-- **协议侧（`internal/portal`）**：当前 Portal 报文解析使用 32 字节头、MD5 验证字（Type 48 抓包显示 Version=1，已兼容并回显；原始报文头长度待确认）、CHAP
+- **协议侧（`internal/portal`）**：普通 Portal Challenge/Auth/Logout 等消息使用 32 字节头与 MD5 验证字；Type 48/49 MAC 绑定查询按原始抓包使用独立 18 字节 Version=1 头，保留前缀 00 00，且不包含 V2 的 16 字节 Authenticator；CHAP
   `MD5(ReqID低8位‖密码‖Challenge)` 与 PAP；Challenge / Auth / Logout / Info / 心跳、
   **REQ_MACBINDING_INFO 0x30 / ACK_MACBINDING_INFO 0x31（type 48/49）**、SerialNo 会话状态机、ACK 匹配、重传、
   NTF_LOGOUT。`auth_ticket` HMAC-SHA256 签名、2 分钟 TTL、绑定用户名/IP/MAC/Challenge、一次性消费。
   管理桥 `/api/v1/portal/challenge|auth|logout|session` 保留给小程序，`RequireTicket=true`。
-  Type 48 由应用层 `OnMacQuery` 调用 `LookupRadiusUserMACBinding` 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`；
-  Type 49 以 ErrCode 0/1 返回命中/未命中，重复 MAC 绑定 fail-closed；不主动触发 Challenge/Auth。
+  Type 48 由应用层 `OnMacQuery` 调用 `LookupRadiusUserMACBinding` 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，命中返回真实账号 `RadiusUser.Username`；
+  Type 49 以 ErrCode 0/1 返回命中/未命中，重复 MAC 绑定 fail-closed；不主动触发 Challenge/Auth。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且同时携带 Calling-Station-Id；两者规范化比较。
 - **托管登录页（`web/portal`）**：账号密码输入、CHAP/PAP 选择、入口模式与终端信息来源展示、
   多 NAS 设备下拉切换、最终认证结果、登录成功后自助服务入口；同一嵌入页面由
   `/index`、`/indexv1` ~ `/indexv99`（`/portal` 兼容）多路径渲染，随管理面 1816/1817 提供。
@@ -529,7 +528,7 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
 - V3（48 字节头 / SHA256）、H3C 私有方言、**PROJECT-JAVA 私有 MAC-Trigger Type 48/52 业务闭环**（与本项目
   本项目 Portal REQ_MACBINDING_INFO 0x30 不是同一协议族，编号相同不构成兼容证据）。
 - 真实设备互通与抓包复核：重点复核 NAS 侧 2000 端口方向、`ACK_MACBINDING_INFO` 逐字节语义、
-  RADIUS 用户 `bind_mac` / `mac_addr` 查询策略、Session-ID TLV 数值类型、NTF_LOGOUT / STATUS_NOTIFY 应答验证字。
+  RADIUS 用户 `bind_mac` / `mac_addr` 查询策略、Type 49 完整响应属性、NTF_LOGOUT / STATUS_NOTIFY 应答验证字。
 - Portal 协议会话状态、自助令牌撤销表、MAC 绑定查询并发状态仅在进程内存，多实例需 sticky 路由或共享缓存。
 - NAT / 反向代理：主动访问需 `portal.trust_client_ip_hint=true`；NAS 推送由
   `portal.trust_redirect_user_ip`（默认 true）控制是否以 URL 终端 IP 为准。
