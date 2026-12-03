@@ -39,6 +39,7 @@ const customChineseMessages: TranslationMessages = {
     upstreams: '上游 AAA',
     realm_routes: '域路由',
     portal_nases: 'Portal 设备',
+    portal_mac_bindings: 'Portal MAC 绑定',
     billing_accounts: '计费账户',
     billing_plans: '套餐管理',
     billing_subscriptions: '订阅管理',

@@ -2,9 +2,32 @@
 // (the de-facto standard for Web authentication in mainland China).
 //
 // Scope: server-side UDP protocol exchange with NAS devices — Challenge,
-// Auth, Logout, Info and notification messages. RADIUS authentication is
-// performed by the NAS against ToughRADIUS on UDP 1812; this package does
-// not issue RADIUS requests itself and does not host a login page.
+// Auth, Logout, Info, MAC_QUERY (type 0x30 / 48) and notification messages.
+// RADIUS authentication is performed by the NAS against ToughRADIUS on UDP
+// 1812; this package does not issue RADIUS requests itself.
+//
+// Port layout (the de-facto commercial standard used by Huawei
+// iMaster NCE-Campus / S-series / WAC, H3C iMC / AC and Volcano Engine
+// Feilian). It is deliberately NOT split into separate sockets:
+//
+//   - One UDP socket bound to PortalConfig.bind_port (default 50100) both
+//     receives every NAS->Portal message (ACK_CHALLENGE, ACK_AUTH,
+//     NTF_LOGOUT, STATUS_NOTIFY, MAC_QUERY 0x30, heartbeat ACKs) and sends
+//     every Portal->NAS request (REQ_CHALLENGE, REQ_AUTH, REQ_LOGOUT,
+//     AFF_ACK_AUTH, ACK_MAC_QUERY 0x31). The source port of those outgoing
+//     requests is therefore also 50100.
+//   - The NAS listens on its own Portal port (Huawei/H3C default 2000) and
+//     is configured with "port 50100" as the DESTINATION for everything it
+//     sends back. Huawei documents this as: "配置设备向Portal服务器发送报文
+//     时使用的目的端口号，缺省情况下为 50100". It is NOT a reply-to-source-
+//     port scheme, which is exactly why the Portal server must keep one
+//     fixed local port for both directions.
+//   - MAC_QUERY (0x30) and ACK_MAC_QUERY (0x31) travel on that same 50100
+//     channel; they are distinguished by the Type field, not by a port.
+//   - Consequently: receiving type 48 and actively sending REQ_CHALLENGE /
+//     REQ_AUTH do NOT need separate ports. This matches mainstream products.
+//     If a specific vendor forces a different notification port, deploy a
+//     separate instance rather than breaking this single-socket invariant.
 //
 // Wire format (all multi-byte fields are big-endian):
 //
@@ -26,6 +49,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 )
 
 // Protocol constants.
@@ -53,6 +77,8 @@ const (
 	TypeAckNtfLogout MessageType = 0x0e // Portal → NAS (optional)
 	TypeUserSyn      MessageType = 0x10
 	TypeAckUserSyn   MessageType = 0x11
+	TypeMacQuery     MessageType = 0x30 // NAS → Portal, MAC cache query (type 48, MAC-trigger / MAC-first)
+	TypeAckMacQuery  MessageType = 0x31 // Portal → NAS, MAC cache query response (type 49)
 	TypeStatusNotify MessageType = 0x81 // NAS → Portal (keepalive)
 	TypeAckStatus    MessageType = 0x82 // Portal → NAS
 )
@@ -85,6 +111,10 @@ func (t MessageType) String() string {
 		return "STATUS_NOTIFY"
 	case TypeAckStatus:
 		return "ACK_STATUS_NOTIFY"
+	case TypeMacQuery:
+		return "MAC_QUERY"
+	case TypeAckMacQuery:
+		return "ACK_MAC_QUERY"
 	default:
 		return fmt.Sprintf("TYPE_0x%02x", byte(t))
 	}
@@ -353,4 +383,41 @@ func ChapPassword(chapID byte, password string, challenge []byte) ([16]byte, err
 // ChapID returns the CHAP identifier carried in a Portal ReqID.
 func ChapID(reqID uint16) byte {
 	return byte(reqID & 0xff)
+}
+
+// MacAddress extracts the terminal MAC from AttrUserMac (0x0b). Vendors put
+// either 6 raw bytes or an ASCII "aa:bb:cc:dd:ee:ff" / "aabbccddeeff" string
+// in this attribute, so both forms are normalized to upper-case colon form.
+// An empty string means the packet carried no usable MAC.
+func (p *Packet) MacAddress() string {
+	raw, ok := p.GetAttr(AttrUserMac)
+	if !ok || len(raw) == 0 {
+		return ""
+	}
+	if len(raw) == 6 {
+		return fmt.Sprintf("%02X:%02X:%02X:%02X:%02X:%02X",
+			raw[0], raw[1], raw[2], raw[3], raw[4], raw[5])
+	}
+	s := strings.TrimSpace(string(raw))
+	s = strings.ReplaceAll(s, "-", ":")
+	if strings.Contains(s, ":") {
+		parts := strings.Split(s, ":")
+		if len(parts) == 6 {
+			valid := true
+			for _, part := range parts {
+				if len(part) != 2 {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				return strings.ToUpper(s)
+			}
+		}
+	}
+	if len(s) == 12 {
+		return strings.ToUpper(fmt.Sprintf("%s:%s:%s:%s:%s:%s",
+			s[0:2], s[2:4], s[4:6], s[6:8], s[8:10], s[10:12]))
+	}
+	return ""
 }

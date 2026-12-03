@@ -1,9 +1,9 @@
 # ToughRADIUS 协议规范与业务流程手册
 
 > **当前唯一有效的协议规范与业务流程参考文档**
-> 更新日期：2026-11-27
+> 更新日期：2026-12-03
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`develop`（唯一开发分支）
-> 代码基准提交：`ab2175ba77bedf153d4f032064ce57a6fd1b1eea`（与 `docs/ARCHITECTURE-BASELINE.md` 同源）
+> 建立时代码快照：`ab2175ba77bedf153d4f032064ce57a6fd1b1eea`；架构状态与滚动基准以 `docs/ARCHITECTURE-BASELINE.md` 为准
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
 >
 > **定位（与架构基线并列，维度不同）**
@@ -88,15 +88,20 @@
 | RADIUS Authentication | UDP 1812（历史 1645） | NAS → 本项目 | RADIUS Server | 已接线 | NORMATIVE / RFC 2865 |
 | RADIUS Accounting | UDP 1813（历史 1646） | NAS → 本项目 | RADIUS Server | 已接线 | NORMATIVE / RFC 2866 |
 | Dynamic Authorization | UDP 3799 | 双向 | CoA/DM Server 与 Client | 已接线（入站默认关闭） | NORMATIVE / RFC 5176 |
-| 华为/CMCC Portal V2 | 本项目监听 50100；发往 NAS 2000 | 双向 | Portal Server（UDP 协议侧） | 已接线，待设备验证 | VENDOR / 本项目实现 + 澄清 5 |
+| 华为/CMCC Portal V2 | 本项目**单一** UDP 50100（收发共用，源端口也是 50100）；发往 NAS 2000 | 双向 | Portal Server（UDP 协议侧 + 托管登录页） | 已接线，待设备验证 | VENDOR / 华为 S 系列 & iMaster NCE-Campus 文档 + 澄清 5 |
 | NAS Portal Client | UDP 2000（NAS 侧） | Portal 应用 → NAS | **未实现该协议族** | UNVERIFIED / 边界外 | PROJECT-JAVA（参考范式 4.x） |
-| Portal MAC-Trigger | UDP 50100（Server 侧） | NAS → Server | **未实现该协议族** | UNVERIFIED / 边界外 | PROJECT-JAVA（参考范式 5.x） |
+| Portal MAC-Trigger（私有） | UDP 50100（Server 侧） | NAS → Server | **未实现该协议族** | UNVERIFIED / 边界外 | PROJECT-JAVA（参考范式 5.x） |
+
+> **同一编号 48/49 的两套语义**：华为/CMCC **Portal V2 标准**报文 `MAC_QUERY = 0x30(48)` /
+> `ACK_MAC_QUERY = 0x31(49)` 是 32 字节头的 MAC 缓存查询，本项目已在 Portal V2 通道实现；
+> PROJECT-JAVA 参考范式的 **MAC-Trigger 私有协议** Type 48/49 是另一套 16 字节头 + Profile 扩展的
+> 绑定查询（见 5.3），仍为边界外。**编号相同不代表报文头、字段、摘要或业务语义相同，禁止跨协议族推断兼容。**
 
 ### 2.1 四个高危混淆点
 
 | 混淆点 | 澄清 |
 |---|---|
-| 同一个 **50100** | 本项目是**华为/CMCC Portal V2 Server** 监听端口，收 NAS 的 ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / 心跳；Java 参考手册中是**MAC-Trigger Server** 监听端口，收 NAS 的 Type 48 / 52 查询与通知。两者报文头、Type、字段、摘要完全不同，不得按端口号选解析器。 |
+| 同一个 **50100** | 本项目是**华为/CMCC Portal V2 Server** 的单一端口：既收 NAS 的 ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / STATUS_NOTIFY / **标准 MAC_QUERY 0x30** / 心跳，也作为主动发 REQ_CHALLENGE / REQ_AUTH 的本地（源）端口。华为设备命令 `port 50100` 配的是「设备向 Portal Server 发报文的目的端口」，**不是按源端口回包**，所以主流商业产品（华为 iMaster NCE-Campus、H3C iMC、火山飞连）都不拆分端口。Java 参考手册中 50100 是**私有 MAC-Trigger Server** 监听端口，收 Type 48 / 52 通知；两者报文头、字段、摘要完全不同，不得按端口号或 Type 编号选解析器。 |
 | 同一个 **2000** | 本项目是 **NAS 侧 Portal V2 端口**（本项目把 REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT 发往 NAS 2000）；Java 参考手册中是 **NAS Portal Client** 端口（Portal 应用主动发 REQ_AUTH）。语义接近但 Profile 不同，不得假定字段与错误码兼容。 |
 | 同一个 **Type 52** | RADIUS Attribute 52 = `Acct-Input-Gigawords`（RFC 2869）；EAP Method Type 52 = `EAP-pwd`（RFC 5931，第四批新增）；MAC-Trigger Type 52 = `NTF_MACUSER_LOGOUT`（厂商私有）；Portal V2 属性编号又是另一命名空间。四者协议入口、报文头与处理器完全不同。 |
 | 同一个 **Type 80** | RADIUS `Message-Authenticator`（HMAC-MD5）；Portal 报文的验证字是独立的 MD5 摘要，**不是** RADIUS MA，也不是 RADIUS Response Authenticator。都叫 Authenticator、都用 MD5 不代表两套协议兼容。 |
@@ -418,25 +423,50 @@ ToughRADIUS 现状：
 
 完整报文算法、启用配置与 API 见 `docs/portal-v2-integration.md`；本节只固化边界与易错点。
 
-- **链路**：终端 → NAS（302 到本项目 `/portal`）→ 托管登录页 → Portal V2（本项目 50100 ↔ NAS 2000）→
+- **链路**：终端 → NAS（302 到本项目托管的 `/index` / `/indexv1` / `/indexv2` / `/indexv3` …）→
+  账号密码登录页 → Portal V2（本项目 50100 ↔ NAS 2000）→
   NAS → RADIUS 1812 → ToughRADIUS → NAS ACK_AUTH → 登录页显示最终成功 / 失败。
   RADIUS Access-Request **由 NAS 发出**，本模块不代发；登录页不自行放行网络。
-- **端口方向（澄清 5）**：本项目 Portal Server 监听 UDP 50100 收 NAS 的 ACK/NTF；
-  REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / ACK **发往 NAS UDP 2000**（`portal.nas_port=2000`、`portal_nas.port=2000`）。
+- **端口设计（澄清 5，采用主流商业产品，不分离）**：**单一 UDP 50100 socket** 同时承担
+  ① 接收 NAS→Portal 全部报文（ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / STATUS_NOTIFY /
+  **标准 MAC_QUERY 0x30=48** / 心跳 ACK）；② 主动发送 Portal→NAS 请求的**本地/源端口**
+  （REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / ACK_MAC_QUERY 0x31=49），
+  目标端口为 **NAS UDP 2000**（`portal.nas_port`、`portal_nas.port`）。
+  华为 `web-auth-server` 的 `port 50100` 定义为「设备向 Portal Server 发送报文时使用的**目的端口**」，
+  **不是按请求源端口回包**；华为 iMaster NCE-Campus「作为 Portal Server 时端口固定 50100」、
+  H3C `portal server ... port 50100`、火山飞连「Portal 协议端口 UDP 50100」均不拆分端口。
+  因此接收 type 48 与主动发 Challenge/Auth **共用同一端口**，靠 `Type + SerialNo/ReqID` 分发。
 - **报文**：V2 32 字节头、全大端；请求验证字 `MD5(包头(Auth 清零) || 属性 || Secret)`，
   响应验证字 `MD5(包头(Auth 替换为请求 Auth) || 属性 || Secret)`；
   CHAP 密码 `MD5(ReqID 低 8 位 || 密码 || 16 字节 Challenge)` 放属性 0x04。
-- **状态机**：Challenge / Auth / Logout / Info / 心跳、SerialNo 会话状态机、ACK 匹配、重传、NTF_LOGOUT；
+- **状态机**：Challenge / Auth / Logout / Info / 心跳 / **MAC_QUERY ↔ ACK_MAC_QUERY**、
+  SerialNo 会话状态机、ACK 匹配、重传、NTF_LOGOUT；
   `auth_ticket` 绑定用户名 / IP / MAC / Challenge，2 分钟一次性消费；HTTP bridge 供托管登录页与小程序调用。
-- **托管登录页与自助服务（2026-12-03 商业化边界更新）**：本项目在 `/portal` 托管账号密码登录页，
-  NAS 只配置该 URL 并推送用户浏览器；签名 `binding_token` 固定重定向参数中的终端 IP 与 NAS，
+- **标准 MAC_QUERY（type 0x30=48）与 ACK_MAC_QUERY（0x31=49）**：华为 S 系列 Portal V2 报文表中
+  0x30 为接入设备→Portal Server 的 MAC 缓存查询，0x31 为应答（MAC 优先 / 免认证）。
+  本模块在同一 50100 接收循环校验请求式 Authenticator、按来源 NAS 白名单解析、归一化
+  `UserMac(0x0b)`，命中 `portal_mac_binding` 时响应带 `UserName/UserMac` 属性并可选用专用凭据
+  异步执行 Challenge→Auth（无感知认证）；未命中只回空属性应答，NAS 回退普通重定向。
+  **默认关闭**，需 RADIUS 侧配套专用 MAC 凭据与真实设备抓包验收；凭据不是用户明文密码。
+  注意与 5.3 节 PROJECT-JAVA 私有 MAC-Trigger Type 48/49 **不是同一协议族**。
+- **托管登录页与自助服务（2026-12-03 商业化边界更新）**：本项目托管账号密码登录页，
+  NAS 只配置该 URL 并推送用户浏览器；签名 `binding_token`（10 分钟）固定终端 IP、目标 NAS 与入口模式，
   `auth_ticket` 防重放，认证成功后签发自助服务令牌。自助服务仅暴露令牌绑定账号的状态、账单、套餐、
   充值卡与改密；不做短信/微信/券码开户，也不做 HTTP 302 / 用户引流。
+- **两种入口**：① **NAS 推送**：URL 带 `nasip` / `wlanuserip` / `usermac` / `ssid` / `url`，
+  终端信息取 URL，`nasip` 必须在已登记 `portal_nas` 白名单内；② **主动访问**：用户直接输入
+  `/index` 或 `/indexvN`，无参数，终端 IP **只取 TCP 请求源地址**，忽略 URL 中的 IP 参数。
+  组装 `REQ_CHALLENGE / REQ_AUTH` 的业务输入只有 **终端 IP + 账号 + 密码**，Challenge 由服务端自动完成。
+- **多 NAS 页面映射**：`portal_nas.login_path` 把 `/indexv1` / `/indexv2` / `/indexv3` 分别映射到
+  具体设备；用户主动输入时以页面路径作为 NAS 标识，页面提供「选择接入设备」下拉纠正输错的不匹配页面，
+  `/index` 可用 `portal.default_profile` 指定默认设备。参数别名兼容华为 `ac-ip/uaddress/umac/redirect-url`、
+  H3C `nasip/user-ipaddress/user-mac`、CMCC `wlanuserip/wlanacip/usermac/url`。
 - **边界澄清**：DHCP/DHCPv6 Option（含 Portal URL）、DNS 重定向、Captive 302 仍由 **NAS 给用户推送**；
   **Portal Web 登录页 URL 在 NAS 上配置，但页面由本项目托管**（原“本项目不托管登录页”口径已废止）。
-- **未验证 / 未实现**：V3（48 字节头 / SHA256）、H3C iMC 私有方言、MAC-Trigger Type 48/52 业务闭环、
-  真实设备抓包复核（Portal 逐字节格式无厂商公开权威全文，重点复核 NAS 侧 2000 端口方向）、
-  多实例会话状态共享（当前仅进程内存）。
+- **未验证 / 未实现**：V3（48 字节头 / SHA256）、H3C iMC 私有方言、
+  **5.3 节 PROJECT-JAVA 私有 MAC-Trigger Type 48/52 业务闭环（仍边界外）**、
+  ACK_MAC_QUERY 逐字节语义与 RADIUS 侧 MAC 凭据策略的真实设备抓包复核、
+  NTF_LOGOUT / STATUS_NOTIFY 应答验证字复核、多实例会话状态共享（当前仅进程内存）。
 
 > **Profile 差异警告**：Java 参考手册 4.2 描述的 Portal Client 固定头为 **16 字节** +
 > Profile 定义扩展；本项目 Portal V2 实现为 **32 字节头**。两者不是同一 Profile。
@@ -478,6 +508,10 @@ ToughRADIUS 现状：
 
 > 本节同为**参考范式摘要，不是 ToughRADIUS 实现说明**。本项目未实现 MAC-Trigger
 > （架构基线 10.3 明列为未实现）。状态：`UNVERIFIED / 边界外`。
+>
+> **不要与 5.1 节的 Portal V2 标准 `MAC_QUERY 0x30` / `ACK_MAC_QUERY 0x31` 混淆**：
+> 两者 Type 编号都出现 48/49，但本协议是 16 字节头 + Profile 扩展的私有协议，
+> 本项目实现的是 32 字节头 Portal V2 标准报文。编号相同不构成任何兼容性证据。
 
 - 定位：NAS 发往 MAC 绑定/认证服务的私有 UDP 协议，**不是 RADIUS Access，也不是 Portal Client UDP 2000**。
   NAS 维护 MAC-trigger 条目，流量达到免认证阈值后查询 MAC 与 Portal 账号绑定，命中时由 NAS 发起传统 Portal 认证。

@@ -2,8 +2,10 @@ package adminapi
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
@@ -24,24 +26,38 @@ func resolvePortalNASSecret(c echo.Context, configured string) (string, error) {
 // pages. The login page itself lives outside ToughRADIUS; these endpoints
 // drive the Portal V2 UDP exchange with registered NAS devices.
 
+// loginPathPattern only accepts the hosted login page paths. A page path is
+// the NAS discriminator for direct visits (index / indexv1 / indexv2 / ...),
+// so free-form paths must not be allowed.
+var loginPathPattern = regexp.MustCompile(`^/index(v[0-9]{1,3})?$`)
+
+func validLoginPath(value string) bool {
+	if value == "" {
+		return true
+	}
+	return loginPathPattern.MatchString(value)
+}
+
 type portalNasPayload struct {
-	NodeId int64  `json:"node_id,string" validate:"gte=0"`
-	Name   string `json:"name" validate:"required,min=1,max=100"`
-	Addr   string `json:"addr" validate:"required,min=1,max=100"`
-	Port   *int   `json:"port" validate:"omitempty,port"`
-	Secret string `json:"secret" validate:"required,min=6,max=100"`
-	Status string `json:"status" validate:"omitempty,oneof=enabled disabled"`
-	Remark string `json:"remark" validate:"omitempty,max=500"`
+	NodeId    int64  `json:"node_id,string" validate:"gte=0"`
+	Name      string `json:"name" validate:"required,min=1,max=100"`
+	Addr      string `json:"addr" validate:"required,min=1,max=100"`
+	Port      *int   `json:"port" validate:"omitempty,port"`
+	Secret    string `json:"secret" validate:"required,min=6,max=100"`
+	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
+	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
+	Remark    string `json:"remark" validate:"omitempty,max=500"`
 }
 
 type portalNasUpdatePayload struct {
-	NodeId int64  `json:"node_id,string" validate:"omitempty,gte=0"`
-	Name   string `json:"name" validate:"omitempty,min=1,max=100"`
-	Addr   string `json:"addr" validate:"omitempty,min=1,max=100"`
-	Port   *int   `json:"port" validate:"omitempty,port"`
-	Secret string `json:"secret" validate:"omitempty,min=6,max=100"`
-	Status string `json:"status" validate:"omitempty,oneof=enabled disabled"`
-	Remark string `json:"remark" validate:"omitempty,max=500"`
+	NodeId    int64  `json:"node_id,string" validate:"omitempty,gte=0"`
+	Name      string `json:"name" validate:"omitempty,min=1,max=100"`
+	Addr      string `json:"addr" validate:"omitempty,min=1,max=100"`
+	Port      *int   `json:"port" validate:"omitempty,port"`
+	Secret    string `json:"secret" validate:"omitempty,min=6,max=100"`
+	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
+	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
+	Remark    string `json:"remark" validate:"omitempty,max=500"`
 }
 
 func portalServiceUnavailable(c echo.Context) error {
@@ -93,6 +109,11 @@ func CreatePortalNAS(c echo.Context) error {
 	if err := c.Validate(&payload); err != nil {
 		return handleValidationError(c, err)
 	}
+	loginPath := strings.TrimSpace(payload.LoginPath)
+	if !validLoginPath(loginPath) {
+		return fail(c, http.StatusBadRequest, "INVALID_LOGIN_PATH",
+			"登录页路径仅支持 /index 或 /indexv1 ~ /indexv999", nil)
+	}
 	status := payload.Status
 	if status == "" {
 		status = "enabled"
@@ -100,7 +121,7 @@ func CreatePortalNAS(c echo.Context) error {
 	item := domain.PortalNas{
 		NodeId: payload.NodeId, Name: payload.Name, Addr: payload.Addr,
 		Port: intOrDefault(payload.Port, 2000), Secret: payload.Secret,
-		Status: status, Remark: payload.Remark,
+		LoginPath: loginPath, Status: status, Remark: payload.Remark,
 	}
 	if err := GetDB(c).Create(&item).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "CREATE_FAILED", "Failed to create Portal NAS", err.Error())
@@ -145,6 +166,14 @@ func UpdatePortalNAS(c echo.Context) error {
 	}
 	if payload.Secret != "" {
 		item.Secret = payload.Secret
+	}
+	if payload.LoginPath != "" {
+		loginPath := strings.TrimSpace(payload.LoginPath)
+		if !validLoginPath(loginPath) {
+			return fail(c, http.StatusBadRequest, "INVALID_LOGIN_PATH",
+				"登录页路径仅支持 /index 或 /indexv1 ~ /indexv999", nil)
+		}
+		item.LoginPath = loginPath
 	}
 	if payload.Status != "" {
 		item.Status = payload.Status
@@ -251,6 +280,72 @@ func PortalSession(c echo.Context) error {
 	return ok(c, session)
 }
 
+// ListPortalMacBindings handles GET /api/v1/portal-mac-bindings. These rows
+// back the MAC_QUERY (type 48) cache used by MAC-first authentication.
+func ListPortalMacBindings(c echo.Context) error {
+	db := GetDB(c)
+	page, _ := strconv.Atoi(c.QueryParam("page"))
+	perPage, _ := strconv.Atoi(c.QueryParam("perPage"))
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 || perPage > 100 {
+		perPage = 20
+	}
+	query := db.Model(&domain.PortalMacBinding{})
+	if mac := strings.TrimSpace(c.QueryParam("mac")); mac != "" {
+		query = query.Where("mac = ?", strings.ToUpper(mac))
+	}
+	if username := strings.TrimSpace(c.QueryParam("username")); username != "" {
+		query = query.Where("username = ?", username)
+	}
+	if status := strings.TrimSpace(c.QueryParam("status")); status != "" {
+		query = query.Where("status = ?", status)
+	}
+	var total int64
+	query.Count(&total)
+	var items []domain.PortalMacBinding
+	query.Order("id DESC").Limit(perPage).Offset((page - 1) * perPage).Find(&items)
+	return c.JSON(http.StatusOK, map[string]interface{}{"data": items, "total": total})
+}
+
+// UpdatePortalMacBinding allows an operator to disable (unbind) a MAC cache
+// entry without deleting the audit trail.
+func UpdatePortalMacBinding(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_ID", "Invalid MAC binding ID", nil)
+	}
+	var payload struct {
+		Status string `json:"status" validate:"required,oneof=enabled disabled"`
+	}
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "Unable to parse request parameters", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
+	res := GetDB(c).Model(&domain.PortalMacBinding{}).Where("id = ?", id).
+		Updates(map[string]interface{}{"status": payload.Status, "updated_at": time.Now().UTC()})
+	if res.Error != nil || res.RowsAffected == 0 {
+		return fail(c, http.StatusNotFound, "NOT_FOUND", "MAC binding not found", nil)
+	}
+	return ok(c, map[string]interface{}{"message": "MAC binding updated"})
+}
+
+// DeletePortalMacBinding removes a MAC cache entry (immediate unbind).
+func DeletePortalMacBinding(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_ID", "Invalid MAC binding ID", nil)
+	}
+	res := GetDB(c).Where("id = ?", id).Delete(&domain.PortalMacBinding{})
+	if res.Error != nil || res.RowsAffected == 0 {
+		return fail(c, http.StatusNotFound, "NOT_FOUND", "MAC binding not found", nil)
+	}
+	return ok(c, map[string]interface{}{"message": "MAC binding removed"})
+}
+
 // registerPortalRoutes registers the Portal management and HTTP bridge routes.
 func registerPortalRoutes() {
 	webserver.ApiGET("/portal-nases", ListPortalNASES)
@@ -258,6 +353,9 @@ func registerPortalRoutes() {
 	webserver.ApiPOST("/portal-nases", CreatePortalNAS, requireAdmin())
 	webserver.ApiPUT("/portal-nases/:id", UpdatePortalNAS, requireAdmin())
 	webserver.ApiDELETE("/portal-nases/:id", DeletePortalNAS, requireAdmin())
+	webserver.ApiGET("/portal-mac-bindings", ListPortalMacBindings)
+	webserver.ApiPUT("/portal-mac-bindings/:id", UpdatePortalMacBinding, requireAdmin())
+	webserver.ApiDELETE("/portal-mac-bindings/:id", DeletePortalMacBinding, requireAdmin())
 
 	webserver.ApiPOST("/portal/challenge", PortalChallenge)
 	webserver.ApiPOST("/portal/auth", PortalAuthenticate)

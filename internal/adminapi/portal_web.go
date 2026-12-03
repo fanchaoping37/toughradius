@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -65,27 +66,138 @@ func portalWebAudit(c echo.Context, username, action, description string) {
 	}).Error
 }
 
-// resolvePortalWebNAS accepts a NAS address from the redirect URL only when it
-// is registered with the Portal protocol server. A single registered device
-// can be used implicitly, which keeps the NAS URL template simple.
-func resolvePortalWebNAS(c echo.Context, addr string) (string, error) {
+// portalWebNASOption is one selectable access device on the login page. The
+// profile is the page path configured on that NAS (e.g. /indexv1).
+type portalWebNASOption struct {
+	Profile string `json:"profile"`
+	Name    string `json:"name"`
+	Addr    string `json:"addr"`
+}
+
+func portalNASHost(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
+}
+
+// resolvePortalWebNAS determines which NAS the Portal exchange must be sent
+// to. This is the key requirement for multi-NAS deployments: when a user
+// types /index themselves there is no nasip parameter, so the target is
+// identified by the login page path (profile); when the NAS pushed the page,
+// the pushed nasip is authoritative but MUST match a registered device.
+//
+// Priority:
+//  1. NAS-pushed nasip -> exact allowlist match against enabled PortalNas.
+//  2. profile (page path / explicit page selection / default_profile) ->
+//     portal_nas.login_path match.
+//  3. Exactly one enabled NAS -> implicit fallback.
+//  4. Otherwise return an error plus the selectable options; the page lets
+//     the user pick the correct device (they may have typed a mismatched
+//     indexvN URL).
+func resolvePortalWebNAS(c echo.Context, params *portalweb.RedirectParams) (string, []portalWebNASOption, error) {
 	svc := portal.GetActiveService()
 	if svc == nil {
-		return "", errors.New("Portal 协议服务未启用")
-	}
-	if addr != "" {
-		if _, err := svc.Server.ResolveNAS(addr); err == nil {
-			return addr, nil
-		}
+		return "", nil, errors.New("Portal 协议服务未启用")
 	}
 	var items []domain.PortalNas
-	if err := GetDB(c).Where("status = ?", "enabled").Find(&items).Error; err != nil {
-		return "", err
+	if err := GetDB(c).Where("status = ?", "enabled").Order("id ASC").Find(&items).Error; err != nil {
+		return "", nil, err
 	}
+	options := make([]portalWebNASOption, 0, len(items))
+	for _, item := range items {
+		p := strings.TrimSpace(item.LoginPath)
+		if p == "" {
+			continue
+		}
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		options = append(options, portalWebNASOption{Profile: p, Name: item.Name, Addr: item.Addr})
+	}
+	cfg := GetAppContext(c).Config()
+
+	// 1. NAS-pushed nasip is authoritative and allowlisted.
+	if params.Pushed && params.NASAddr != "" {
+		want := portalNASHost(params.NASAddr)
+		for _, item := range items {
+			if portalNASHost(item.Addr) == want {
+				if _, err := svc.Server.ResolveNAS(item.Addr); err == nil {
+					return item.Addr, options, nil
+				}
+			}
+		}
+		return "", options, errors.New("重定向 URL 中的 nasip 未匹配已启用的 Portal 设备")
+	}
+
+	// 2. Page path / explicit selection / configured default profile.
+	profile := params.Profile
+	if profile == "" {
+		profile = strings.TrimSpace(cfg.Portal.DefaultProfile)
+		if profile != "" && !strings.HasPrefix(profile, "/") {
+			profile = "/" + profile
+		}
+	}
+	if profile != "" {
+		for _, item := range items {
+			p := strings.TrimSpace(item.LoginPath)
+			if p == "" {
+				continue
+			}
+			if !strings.HasPrefix(p, "/") {
+				p = "/" + p
+			}
+			if p == profile {
+				if _, err := svc.Server.ResolveNAS(item.Addr); err == nil {
+					return item.Addr, options, nil
+				}
+			}
+		}
+		return "", options, errors.New("登录页 " + profile + " 未匹配已启用的 Portal 设备，请在页面选择接入设备")
+	}
+
+	// 3. Single-device fallback.
 	if len(items) == 1 {
-		return items[0].Addr, nil
+		if _, err := svc.Server.ResolveNAS(items[0].Addr); err == nil {
+			return items[0].Addr, options, nil
+		}
 	}
-	return "", errors.New("重定向 URL 中的 NAS 未注册，或存在多个 Portal NAS 需明确指定 nasip 参数")
+	return "", options, errors.New("存在多个 Portal 设备且无法确定目标，请在页面选择接入设备")
+}
+
+// upsertPortalMacBinding records a successful Portal login so a subsequent
+// MAC_QUERY (type 48) can answer "bound" within the configured validity
+// period. It only stores the account name, never the subscriber password.
+func upsertPortalMacBinding(c echo.Context, b *portalweb.Binding, username string) {
+	cfg := GetAppContext(c).Config()
+	if !cfg.Portal.MacAuthEnabled || b == nil || b.MAC == "" {
+		return
+	}
+	ttl := time.Duration(cfg.Portal.MacBindingTTLHours) * time.Hour
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	now := time.Now().UTC()
+	db := GetDB(c)
+	var existing domain.PortalMacBinding
+	err := db.Where("mac = ?", b.MAC).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		_ = db.Create(&domain.PortalMacBinding{
+			MAC: b.MAC, Username: username, SSID: b.SSID,
+			UserIP: b.UserIP, NASAddr: b.NASAddr,
+			ExpiresAt: now.Add(ttl), Status: "enabled",
+		}).Error
+		return
+	}
+	if err != nil {
+		return
+	}
+	_ = db.Model(&domain.PortalMacBinding{}).Where("id = ?", existing.ID).
+		Updates(map[string]interface{}{
+			"username": username, "ssid": b.SSID, "user_ip": b.UserIP,
+			"nas_addr": b.NASAddr, "expires_at": now.Add(ttl),
+			"status": "enabled", "updated_at": now,
+		}).Error
 }
 
 // PortalWebBootstrap signs the redirect context observed by the server. The
@@ -99,17 +211,34 @@ func PortalWebBootstrap(c echo.Context) error {
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil)
 	}
 	cfg := GetAppContext(c).Config()
-	params, err := portalweb.ParseRedirect(c.QueryParams(), c.Request().RemoteAddr, cfg.Portal.TrustClientIPHint)
+	params, err := portalweb.ParseRedirect(c.QueryParams(), c.Request().RemoteAddr, portalweb.ParseOptions{
+		TrustHint:           cfg.Portal.TrustClientIPHint,
+		TrustRedirectUserIP: cfg.Portal.TrustRedirectUserIP,
+	})
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "INVALID_REDIRECT", err.Error(), nil)
 	}
-	nasAddr, err := resolvePortalWebNAS(c, params.NASAddr)
+	nasAddr, options, err := resolvePortalWebNAS(c, params)
 	if err != nil {
+		// With several NAS devices and no usable hint, let the page ask the
+		// user which device they are connected to instead of hard-failing.
+		if len(options) > 0 {
+			return ok(c, map[string]interface{}{
+				"need_selection": true, "message": err.Error(),
+				"nas_options": options, "user_ip": params.UserIP,
+				"profile": params.Profile, "pushed": params.Pushed,
+				"ip_from_url": params.IPFromURL, "mac": params.MAC,
+				"ssid": params.SSID, "return_url": params.ReturnURL,
+				"binding_token": "", "expires_in": 0,
+				"payment_enabled": cfg.Payment.Enabled,
+			})
+		}
 		return fail(c, http.StatusBadRequest, "NAS_NOT_FOUND", err.Error(), nil)
 	}
 	token, err := portalWeb().IssueBinding(portalweb.Binding{
 		UserIP: params.UserIP, NASAddr: nasAddr, MAC: params.MAC,
 		SSID: params.SSID, ReturnURL: params.ReturnURL,
+		Profile: params.Profile, Pushed: params.Pushed, IPFromURL: params.IPFromURL,
 	})
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法生成接入绑定令牌", nil)
@@ -119,6 +248,9 @@ func PortalWebBootstrap(c echo.Context) error {
 		"ssid": params.SSID, "return_url": params.ReturnURL,
 		"binding_token": token, "expires_in": 600,
 		"payment_enabled": cfg.Payment.Enabled,
+		"profile":         params.Profile, "pushed": params.Pushed,
+		"ip_from_url": params.IPFromURL, "nas_options": options,
+		"mac_auth_enabled": cfg.Portal.MacAuthEnabled,
 	})
 }
 
@@ -149,8 +281,10 @@ func PortalWebLogin(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "INVALID_BINDING", "接入绑定已失效，请刷新页面", nil)
 	}
-	cfg := GetAppContext(c).Config()
-	if !cfg.Portal.TrustClientIPHint {
+	// Only a trusted NAS-pushed URL may supply a terminal IP that differs
+	// from the TCP source address (binding.IPFromURL). A direct visit always
+	// uses the TCP source IP, which is re-checked here against the binding.
+	if !binding.IPFromURL {
 		clientIP, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
 		if err != nil || clientIP != binding.UserIP {
 			return fail(c, http.StatusForbidden, "CLIENT_IP_MISMATCH", "终端 IP 与登录页绑定不一致", nil)
@@ -180,10 +314,13 @@ func PortalWebLogin(c echo.Context) error {
 		})
 	}
 
-	token, err := portalWeb().IssueSession(payload.Username, binding.UserIP, binding.NASAddr, binding.MAC)
+	token, err := portalWeb().IssueSession(payload.Username, binding.UserIP, binding.NASAddr, binding.MAC, binding.IPFromURL)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法生成会话令牌", nil)
 	}
+	// A successful interactive login seeds the MAC-first cache so a later
+	// MAC_QUERY (type 48) can answer "bound" without asking for a password.
+	upsertPortalMacBinding(c, binding, payload.Username)
 	portalWebAudit(c, payload.Username, "portal_web:login", "status=accepted nas="+binding.NASAddr+" ip="+binding.UserIP)
 	return ok(c, map[string]interface{}{
 		"authenticated": true,
@@ -205,7 +342,7 @@ func requirePortalWebSession(c echo.Context) (*portalweb.Session, string, error)
 	if err != nil {
 		return nil, "", err
 	}
-	if !GetAppContext(c).Config().Portal.TrustClientIPHint {
+	if !session.IPFromURL && !GetAppContext(c).Config().Portal.TrustClientIPHint {
 		clientIP, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
 		if err != nil || clientIP != session.UserIP {
 			return nil, "", errors.New("会话与终端 IP 不匹配")
@@ -264,9 +401,9 @@ func PortalWebSession(c echo.Context) error {
 		portalState["online"] = true
 	}
 	return ok(c, map[string]interface{}{
-		"username": session.Username,
-		"session":  portalState,
-		"account":  portalAccountSummary(c, session.Username),
+		"username":        session.Username,
+		"session":         portalState,
+		"account":         portalAccountSummary(c, session.Username),
 		"online_sessions": online,
 	})
 }
@@ -480,4 +617,3 @@ func registerPortalWebRoutes() {
 	webserver.ApiPOST("/portal/web/card", PortalWebCard)
 	webserver.ApiPOST("/portal/web/password", PortalWebPassword)
 }
-

@@ -109,6 +109,7 @@ func TestTableNameUniqueness(t *testing.T) {
 		"radius_upstream":                 true,
 		"radius_realm_route":              true,
 		"portal_nas":                      true,
+		"portal_mac_binding":              true,
 		"radius_acct_record":              true,
 		"radius_acct_dedup":               true,
 		"radius_auth_dedup":               true,

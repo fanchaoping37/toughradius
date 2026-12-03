@@ -47,6 +47,7 @@ interface ResourceSpec {
   editable?: FieldSpec[];
   creatable?: FieldSpec[];
   actions?: ReactElement;
+  showActions?: ReactElement;
 }
 
 // Shared renderers -----------------------------------------------------------
@@ -102,7 +103,7 @@ const makeResource = (spec: ResourceSpec) => {
   );
 
   const Show_ = () => (
-    <Show actions={<TopToolbar><ListButton /></TopToolbar>}>
+    <Show actions={spec.showActions ?? <TopToolbar><ListButton /></TopToolbar>}>
       <SimpleShowLayout>
         {spec.fields.map((f) => cloneElement(renderField(f, false), { key: f.source }))}
       </SimpleShowLayout>
@@ -227,14 +228,18 @@ const portalNasFields: FieldSpec[] = [
   { source: 'id', label: 'ID' },
   { source: 'name', label: '名称' },
   { source: 'addr', label: '地址' },
+  { source: 'port', label: '设备Portal端口', kind: 'number' },
   { source: 'secret', label: '密钥' },
+  { source: 'login_path', label: '登录页路径' },
   { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
   { source: 'remark', label: '备注' },
 ];
 const portalNasForm: FieldSpec[] = [
   { source: 'name', label: '名称', kind: 'text' },
   { source: 'addr', label: '地址', kind: 'text' },
+  { source: 'port', label: '设备Portal端口(默认2000)', kind: 'number' },
   { source: 'secret', label: '密钥', kind: 'text' },
+  { source: 'login_path', label: '登录页路径(如 /indexv1，配置到该NAS)', kind: 'text' },
   { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
   { source: 'remark', label: '备注', kind: 'text' },
 ];
@@ -250,6 +255,52 @@ export const PortalNasEdit = portalNas.Edit;
 export const PortalNasCreate = portalNas.Create;
 export const PortalNasShow = portalNas.Show;
 export const PortalNasIcon = PortalIcon;
+
+// 3b. Portal MAC bindings (MAC_QUERY type 48 cache) ------------------------
+const macBindingFields: FieldSpec[] = [
+  { source: 'id', label: 'ID' },
+  { source: 'mac', label: '终端MAC' },
+  { source: 'username', label: '绑定账号' },
+  { source: 'ssid', label: 'SSID' },
+  { source: 'user_ip', label: '终端IP' },
+  { source: 'nas_addr', label: '接入设备' },
+  { source: 'expires_at', label: '有效期至', kind: 'date' },
+  { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
+  { source: 'created_at', label: '创建时间', kind: 'date' },
+];
+const macBindingShowActions = (
+  <TopToolbar>
+    <ListButton />
+    <ActionButton
+      label="解绑(禁用)"
+      path="/portal-mac-bindings/:id"
+      method="PUT"
+      useRecord
+      confirmText="禁用后该 MAC 的 MAC_QUERY 将返回未绑定，用户需重新输入账号密码。"
+      fields={[{
+        name: 'status', label: '状态', type: 'select', required: true, defaultValue: 'disabled',
+        options: [{ value: 'disabled', label: 'disabled' }, { value: 'enabled', label: 'enabled' }],
+      }]}
+    />
+    <ActionButton
+      label="删除记录"
+      path="/portal-mac-bindings/:id"
+      method="DELETE"
+      useRecord
+      color="error"
+      confirmText="删除后该 MAC 绑定记录不可恢复。"
+    />
+  </TopToolbar>
+);
+const macBinding = makeResource({
+  name: 'portal-mac-bindings',
+  label: 'Portal MAC绑定',
+  fields: macBindingFields,
+  showActions: macBindingShowActions,
+});
+export const PortalMacBindingList = macBinding.List;
+export const PortalMacBindingShow = macBinding.Show;
+export const PortalMacBindingIcon = PortalIcon;
 
 // 4. Billing plans / accounts (read-mostly) ---------------------------------
 const accountFields: FieldSpec[] = [

@@ -14,7 +14,7 @@ elsewhere in the repository, so everything is reachable from a single place.
 | [Concepts & Terminology](./concepts.md) | AAA vocabulary, the authentication flow, password protocols |
 | [Quick Start](./quickstart.md) | Install, initialize, first user, debugging |
 | [Vendor Integration Guide](./vendor-guide.md) | Case studies: MikroTik, Huawei, Cisco, H3C, ZTE, iKuai, … |
-| [Portal / Hotspot Integration Boundary](./portal-hotspot-boundary.md) | Hard boundary: ToughRADIUS is the RADIUS AAA backend, not a hosted captive portal product |
+| [Portal / Hotspot Integration Boundary](./portal-hotspot-boundary.md) | Commercial edition hosts `/index` / `/indexvN` login + self-service pages; the NAS only pushes the URL and handles Portal V2 / RADIUS; single shared UDP 50100, dual entry and per-NAS page mapping |
 | [Scenario Cookbook](./cookbook.md) | End-to-end ops scenarios (five-part): MikroTik PPPoE / Hotspot / CoA; Huawei BRAS speed tiers / line binding / CoA; H3C / ZTE / iKuai / Cisco per-vendor diffs |
 | [Admin UI Manual](./admin-manual.md) | The management console, page by page |
 | [Operations Guide](./ops-guide.md) | Configuration reference, certificates, monitoring, backup, CLI tools |

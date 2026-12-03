@@ -39,6 +39,7 @@ const customEnglishMessages: TranslationMessages = {
     upstreams: 'Upstream AAA',
     realm_routes: 'Realm Routes',
     portal_nases: 'Portal NAS',
+    portal_mac_bindings: 'Portal MAC Bindings',
     billing_accounts: 'Billing Accounts',
     billing_plans: 'Plans',
     billing_subscriptions: 'Subscriptions',

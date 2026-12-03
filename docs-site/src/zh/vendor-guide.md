@@ -13,8 +13,10 @@ ToughRADIUS 下发什么、解析什么，以及设备侧的参考配置。
 > 📖 想要端到端的运维范例（PPPoE 分级套餐、Hotspot + MAC 认证、CoA / 强制下线）？
 > 见[场景实战手册](./cookbook.md)。本章是属性参考卡，实战手册是照着做的剧本。
 
-> **Portal 边界：** ToughRADIUS 是 RADIUS AAA 后端，不托管 Captive Portal
-> 登录页或访客开户注册流程。见
+> **Portal 边界：** 商业版由本系统托管用户登录页（`/index` 与每台 NAS 一个
+> `/indexvN`）与自助服务；NAS 只负责推送页面 URL、Portal V2 协议与 RADIUS
+> 交互，引流（DHCP/DNS/Captive 302）仍由 NAS 提供。访客开户注册、短信/微信/
+> 二维码营销仍不属于本系统。见
 > [Portal / Hotspot 对接边界](./portal-hotspot-boundary.md)。
 
 ## 任意设备的通用对接步骤

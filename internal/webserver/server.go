@@ -334,6 +334,16 @@ func (s *AdminServer) setupPortalWebStatic() {
 	s.root.GET("/portal", render)
 	s.root.GET("/portal/login", render)
 	s.root.GET("/portal/assets/*", staticHandler)
+
+	// Multiple hosted login page paths. Each NAS is configured with its own
+	// path (portal_nas.login_path): /indexv1 -> NAS A, /indexv2 -> NAS B,
+	// /indexv3 -> NAS C. /index is the direct-visit entry with no NAS push
+	// parameters. The page reads location.pathname and passes it to the
+	// bootstrap API as the NAS-selecting profile.
+	s.root.GET("/index", render)
+	for i := 1; i <= 99; i++ {
+		s.root.GET("/indexv"+strconv.Itoa(i), render)
+	}
 }
 
 // getWebStaticFS returns the embedded web static filesystem

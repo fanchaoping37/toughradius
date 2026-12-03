@@ -70,6 +70,7 @@ const menuGroups: MenuGroup[] = [
       { to: '/radius-upstreams', label: 'menu.upstreams', icon: <CloudQueueOutlinedIcon />, permissions: ['super', 'admin'] },
       { to: '/radius-realm-routes', label: 'menu.realm_routes', icon: <RouteOutlinedIcon />, permissions: ['super', 'admin'] },
       { to: '/portal-nases', label: 'menu.portal_nases', icon: <WifiOutlinedIcon />, permissions: ['super', 'admin'] },
+      { to: '/portal-mac-bindings', label: 'menu.portal_mac_bindings', icon: <WifiOutlinedIcon />, permissions: ['super', 'admin'] },
     ],
   },
   {

@@ -182,6 +182,7 @@ func (h *Handler) Middleware(next http.Handler) http.Handler {
 		// optional captive redirector.
 		if path == "/health" || path == h.cfg.LoginPath || path == "/favicon.ico" ||
 			path == "/portal" || strings.HasPrefix(path, "/portal/") ||
+			path == "/index" || strings.HasPrefix(path, "/indexv") ||
 			strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/static/") {
 			next.ServeHTTP(w, r)
 			return

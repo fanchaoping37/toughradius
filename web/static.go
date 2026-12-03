@@ -31,8 +31,9 @@ func GetAdminFileSystem() (http.FileSystem, error) {
 }
 
 // GetPortalFileSystem returns the hosted subscriber Portal page assets. The
-// NAS is configured with the /portal URL; it only redirects the browser and
-// never hosts the page itself.
+// NAS is configured with one of the hosted login page URLs (/portal,
+// /index, /indexv1, /indexv2 ...); it only redirects the browser and never
+// hosts the page itself. All paths render the same embedded index.html.
 func GetPortalFileSystem() (http.FileSystem, error) {
 	return getSubFS("portal")
 }

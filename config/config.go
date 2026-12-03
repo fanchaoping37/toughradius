@@ -168,32 +168,67 @@ type RadiusdConfig struct {
 	Debug bool `yaml:"debug" json:"debug"`
 }
 
-// PortalConfig controls the Huawei/CMCC Portal V2 UDP protocol server.
+// PortalConfig controls the Huawei/CMCC Portal V2 UDP protocol server and the
+// hosted subscriber login pages.
 //
-// Portal is protocol-only: the RADIUS Access-Request is sent by the NAS to
-// this instance's 1812 listener; no login page is hosted here. Register
-// Portal-capable NAS devices through /api/v1/portal-nases (addr + secret).
+// Port layout (mainstream commercial products: Huawei iMaster NCE-Campus /
+// S-series / WAC, H3C iMC / AC, Volcano Engine Feilian). It is NOT split:
+//
+//   - One UDP socket on bind_port (default 50100) both receives every
+//     NAS->Portal message (ACK_*, NTF_LOGOUT, STATUS_NOTIFY, MAC_QUERY
+//     type 0x30/48, heartbeat) and sends every Portal->NAS request
+//     (REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / ACK_MAC_QUERY
+//     type 0x31/49). Outgoing requests therefore also use source port 50100.
+//   - nas_port (default 2000) is the NAS's own Portal listener. Huawei
+//     documents "port 50100" on the device as the DESTINATION port for all
+//     messages the device sends to the Portal server, not a reply-to-source
+//     scheme — hence the single fixed local port on our side.
+//   - MAC_QUERY (48) and the active REQ_CHALLENGE/REQ_AUTH flow share the
+//     same 50100 socket and are distinguished by Type + SerialNo.
+//
+// The RADIUS Access-Request is still sent by the NAS to this instance's 1812
+// listener. Register Portal NAS devices through /api/v1/portal-nases; each
+// device's login_path is the page URL configured on that NAS (e.g. /indexv1).
 //
 // Environment variables:
 //   - TOUGHRADIUS_PORTAL_ENABLED
 //   - TOUGHRADIUS_PORTAL_BIND_HOST / _BIND_PORT / _NAS_PORT
 //   - TOUGHRADIUS_PORTAL_TIMEOUT / _RETRY / _SESSION_TTL
-//   - TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS / _TRUST_CLIENT_IP_HINT
+//   - TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS / _WEB_TRUST_CLIENT_IP_HINT
+//   - TOUGHRADIUS_PORTAL_WEB_TRUST_REDIRECT_USER_IP / _WEB_DEFAULT_PROFILE
+//   - TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED / _MAC_BINDING_TTL_HOURS / _MAC_AUTH_PASSWORD
 type PortalConfig struct {
 	Enabled    bool   `yaml:"enabled" json:"enabled"`
 	BindHost   string `yaml:"bind_host" json:"bind_host"`
-	BindPort   int    `yaml:"bind_port" json:"bind_port"`     // server listener, default 50100
+	BindPort   int    `yaml:"bind_port" json:"bind_port"`     // single local UDP port, default 50100
 	NASPort    int    `yaml:"nas_port" json:"nas_port"`       // NAS Portal port, default 2000
 	Timeout    int    `yaml:"timeout" json:"timeout"`         // seconds, default 5
 	Retry      int    `yaml:"retry" json:"retry"`             // retransmissions, default 2
 	SessionTTL int    `yaml:"session_ttl" json:"session_ttl"` // seconds, default 600
 
-	// The hosted subscriber login page is served at /portal and is the URL
-	// configured on the NAS. WebSessionHours bounds the signed self-service
-	// bearer token. TrustClientIPHint is opt-in for NAT / reverse-proxy
-	// deployments where the redirect parameter is the authoritative client IP.
-	WebSessionHours   int  `yaml:"web_session_hours" json:"web_session_hours"`
+	// Hosted subscriber login pages: /index (direct visit, no NAS parameters)
+	// and /indexv1 /indexv2 /indexv3 ... (one page path per NAS, configured
+	// as portal_nas.login_path). WebSessionHours bounds the signed
+	// self-service bearer token.
+	WebSessionHours int `yaml:"web_session_hours" json:"web_session_hours"`
+	// TrustClientIPHint allows a URL / proxy supplied terminal IP to override
+	// the TCP source address for DIRECT visits (reverse-proxy or NAT).
 	TrustClientIPHint bool `yaml:"trust_client_ip_hint" json:"trust_client_ip_hint"`
+	// TrustRedirectUserIP makes NAS-pushed redirect URLs authoritative for
+	// the terminal IP (wlanuserip / uaddress). Default true: the NAS observes
+	// the real client and the pushed nasip is checked against registered NAS.
+	TrustRedirectUserIP bool `yaml:"trust_redirect_user_ip" json:"trust_redirect_user_ip"`
+	// DefaultProfile is the login_path used when /index has no NAS hint and
+	// more than one Portal NAS is configured. Leave empty to require an
+	// explicit selection on the page.
+	DefaultProfile string `yaml:"default_profile" json:"default_profile"`
+
+	// MAC-first / MAC-trigger authentication (MAC_QUERY type 48). Disabled by
+	// default: without a dedicated RADIUS-side MAC credential and real-device
+	// capture verification we must not claim interoperability.
+	MacAuthEnabled     bool   `yaml:"mac_auth_enabled" json:"mac_auth_enabled"`
+	MacBindingTTLHours int    `yaml:"mac_binding_ttl_hours" json:"mac_binding_ttl_hours"`
+	MacAuthPassword    string `yaml:"mac_auth_password" json:"mac_auth_password"` // supports secret://TYPE/ref
 }
 
 // CaptiveConfig configures HTTP 302 redirection and the built-in login page.
@@ -688,15 +723,20 @@ var DefaultAppConfig = &AppConfig{
 		Debug:          true,
 	},
 	Portal: PortalConfig{
-		Enabled:           false,
-		BindHost:          "0.0.0.0",
-		BindPort:          50100,
-		NASPort:           2000,
-		Timeout:           5,
-		Retry:             2,
-		SessionTTL:        600,
-		WebSessionHours:   12,
-		TrustClientIPHint: false,
+		Enabled:             false,
+		BindHost:            "0.0.0.0",
+		BindPort:            50100,
+		NASPort:             2000,
+		Timeout:             5,
+		Retry:               2,
+		SessionTTL:          600,
+		WebSessionHours:     12,
+		TrustClientIPHint:   false,
+		TrustRedirectUserIP: true,
+		DefaultProfile:      "",
+		MacAuthEnabled:      false,
+		MacBindingTTLHours:  2,
+		MacAuthPassword:     "",
 	},
 	Captive: CaptiveConfig{
 		Enabled: false, BindAddr: ":80", LoginPath: "/captive/login", AuthorizedTTL: 86400,
@@ -834,6 +874,11 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvIntValue("TOUGHRADIUS_PORTAL_SESSION_TTL", &cfg.Portal.SessionTTL)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS", &cfg.Portal.WebSessionHours)
 	setEnvBoolValue("TOUGHRADIUS_PORTAL_WEB_TRUST_CLIENT_IP_HINT", &cfg.Portal.TrustClientIPHint)
+	setEnvBoolValue("TOUGHRADIUS_PORTAL_WEB_TRUST_REDIRECT_USER_IP", &cfg.Portal.TrustRedirectUserIP)
+	setEnvValue("TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE", &cfg.Portal.DefaultProfile)
+	setEnvBoolValue("TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED", &cfg.Portal.MacAuthEnabled)
+	setEnvIntValue("TOUGHRADIUS_PORTAL_MAC_BINDING_TTL_HOURS", &cfg.Portal.MacBindingTTLHours)
+	setEnvValue("TOUGHRADIUS_PORTAL_MAC_AUTH_PASSWORD", &cfg.Portal.MacAuthPassword)
 
 	setEnvBoolValue("TOUGHRADIUS_CAPTIVE_ENABLED", &cfg.Captive.Enabled)
 	setEnvValue("TOUGHRADIUS_CAPTIVE_BIND_ADDR", &cfg.Captive.BindAddr)

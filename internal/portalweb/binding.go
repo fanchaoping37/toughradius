@@ -8,17 +8,45 @@ import (
 	"strings"
 )
 
-var macPattern = regexp.MustCompile(`^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$`)
+var (
+	macPattern      = regexp.MustCompile(`^([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$`)
+	macPlainPattern = regexp.MustCompile(`^[0-9a-fA-F]{12}$`)
+	macCiscoPattern = regexp.MustCompile(`^([0-9a-fA-F]{4}\.){2}[0-9a-fA-F]{4}$`)
+	profilePattern  = regexp.MustCompile(`^/index(v[0-9]{1,3})?$`)
+)
 
 // RedirectParams is the subset of NAS redirect parameters the hosted login
 // page needs. Vendors use different names for the same values, so all common
 // aliases are accepted and normalized into one internal form.
+//
+// Two entry modes are supported:
+//
+//   - Pushed: the NAS intercepted an HTTP request and 302-redirected the
+//     browser to the login page URL with nasip / wlanuserip / usermac / ssid /
+//     url parameters. Terminal information comes from the URL.
+//   - Direct: the user typed the login page URL (e.g. /index or /indexv1)
+//     themselves; the NAS did not intercept or push anything. There are no
+//     terminal parameters, so the terminal IP MUST come from the TCP source
+//     address and the target NAS is identified by the page path (profile).
 type RedirectParams struct {
 	UserIP    string
 	NASAddr   string
 	MAC       string
 	SSID      string
 	ReturnURL string
+	Profile   string // login page path used as a NAS selector, e.g. /indexv1
+	Pushed    bool   // NAS redirect parameters were present
+	IPFromURL bool   // UserIP was taken from a NAS-pushed URL hint (may differ from TCP source)
+}
+
+// ParseOptions controls which client-IP hints are trusted.
+type ParseOptions struct {
+	// TrustHint allows a URL-supplied terminal IP to override the TCP source
+	// address for DIRECT visits (reverse proxy / NAT deployments).
+	TrustHint bool
+	// TrustRedirectUserIP makes a NAS-pushed wlanuserip / uaddress
+	// authoritative even when it differs from the TCP source address.
+	TrustRedirectUserIP bool
 }
 
 func firstValue(values url.Values, keys ...string) string {
@@ -55,66 +83,146 @@ func RemoteIPv4(remote string) (string, error) {
 	return ip.To4().String(), nil
 }
 
-// safeReturnURL accepts only same-site relative URLs. It prevents a NAS
-// redirect parameter from turning the login page into an open redirect.
+// safeReturnURL accepts same-site relative URLs and ordinary http(s)
+// absolute URLs pushed by the NAS (the original page the user wanted). It is
+// returned to the browser for a client-side jump only — the server never
+// follows it — and rejects javascript:/data:/credential-bearing URLs.
 func safeReturnURL(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+	if raw == "" {
 		return ""
+	}
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+		u, err := url.Parse(raw)
+		if err != nil || u.IsAbs() || u.Host != "" {
+			return ""
+		}
+		return u.RequestURI()
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.IsAbs() || u.Host != "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return ""
 	}
-	return u.RequestURI()
+	if u.User != nil || strings.Contains(u.Host, "@") {
+		return ""
+	}
+	return u.String()
 }
 
-// ParseRedirect normalizes redirect parameters supplied by the NAS. The
-// client IP always comes from the TCP connection; a query hint is only used
-// when trustHint is explicitly enabled (for example when the deployment sits
-// behind a trusted reverse proxy or the NAS redirects a NATed client).
-func ParseRedirect(values url.Values, remote string, trustHint bool) (*RedirectParams, error) {
+func normalizeMAC(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 32 {
+		return ""
+	}
+	switch {
+	case macPattern.MatchString(s):
+		return strings.ToUpper(strings.ReplaceAll(s, "-", ":"))
+	case macPlainPattern.MatchString(s):
+		return strings.ToUpper(strings.Join([]string{
+			s[0:2], s[2:4], s[4:6], s[6:8], s[8:10], s[10:12],
+		}, ":"))
+	case macCiscoPattern.MatchString(s):
+		flat := strings.ReplaceAll(s, ".", "")
+		return strings.ToUpper(strings.Join([]string{
+			flat[0:2], flat[2:4], flat[4:6], flat[6:8], flat[8:10], flat[10:12],
+		}, ":"))
+	default:
+		return ""
+	}
+}
+
+// normalizeProfile accepts only the hosted login page paths so a browser
+// cannot use the profile parameter as an arbitrary path/URL injector.
+func normalizeProfile(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if !strings.HasPrefix(s, "/") {
+		s = "/" + s
+	}
+	s = strings.TrimSuffix(s, "/")
+	if !profilePattern.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
+var (
+	nasIPKeys = []string{
+		"nas_addr", "nasip", "nas_ip", "wlanacip", "ac-ip", "acip",
+		"ac_addr", "basip", "bas_ip", "nas-ip",
+	}
+	userIPKeys = []string{
+		"user_ip", "wlanuserip", "userip", "client_ip", "ip",
+		"uaddress", "user-ipaddress", "user_ipaddress", "wlanuseripv4",
+		"wlan_user_ip", "useripaddress",
+	}
+	macKeys = []string{
+		"mac", "usermac", "user_mac", "wlanusermac", "client_mac",
+		"umac", "user-mac", "source-mac", "wlanusermac",
+	}
+	ssidKeys   = []string{"ssid", "wlanssid", "wlan_ssid"}
+	returnKeys = []string{
+		"url", "return", "redirect", "origurl", "target_url",
+		"redirect-url", "userurl", "original-url", "wlanuserurl",
+	}
+	profileKeys = []string{"profile", "login_path", "page", "entry"}
+)
+
+// ParseRedirect normalizes the two supported entry modes.
+//
+// Pushed mode is detected by the presence of a NAS address parameter. The
+// pushed user IP (wlanuserip / uaddress) is authoritative when
+// TrustRedirectUserIP is enabled; MAC / SSID / return URL are always taken
+// from the pushed URL. Direct mode ignores every user-IP hint and always uses
+// the TCP source address, because the user typed the URL and nothing from the
+// NAS is available. The page path (Profile) is the NAS selector in that case.
+func ParseRedirect(values url.Values, remote string, opts ParseOptions) (*RedirectParams, error) {
 	clientIP, err := RemoteIPv4(remote)
 	if err != nil {
 		return nil, err
 	}
-	hint := firstValue(values, "user_ip", "wlanuserip", "userip", "client_ip", "ip")
-	userIP := clientIP
-	if hint != "" {
-		hinted, err := RemoteIPv4(hint)
-		if err != nil {
-			return nil, errors.New("portal-web: invalid user IP in redirect URL")
-		}
-		if hinted != clientIP {
-			if !trustHint {
-				return nil, errors.New("portal-web: redirect client IP does not match the requesting address")
-			}
-			userIP = hinted
-		}
-	}
 
-	nasAddr := firstValue(values, "nas_addr", "nasip", "nas_ip", "wlanacip", "ac-ip", "acip", "ac_addr")
-	if nasAddr == "" {
-		return nil, errors.New("portal-web: redirect URL does not identify a NAS address")
-	}
+	nasAddr := firstValue(values, nasIPKeys...)
 	if len(nasAddr) > 128 || strings.ContainsAny(nasAddr, "\r\n\t ") {
 		return nil, errors.New("portal-web: invalid NAS address in redirect URL")
 	}
+	pushed := nasAddr != ""
 
-	mac := firstValue(values, "mac", "usermac", "user_mac", "wlanusermac", "client_mac")
-	if mac != "" {
-		if len(mac) > 32 || !macPattern.MatchString(mac) {
-			mac = "" // malformed MAC is harmless: the RADIUS session is keyed by IP
-		} else {
-			mac = strings.ToUpper(mac)
+	hint := firstValue(values, userIPKeys...)
+	var hintedIP string
+	if hint != "" {
+		h, err := RemoteIPv4(hint)
+		if err != nil {
+			return nil, errors.New("portal-web: invalid user IP in redirect URL")
 		}
+		hintedIP = h
+	}
+
+	userIP := clientIP
+	ipFromURL := false
+	switch {
+	case pushed && hintedIP != "" && opts.TrustRedirectUserIP:
+		userIP = hintedIP
+		ipFromURL = hintedIP != clientIP
+	case !pushed && hintedIP != "" && opts.TrustHint:
+		userIP = hintedIP
+		ipFromURL = hintedIP != clientIP
+	default:
+		// A mismatched, untrusted hint is ignored rather than rejected: the
+		// NAS may push a NATed value while trust is disabled. The TCP source
+		// address remains the safe fallback.
 	}
 
 	return &RedirectParams{
 		UserIP:    userIP,
 		NASAddr:   nasAddr,
-		MAC:       mac,
-		SSID:      firstValue(values, "ssid", "wlanssid", "wlan_ssid"),
-		ReturnURL: safeReturnURL(firstValue(values, "url", "return", "redirect", "origurl", "target_url")),
+		MAC:       normalizeMAC(firstValue(values, macKeys...)),
+		SSID:      firstValue(values, ssidKeys...),
+		ReturnURL: safeReturnURL(firstValue(values, returnKeys...)),
+		Profile:   normalizeProfile(firstValue(values, profileKeys...)),
+		Pushed:    pushed,
+		IPFromURL: ipFromURL,
 	}, nil
 }

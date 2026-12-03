@@ -75,6 +75,7 @@ import {
   ProxyUpstreamList, ProxyUpstreamEdit, ProxyUpstreamCreate, ProxyUpstreamShow, ProxyUpstreamIcon,
   RealmRouteList, RealmRouteEdit, RealmRouteCreate, RealmRouteShow, RealmRouteIcon,
   PortalNasList, PortalNasEdit, PortalNasCreate, PortalNasShow, PortalNasIcon,
+  PortalMacBindingList, PortalMacBindingShow, PortalMacBindingIcon,
   BillingAccountList, BillingAccountShow, BillingIconExport,
   BillingOrderList, BillingOrderShow,
   CoATaskList, CoATaskShow, CoATaskIcon,
@@ -193,6 +194,8 @@ const App = () => (
       create={RealmRouteCreate} show={RealmRouteShow} icon={RealmRouteIcon} />
     <Resource name="portal-nases" list={PortalNasList} edit={PortalNasEdit}
       create={PortalNasCreate} show={PortalNasShow} icon={PortalNasIcon} />
+    <Resource name="portal-mac-bindings" list={PortalMacBindingList}
+      show={PortalMacBindingShow} icon={PortalMacBindingIcon} />
     <Resource name="billing/accounts" list={BillingAccountList} show={BillingAccountShow} icon={BillingIconExport} />
     <Resource name="billing/orders" list={BillingOrderList} show={BillingOrderShow} />
     <Resource name="coa-tasks" list={CoATaskList} show={CoATaskShow} icon={CoATaskIcon} />

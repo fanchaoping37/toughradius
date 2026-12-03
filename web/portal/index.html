@@ -99,7 +99,7 @@
       <div class="logo">TR</div>
       <div>
         <h1>网络认证与自助服务</h1>
-        <p>账号密码登录后由 NAS 完成 RADIUS 认证与网络授权</p>
+        <p>账号密码 → Portal 协议 → NAS → RADIUS 认证，结果由接入设备返回</p>
       </div>
     </div>
     <span class="badge" id="portalBadge">Portal 服务检测中</span>
@@ -109,6 +109,11 @@
     <h2>登录网络</h2>
     <p class="sub">请输入账号与密码，认证结果由接入设备返回。</p>
     <div class="netinfo" id="netInfo">正在读取接入信息…</div>
+    <div id="nasPicker" hidden style="margin-bottom:16px">
+      <label for="nasSelect">选择接入设备</label>
+      <select id="nasSelect"></select>
+      <div class="msg" id="nasMsg"></div>
+    </div>
     <form id="loginForm" autocomplete="off">
       <label for="username">账号</label>
       <input id="username" name="username" autocomplete="username" placeholder="请输入账号" required>
@@ -181,7 +186,8 @@
   </section>
 
   <footer>
-    登录页由 ToughRADIUS 托管；NAS 负责推送本页 URL、执行 Portal 协议交互与 RADIUS 认证。<br>
+    登录页由 ToughRADIUS 托管；NAS 只负责把用户重定向到本页 URL，并接收 Portal 协议报文完成 RADIUS 认证。<br>
+    NAS 推送时 URL 携带终端信息；主动访问时终端 IP 取自请求源地址，目标 NAS 由本页路径（index / indexv1 / indexv2 …）识别。<br>
     认证成功后由 NAS 放行网络，本页的“下线”通过 Portal 协议通知 NAS。
   </footer>
 </div>
@@ -240,16 +246,71 @@
     });
   }
 
+  // Only /index and /indexvN are valid NAS-selecting page paths.
+  function pageProfile() {
+    var p = window.location.pathname.replace(/\/+$/, '');
+    return /^\/index(v[0-9]{1,3})?$/.test(p) ? p : '';
+  }
+
+  function bootstrapUrl() {
+    var params = new URLSearchParams(window.location.search);
+    var profile = pageProfile();
+    if (profile) params.set('profile', profile);
+    else params.delete('profile');
+    var q = params.toString();
+    return '/bootstrap' + (q ? '?' + q : '');
+  }
+
   function renderNetInfo() {
     if (!binding) return;
+    var mode = binding.pushed ? 'NAS 推送（URL 携带终端信息）' : '主动访问（无 NAS 参数）';
+    var ipSource = binding.ip_from_url ? 'URL 参数 wlanuserip' : '请求源 IP';
     $('netInfo').innerHTML =
-      '终端 IP：<b>' + esc(binding.user_ip) + '</b><br>' +
-      '接入设备：<b>' + esc(binding.nas_addr) + '</b>' +
-      (binding.ssid ? '　SSID：<b>' + esc(binding.ssid) + '</b>' : '') +
-      (binding.mac ? '<br>MAC：<b>' + esc(binding.mac) + '</b>' : '');
-    $('portalBadge').textContent = 'Portal 服务正常';
+      '接入方式：<b>' + esc(mode) + '</b><br>' +
+      '终端 IP：<b>' + esc(binding.user_ip) + '</b>（来源：' + esc(ipSource) + '）<br>' +
+      '接入设备：<b>' + esc(binding.nas_addr || '待选择') + '</b>' +
+      (binding.profile ? '　页面：<b>' + esc(binding.profile) + '</b>' : '') +
+      (binding.ssid ? '<br>SSID：<b>' + esc(binding.ssid) + '</b>' : '') +
+      (binding.mac ? '　MAC：<b>' + esc(binding.mac) + '</b>' : '');
+    $('portalBadge').textContent = binding.need_selection ? '请选择接入设备' : 'Portal 服务正常';
     var link = $('returnLink');
     if (binding.return_url) { link.href = binding.return_url; link.hidden = false; }
+  }
+
+  // A direct visitor may have typed an indexvN path that does not match the
+  // NAS they are actually behind. Offer an explicit device switch; the choice
+  // replaces the path so a refresh keeps the selection.
+  function renderNasSelector(data) {
+    var box = $('nasPicker'), sel = $('nasSelect');
+    var opts = data.nas_options || [];
+    if (data.pushed || opts.length < 2) { box.hidden = true; return; }
+    box.hidden = false;
+    sel.innerHTML = opts.map(function (o) {
+      return '<option value="' + esc(o.profile) + '">' +
+        esc(o.name || o.addr) + '（' + esc(o.profile) + '）</option>';
+    }).join('');
+    var current = data.profile || pageProfile();
+    if (current) sel.value = current;
+  }
+
+  function doBootstrap() {
+    return request(bootstrapUrl()).then(function (data) {
+      binding = data;
+      renderNetInfo();
+      renderNasSelector(data);
+      if (data.need_selection || !data.binding_token) {
+        $('loginBtn').disabled = true;
+        setMsg('loginMsg', data.message || '请先选择接入设备。', 'err');
+      } else {
+        $('loginBtn').disabled = false;
+        setMsg('loginMsg', '', '');
+      }
+      if (sessionToken && data.binding_token) {
+        return request('/session').then(function () { showApp(true); loadTab('status'); })
+          .catch(function () { sessionStorage.removeItem(TOKEN_KEY); sessionToken = ''; });
+      }
+      return data;
+    });
   }
 
   function showApp(show) {
@@ -350,7 +411,7 @@
 
   $('loginForm').addEventListener('submit', function (event) {
     event.preventDefault();
-    if (!binding) { setMsg('loginMsg', '接入信息尚未就绪，请刷新页面。', 'err'); return; }
+    if (!binding || !binding.binding_token) { setMsg('loginMsg', '请先选择接入设备，或刷新页面重试。', 'err'); return; }
     var username = $('username').value.trim();
     var password = $('password').value;
     if (!username || !password) { setMsg('loginMsg', '请输入账号和密码。', 'err'); return; }
@@ -410,14 +471,17 @@
       }).catch(function (err) { setMsg('passwordMsg', err.message, 'err'); });
   });
 
-  request('/bootstrap' + window.location.search).then(function (data) {
-    binding = data;
-    renderNetInfo();
-    if (sessionToken) {
-      request('/session').then(function () { showApp(true); loadTab('status'); })
-        .catch(function () { sessionStorage.removeItem(TOKEN_KEY); sessionToken = ''; });
-    }
-  }).catch(function (err) {
+  $('nasSelect').addEventListener('change', function () {
+    var p = this.value;
+    if (!p || p === pageProfile()) return;
+    var params = new URLSearchParams(window.location.search);
+    params.delete('profile');
+    var q = params.toString();
+    history.replaceState(null, '', p + (q ? '?' + q : ''));
+    doBootstrap().catch(function (err) { setMsg('nasMsg', err.message, 'err'); });
+  });
+
+  doBootstrap().catch(function (err) {
     $('netInfo').textContent = err.message;
     $('portalBadge').textContent = '接入信息不可用';
     setMsg('loginMsg', err.message, 'err');

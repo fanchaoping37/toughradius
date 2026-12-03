@@ -18,8 +18,11 @@ device side.
 > CoA / forced disconnect)? See the [Scenario Cookbook](./cookbook.md). This
 > chapter is the attribute reference card; the cookbook is the playbook.
 
-> **Portal boundary:** ToughRADIUS is the RADIUS AAA backend. It does not host
-> captive portal login pages or guest onboarding flows. See
+> **Portal boundary:** The commercial edition hosts the subscriber login pages
+> (`/index` and one `/indexvN` per NAS) plus self-service. The NAS only pushes
+> the page URL and handles Portal V2 / RADIUS; redirection (DHCP/DNS/Captive
+> 302) stays on the NAS. Guest onboarding and SMS/WeChat/QR marketing remain
+> out of scope. See
 > [Portal / Hotspot Integration Boundary](./portal-hotspot-boundary.md).
 
 ## Integration steps for any device

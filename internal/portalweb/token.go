@@ -26,6 +26,9 @@ type Binding struct {
 	MAC       string `json:"m,omitempty"`
 	SSID      string `json:"s,omitempty"`
 	ReturnURL string `json:"r,omitempty"`
+	Profile   string `json:"p,omitempty"` // login page path that selected the NAS
+	Pushed    bool   `json:"u,omitempty"` // NAS redirect entry (vs. direct visit)
+	IPFromURL bool   `json:"h,omitempty"` // terminal IP came from a NAS-pushed URL
 	Nonce     string `json:"o"`
 	Expires   int64  `json:"e"`
 }
@@ -34,12 +37,13 @@ type Binding struct {
 // authentication. All self-service handlers read the username from this
 // structure; no client-supplied username is ever trusted.
 type Session struct {
-	Username string `json:"u"`
-	UserIP   string `json:"i"`
-	NASAddr  string `json:"n"`
-	MAC      string `json:"m,omitempty"`
-	Nonce    string `json:"o"`
-	Expires  int64  `json:"e"`
+	Username  string `json:"u"`
+	UserIP    string `json:"i"`
+	NASAddr   string `json:"n"`
+	MAC       string `json:"m,omitempty"`
+	IPFromURL bool   `json:"h,omitempty"` // terminal IP came from a NAS-pushed URL
+	Nonce     string `json:"o"`
+	Expires   int64  `json:"e"`
 }
 
 // Manager signs and verifies Portal Web bindings and sessions. Keys are
@@ -146,14 +150,15 @@ func (m *Manager) VerifyBinding(token string) (*Binding, error) {
 }
 
 // IssueSession signs a bearer session for a successfully authenticated user.
-func (m *Manager) IssueSession(username, userIP, nasAddr, mac string) (string, error) {
+func (m *Manager) IssueSession(username, userIP, nasAddr, mac string, ipFromURL bool) (string, error) {
 	n, err := nonce()
 	if err != nil {
 		return "", err
 	}
 	s := Session{
 		Username: username, UserIP: userIP, NASAddr: nasAddr, MAC: mac,
-		Nonce: n, Expires: time.Now().Add(m.sessionTTL).Unix(),
+		IPFromURL: ipFromURL,
+		Nonce:     n, Expires: time.Now().Add(m.sessionTTL).Unix(),
 	}
 	return seal(s, m.sessionKey)
 }
