@@ -34,7 +34,6 @@ type portalNasPayload struct {
 	Name      string `json:"name" validate:"required,min=1,max=100"`
 	Addr      string `json:"addr" validate:"required,min=1,max=100"`
 	Port      *int   `json:"port" validate:"omitempty,port"`
-	Secret    string `json:"secret" validate:"omitempty,max=100"` // legacy field; not used by Portal V2
 	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
 	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	Remark    string `json:"remark" validate:"omitempty,max=500"`
@@ -45,7 +44,6 @@ type portalNasUpdatePayload struct {
 	Name      string `json:"name" validate:"omitempty,min=1,max=100"`
 	Addr      string `json:"addr" validate:"omitempty,min=1,max=100"`
 	Port      *int   `json:"port" validate:"omitempty,port"`
-	Secret    string `json:"secret" validate:"omitempty,max=100"` // legacy field; not used by Portal V2
 	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
 	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	Remark    string `json:"remark" validate:"omitempty,max=500"`
@@ -111,7 +109,7 @@ func CreatePortalNAS(c echo.Context) error {
 	}
 	item := domain.PortalNas{
 		NodeId: payload.NodeId, Name: payload.Name, Addr: payload.Addr,
-		Port: intOrDefault(payload.Port, 2000), Secret: payload.Secret,
+		Port: intOrDefault(payload.Port, 2000),
 		LoginPath: loginPath, Status: status, Remark: payload.Remark,
 	}
 	if err := GetDB(c).Create(&item).Error; err != nil {
@@ -150,9 +148,6 @@ func UpdatePortalNAS(c echo.Context) error {
 	}
 	if payload.Port != nil {
 		item.Port = *payload.Port
-	}
-	if payload.Secret != "" {
-		item.Secret = payload.Secret
 	}
 	if payload.LoginPath != "" {
 		loginPath := strings.TrimSpace(payload.LoginPath)
