@@ -4,7 +4,7 @@
 > 更新日期：2026-12-03
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`f769e10f0195b4e13fc8503856c864aceccd0b88`（Portal V2 16 字节固定头与无包级 Authenticator 代码修正；develop 起点 `a5a63a2`。Type 48 使用用户最新原始抓包确认的 16 字节固定头（报文从 `01 30` 开始，无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节），TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 ErrCode=0/1 始终响应，16 字节响应头按请求关联字段构造，并回显已由失败响应抓包确认的 MAC/BAS-IP/NAS-ID 上下文 TLV；成功响应属性布局尚未确认，不臆造用户名 TLV；MAC 查询内部解析 `RadiusUser.Username`，Portal Web bootstrap 可将其写入 binding token；Portal Web bootstrap 以 MAC 绑定解析账号并签入 binding token，页面预填锁定账号，切换无绑定 NAS 时清除旧账号，用户输入密码完成 Portal Challenge/Auth；RADIUS 普通账号 User-Name 是账号，RADIUS MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id，缺失/不匹配时 fail-closed，按统一 MAC 规范化比较；前序商业 Portal、自助服务与 AAA 基线见后续历史条目）
+> 基准提交：`1d67f12280be98880e3a2405a8661e635b6def04`（Portal V2 完整交互修正：SerialNo 逐请求分配、ReqID 认证关联、Type 8/14/50/52 按抓包解析；通知 ACK 未确认不回包；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -129,7 +129,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/app` | 应用装配、迁移、动态配置、缓存刷新、cron、metrics | 已接线 |
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
-| `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、auth_ticket、**REQ_MACBINDING_INFO 0x30 / ACK_MACBINDING_INFO 0x31** | 源码已统一 16 字节头并移除 Portal 包级 MD5；未测试、待真实设备验收 |
+| `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、Challenge/Auth/Logout、AFF_ACK_AUTH、Type 8/14/50/52 NAS 通知、Type 48/49 MAC 绑定查询、auth_ticket | 源码按 16 字节头、逐请求 SerialNo/认证 ReqID 与抓包字段实现；通知只解析分发、不猜 ACK；未测试、待真实设备验收 |
 | `internal/portalweb` | 登录页绑定令牌、自助会话令牌、**双入口（NAS 推送 / 主动访问）重定向解析**、内存限流 | 已接线（商业化交付面） |
 | `web/portal` | 托管用户 Portal 登录页与自助服务静态页面（嵌入二进制，服务在 `/index`、`/indexv1`、`/indexv2`、`/indexv3` …，`/portal` 兼容） | 已接线（商业化交付面） |
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
@@ -175,14 +175,14 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | Accounting | UDP 1813 | `radiusd.acct_port` | 启用 |
 | RadSec | TCP/TLS 2083 | `radiusd.radsec_port` | 启用（证书缺失时安全拒绝） |
 | DynAuth / CoA / DM | UDP 3799 | `radiusd.dynauth_port` | 关闭（`dynauth_enabled=false`） |
-| Portal V2（协议侧） | **单一 UDP 50100 收发共用（主流商业产品不分离）**：既收 NAS 的 ACK/NTF/STATUS/REQ_MACBINDING_INFO(0x30)，也作为 REQ_*/ACK_MACBINDING_INFO(0x31) 的本地源端口；目标为 NAS UDP 2000 | `portal.bind_port=50100` / `portal.nas_port=2000` / `portal_nas.port=2000` | 关闭 |
+| Portal V2（协议侧） | **单一 UDP 50100 收发共用**：既收 NAS 的 ACK_*、NTF_LOGOUT(8)、NTF_USER_HEARTBEAT(14)、NTF_MACUSER_LOGON(50)、NTF_MACUSER_LOGOUT(52)、REQ_MACBINDING_INFO(48)，也作为 REQ_* / ACK_MACBINDING_INFO(49) 的本地源端口；目标为 NAS UDP 2000 | `portal.bind_port=50100` / `portal.nas_port=2000` / `portal_nas.port=2000` | 关闭 |
 | Web 管理 + 用户 Portal 页面 | HTTP 1816 `/admin`、`/index`、`/indexv1`、`/indexv2`、`/indexv3` …（`/portal` 兼容）/ HTTPS 1817 | `web.port` / `web.tls_port` | 启用 |
 | Portal Web 自助 API | `/api/v1/portal/web/*`（免管理 JWT，签名绑定 / 会话令牌） | `portal.enabled` / `portal.web_session_hours` / `trust_redirect_user_ip` / `default_profile` | 随 Portal 启用 |
 | DHCPv4 / DNS / DHCPv6 / Captive | 67 / 53 / 547 / 80（**由 NAS 承担**） | 各段 `bind_addr`（仅参考实现） | 全部关闭 / **边界外** |
 
 - UDP 总开关 `radiusd.enabled`；关闭时不监听任何 RADIUS 端点。
 - **Portal V2 端口（澄清 5，采用主流商业产品，不分离）**：**单一 UDP 50100 socket** 既接收 NAS→Portal
-  全部报文（ACK_* / NTF_LOGOUT / STATUS_NOTIFY / **REQ_MACBINDING_INFO 0x30=48** / 心跳），也作为主动发送
+  全部已确认报文（ACK_* / NTF_LOGOUT(8) / NTF_USER_HEARTBEAT(14) / NTF_MACUSER_LOGON(50) / NTF_MACUSER_LOGOUT(52) / **REQ_MACBINDING_INFO 0x30=48**），也作为主动发送
   REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / **ACK_MACBINDING_INFO 0x31=49** 的本地（源）端口；
   目标为 **NAS UDP 2000**。华为设备命令 `port 50100` 定义为「设备向 Portal Server 发送报文时使用的目的端口」，
   **不是按源端口回包**；华为 iMaster NCE-Campus（固定 50100）、H3C iMC、火山飞连均不拆分端口。
@@ -735,7 +735,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS 已接线；PWD handler 与 registry 存在但配置枚举和 M12 验收未完成 | PWD 完整配置与真实客户端互通；SIM/AKA 需外部 AuC，FAST/TEAP/OTP 尚未交付 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎与正常路径接线（D3）；账期结算、发票、CSV 导出、信用控制与欠费自动停机 | 账单侧金额核对、并发压测、真实商户回调 |
 | CoA / Disconnect | 已实现，待验收 | RFC 5176、任务持久化、固定 ID 重投、DAS 双来源隔离与属性白名单；上游下线 DM/Stop（D4）；欠费停机 durable outbox；`unknown` 终局语义、租约 fencing、重启重投（托管密钥解析）、审计查询/CSV/JSON 导出 | 多实例并发与真实设备联调；给上游的 Accounting-Stop 未纳入 durable outbox |
-| Portal V2 + 用户 Portal Web | 已实现，待设备联调 | **单一 UDP 50100 收发共用**、Type 48 REQ_MACBINDING_INFO / Type 49 ACK_MACBINDING_INFO（ErrCode 0/1）、auth_ticket、管理桥；托管 `/index` / `/indexv1`~`/indexv99` 登录页与自助服务；**双入口**（NAS 推送取 URL 参数 / 主动访问取 TCP 源地址）、**多 NAS 页面映射**（`portal_nas.login_path` + 页面下拉切换）；binding_token 绑定终端 IP/NAS/入口模式、签名会话令牌、限流；自助查询/下单/充值/改密 API；`portal_mac_binding` Portal 登录记录（非 Type 48 权威源） | V3/H3C、PROJECT-JAVA 私有 MAC-Trigger、NAS Portal Client 需厂商抓包，保持边界外；ACK_MACBINDING_INFO 完整响应属性与设备放行行为需原始响应抓包；多实例 sticky、真实设备互通与 NAT 场景需客户验收 |
+| Portal V2 + 用户 Portal Web | 已实现（源码），待设备联调 | **单一 UDP 50100 收发共用**；Challenge/Auth/Logout 按抓包使用逐请求 SerialNo 与认证 ReqID；成功后 AFF_ACK_AUTH；Type 8 NTF_LOGOUT、Type 14 NTF_USER_HEARTBEAT、Type 50 NTF_MACUSER_LOGON、Type 52 NTF_MACUSER_LOGOUT 的抓包字段解析与事件分发；Type 48/49 MAC 绑定查询（ErrCode 0/1）；auth_ticket、管理桥；托管登录页与自助服务 | Type 8/14/50/52 通知 ACK 格式/重传规则无抓包证据，当前不回猜测 ACK；Type 49 成功响应属性与设备放行行为待抓包；时间字段语义、Portal 计数器与 RADIUS Accounting 的业务关系待确认；V3/H3C/私有 MAC-Trigger/NAS Portal Client 保持边界外；多实例 sticky 与真实设备验收待完成 |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅协议参考实现，默认关闭 | 不纳入商业化交付面 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 全接入类型统一账号转换转发、出站仅 PAP（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、运营商固定 IP 模板、跨重启上游 Stop 重投 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
@@ -755,9 +755,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 **当前验证状态（2026-12-03，基准 6d6893d）**：
 
-1. 按用户要求 **未执行测试、压力测试、真实设备联调**；仅做静态校验并全部通过：
-   `go build ./...`、`npm run type-check`、`npm run build`（13651 模块，仅 chunk 体积告警）。
-   静态构建通过不等于业务闭环验证，新增能力不得据此宣称"生产就绪"。
+1. **本轮 Portal 通知与 SerialNo 修正按用户要求未执行测试、构建、lint、压力测试或真实设备联调**。此前历史轮次的静态构建记录不代表本轮新增代码已构建；不得宣称本轮编译或测试通过。
 2. `dev-freeradius-compare` 的历史验证结果（全量 `go test ./...`、交叉编译、前端构建）
    属于该分支已合并工作，其证据随 46 个提交一并进入 develop，但针对本轮新增代码
    尚未重新做全量测试；不得把历史通过记录直接套用到新代码。
@@ -767,7 +765,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 4. **未验收边界**：真实 NAS / 运营商 AAA / 支付商户互通、支付金额核对、压力测试、
    生产数据库迁移演练、外部 KMS/HSM、多实例并发、License 部署、Webhook 接收端、
    安装升级回滚演练、正式等保测评；Portal 登录页与真实设备的 50100↔2000 抓包复核，
-   **ACK_MACBINDING_INFO 完整响应属性、Type 48 查询与 NAS 后续 RADIUS 认证端到端、
+   **Type 8/14/50/52 通知 ACK 语义与重传、Type 49 完整响应属性、Type 48 查询与 NAS 后续 RADIUS 认证端到端、
    双入口在 NAT/反代下的浏览器交互、多实例 sticky 路由**，均由客户下载代码后联调验收。
 5. 管理前端 32 个 Resource 与侧边栏五组菜单一一对应（新增「Portal MAC 绑定」）；商业化写端点均有确认式操作入口；
    `ActionButton` 对 `,string` 金额/ID 以字符串提交、对 bool 字段以 JSON 布尔提交。该核对为源码级，未做浏览器交互测试。
@@ -784,13 +782,11 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
    最终成功/失败取自 NAS ACK_AUTH；自助端点全部从签名令牌读取用户名，不信任请求体中的账号；
    支付下单金额取套餐价格、渠道取配置默认值；captive 参考实现显式放行 `/index` 与 `/indexv*`。
    未做浏览器交互、真实 NAS 或商户联调。
-9. **端口设计结论（资料调研 + 源码核对）**：主流商业产品（华为 iMaster NCE-Campus 固定 50100、H3C iMC、火山飞连）
-   **不拆分** Portal Server 端口；本项目 `internal/portal` 的 `Listen()` 与 `sendAndWait()` 共用同一 `net.PacketConn`，
-   单一 UDP 50100 既收 NAS 的 ACK/NTF/STATUS/REQ_MACBINDING_INFO(0x30)，也作为 REQ_*/ACK_MACBINDING_INFO(0x31) 的本地源端口，
-   目标为 NAS UDP 2000；华为 `port 50100` 是「设备发往 Portal Server 的目的端口」，非按源端口回包。
-10. **本轮交付规模**：45 张 GORM 实体表（新增 `portal_mac_binding`）、32 个管理端 Resource；
-    `go build ./...` / `npm run type-check` / `npm run build`（13651 模块，仅 chunk 体积告警）静态校验通过。
-    按用户要求未执行测试、压力测试、浏览器交互或真实设备联调；静态构建通过不等于业务闭环或生产就绪。
+9. **端口与普通 Portal V2 交互结论**：本项目 `internal/portal` 的 `Listen()` 与 `sendAndWait()` 共用同一 `net.PacketConn`，
+   单一 UDP 50100 既收 NAS 的 ACK_*、Type 8/14/50/52 通知与 Type 48 查询，也作为 Portal 发往 NAS UDP 2000 的本地源端口。
+   用户抓包确认 SerialNo 按请求分别分配，ReqID 在 Challenge 响应后用于认证关联；AFF_ACK_AUTH 沿用 Auth 请求编号。
+   Type 8/14/50/52 的 ACK 格式没有抓包证据，代码不发送推测 ACK。
+10. **本轮 Portal 协议修正**：新增 Type 8/14/50/52 抓包解析与事件分发，补齐 Type 50/52 属性编号及 Type 52 64 位流量计数合成；纠正 Type 14 心跳方向，删除将其误作 ACK_NTF_LOGOUT 的行为；删除无本轮抓包证据的 0x81/0x82 STATUS_NOTIFY 假设；修正 Challenge/Auth/Logout 的逐请求 SerialNo 与 ReqID 关联。按用户要求未运行测试、构建或 lint；真实设备互通仍待验收。
 ---
 
 
@@ -799,6 +795,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
+| 2026-12-03 | `1d67f122`（Portal V2 通知与请求关联代码；未测试） | **按用户提供的完整 Portal 交互抓包补齐协议闭环**：普通 Challenge/Auth/Logout 每个请求独立分配 SerialNo，ACK 回显请求编号，Challenge 返回 ReqID 供 Auth/AFF_ACK_AUTH 沿用，Logout 按抓包使用 ReqID=0；Type 14 明确为 NAS→Portal NTF_USER_HEARTBEAT，不再误用作 ACK_NTF_LOGOUT；新增 Type 8/14/50/52 通知解析与事件回调，补齐 Type 50/52 TLV 编号和 32 位计数解析/64 位 Octets 组合；Type 8/14/50/52 无 ACK 抓包，因此不回猜测 ACK；Type 52 不合成 RADIUS Accounting-Stop。同步更新 Portal 对接指南与协议规范。**按用户要求未运行测试、构建或 lint，真实 NAS 互通待验收。** |
 | 2026-12-03 | `f769e10f`（Portal 源码修正；未测试） | **Portal V2 协议与 NAS 凭据边界修正**：普通 Challenge/Auth/Logout 与 Type 48/49 统一使用 Ver=1 的 16 字节固定头，TLV 从偏移 16 开始；删除 Portal 包级 MD5 Authenticator 字段、编码、验证及旧 20/32 字节解析；仅保留 CHAP `ChapPassWord = MD5(ChapID || Password || Challenge)`；入站 NAS 采用登记源地址 / allow-list 约束，ACK 关联增加精确 NAS endpoint + UserIP + SerialNo + 预期响应 Type；Type 48/49 测试夹具使用用户真实 16 字节抓包，Type 49 响应回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性。Portal NAS 启动注册不再解析 Secret，管理 API 不再接收或返回 Portal Secret，`portal_nas.secret` 仅作为隐藏的历史数据库兼容列保留。同步更新 Portal 协议规范、对接指南、项目指南与 M15 路线图。**未运行测试、构建或真实设备联调；Type 49 成功响应属性布局与通知 ACK 语义仍需设备抓包确认。** |
 | 2026-12-03 | `a925504`（Portal Type 48/49 + RADIUS MAC identity + Web Portal account binding） | **按用户提供的原始 Type 48 十六进制修正协议与账号链路**：① Portal V2 与 Type 48/49 均使用 16 字节固定头，字段包括 Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum，TLV 从偏移 16 开始，不含独立 MD5 Authenticator；② Type 49 始终响应，ErrCode=0/1，按请求头结构回显，完整响应属性仍待原始 Type 49 抓包；③ MAC 绑定查询 `radius_user.mac_addr` + `bind_mac > 0`，返回真实账号 `RadiusUser.Username`，重复绑定 fail-closed；④ Portal Web bootstrap 复用同一查询，将绑定账号写入签名 binding token 并预填锁定用户名，仍由用户输入密码并走 Portal Challenge/Auth；⑤ 普通 RADIUS User-Name 为账号，MAC 认证 User-Name 为小写 MAC 且携带 Calling-Station-Id，认证识别/绑定校验使用统一 MAC 规范化；⑥ 增加原始 Type 48 解析/应答测试、RADIUS MAC 身份测试、Portal Web token 账号绑定测试及 PostgreSQL UDP 集成用例。未执行 gofmt/build/test/lint；Type 49 响应完整布局、设备放行行为和真实设备联调仍待验收。 |
 | 2026-12-03 | `6d6893d`（代码基准不变，文档整理） | **中文文档体系收敛**：README / AGENT / Agent 技能库说明与厂商 VSA 差距基线改为中文；`docs/roadmap.md` 与 `docs/feature-checklist.en.md` 收敛为中文唯一权威文件的兼容入口；项目导读按当前商业版架构重写；FreeRADIUS 早期对比与第三、第四批二开说明标记为历史证据；文档地图补齐权威层级、客户部署手册和归档资料；功能清单收窄 TR-N001–TR-N004，明确商业版计费支付、订户 Portal 与私有化租户管理属于产品范围；纠正 EAP-PWD 状态为“handler / registry 已存在，但配置枚举与 M12 互通验收未完成”。另澄清 Portal 主动访问终端 IP：默认取 TCP 源地址，只有显式启用 `portal.trust_client_ip_hint` 的反向代理 / NAT 部署才允许受信 URL 提示覆盖。**本轮仅文档整理，未执行构建、测试、设备联调或部署验收。** |
