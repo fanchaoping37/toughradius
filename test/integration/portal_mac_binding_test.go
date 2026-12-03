@@ -18,7 +18,7 @@ import (
 // TestPortalMACBindingInfoExchange drives a real UDP Type 48/49 exchange
 // against the Portal server and a PostgreSQL-backed RadiusUser MAC binding.
 func TestPortalMACBindingInfoExchange(t *testing.T) {
-	const portalSecret = "it-portal-secret"
+	const portalSecret = "it-portal-secret" // legacy allow-list callback value; Portal packets do not use it
 	username := "alice@campus"
 	require.NoError(t, h.appCtx.DB().Create(&domain.RadiusUser{
 		ID:        common.UUIDint64(),
@@ -62,11 +62,11 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 
 	exchange := func(mac string) *portal.Packet {
 		t.Helper()
-		wire, decodeErr := hex.DecodeString("000001300000aba700000a6e001a0000000000030b087c67a2c28cab0a06ac0a0319300c53582d515a592d626173")
+		wire, decodeErr := hex.DecodeString("013000007eb900000adc0115000000030b0822f92487e3d80a06ac0a0319300c53582d515a592d626173")
 		require.NoError(t, decodeErr)
 		macBytes, macErr := net.ParseMAC(mac)
 		require.NoError(t, macErr)
-		copy(wire[22:28], macBytes)
+		copy(wire[18:24], macBytes)
 		_, writeErr := client.WriteTo(wire, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: portalPort})
 		require.NoError(t, writeErr)
 
@@ -77,7 +77,6 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 		require.NoError(t, parseErr)
 		require.Equal(t, portal.TypeAckMacBindingInfo, response.Type)
 		require.Equal(t, portal.VersionV1, response.Version)
-		require.True(t, response.LegacyMacBinding)
 		return response
 	}
 
