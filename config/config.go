@@ -223,12 +223,11 @@ type PortalConfig struct {
 	// explicit selection on the page.
 	DefaultProfile string `yaml:"default_profile" json:"default_profile"`
 
-	// MAC-first / MAC-trigger authentication (MAC_QUERY type 48). Disabled by
-	// default: without a dedicated RADIUS-side MAC credential and real-device
-	// capture verification we must not claim interoperability.
-	MacAuthEnabled     bool   `yaml:"mac_auth_enabled" json:"mac_auth_enabled"`
-	MacBindingTTLHours int    `yaml:"mac_binding_ttl_hours" json:"mac_binding_ttl_hours"`
-	MacAuthPassword    string `yaml:"mac_auth_password" json:"mac_auth_password"` // supports secret://TYPE/ref
+	// MacAuthEnabled gates Portal Type 48 MAC binding lookups. Disabled by
+	// default; when enabled, the lookup uses RadiusUser.MacAddr and does not
+	// require a separate MAC authentication password.
+	MacAuthEnabled     bool `yaml:"mac_auth_enabled" json:"mac_auth_enabled"`
+	MacBindingTTLHours int  `yaml:"mac_binding_ttl_hours" json:"mac_binding_ttl_hours"`
 }
 
 // CaptiveConfig configures HTTP 302 redirection and the built-in login page.
@@ -736,7 +735,6 @@ var DefaultAppConfig = &AppConfig{
 		DefaultProfile:      "",
 		MacAuthEnabled:      false,
 		MacBindingTTLHours:  2,
-		MacAuthPassword:     "",
 	},
 	Captive: CaptiveConfig{
 		Enabled: false, BindAddr: ":80", LoginPath: "/captive/login", AuthorizedTTL: 86400,
@@ -878,7 +876,6 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvValue("TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE", &cfg.Portal.DefaultProfile)
 	setEnvBoolValue("TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED", &cfg.Portal.MacAuthEnabled)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_MAC_BINDING_TTL_HOURS", &cfg.Portal.MacBindingTTLHours)
-	setEnvValue("TOUGHRADIUS_PORTAL_MAC_AUTH_PASSWORD", &cfg.Portal.MacAuthPassword)
 
 	setEnvBoolValue("TOUGHRADIUS_CAPTIVE_ENABLED", &cfg.Captive.Enabled)
 	setEnvValue("TOUGHRADIUS_CAPTIVE_BIND_ADDR", &cfg.Captive.BindAddr)
