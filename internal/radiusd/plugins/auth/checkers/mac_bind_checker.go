@@ -7,6 +7,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/radiusd/plugins/auth"
 	vendorparsers "github.com/talkincode/toughradius/v9/internal/radiusd/plugins/vendorparsers"
 	"github.com/talkincode/toughradius/v9/pkg/common"
+	"layeh.com/radius/rfc2865"
 )
 
 // MacBindChecker enforces MAC binding
@@ -29,19 +30,32 @@ func (c *MacBindChecker) Check(ctx context.Context, authCtx *auth.AuthContext) e
 		profileCache = authCtx.Metadata["profile_cache"]
 	}
 
-	// Skip MAC bind check
+	// A RADIUS MAC-auth request uses the normalized MAC as User-Name and
+	// also carries Calling-Station-Id. Validate both identities even when the
+	// subscriber's optional stored-MAC binding flag is disabled.
+	vendorReq, ok := authCtx.VendorRequest.(*vendorparsers.VendorRequest)
+	if !ok || vendorReq == nil {
+		if authCtx.IsMacAuth {
+			return errors.NewMacBindError()
+		}
+		return nil
+	}
+	if authCtx.IsMacAuth {
+		if authCtx.Request == nil || authCtx.Request.Packet == nil {
+			return errors.NewMacBindError()
+		}
+		usernameMAC := common.NormalizeMACAddress(rfc2865.UserName_GetString(authCtx.Request.Packet))
+		requestMAC := common.NormalizeMACAddress(vendorReq.MacAddr)
+		if usernameMAC == "" || requestMAC == "" || usernameMAC != requestMAC {
+			return errors.NewMacBindError()
+		}
+	}
+
+	// Enforce the account's configured MAC binding when enabled.
 	if user.GetBindMac(profileCache) == 0 {
 		return nil
 	}
-
-	// Get MAC addresses from the vendor request
-	vendorReq, ok := authCtx.VendorRequest.(*vendorparsers.VendorRequest)
-	if !ok || vendorReq == nil {
-		return nil
-	}
-
-	// e.g., if both the user MAC and request MAC are present, ensure they match
-	if common.IsNotEmptyAndNA(user.MacAddr) && vendorReq.MacAddr != "" {
+	if common.IsNotEmptyAndNA(user.MacAddr) {
 		userMAC := common.NormalizeMACAddress(user.MacAddr)
 		requestMAC := common.NormalizeMACAddress(vendorReq.MacAddr)
 		if userMAC == "" || requestMAC == "" || userMAC != requestMAC {
