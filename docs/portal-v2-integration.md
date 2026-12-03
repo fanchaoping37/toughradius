@@ -206,7 +206,7 @@ POST /api/v1/portal-nases
 
 - 暂不支持 V3（字段布局与安全机制需单独依据设备资料确认，不预设 SHA256 验证字）、H3C iMC 私有方言、IPv6 用户属性 0xf1、USER_SYN 同步。
 - 普通 Portal V2 Challenge/Auth/Logout、Type 14 心跳通知、Type 50/52 MAC 用户通知与 Type 48/49 MAC 绑定查询均按本轮抓包使用 16 字节 Version=1 固定头，TLV 从偏移 16 开始；Portal 整包 MD5 Authenticator 的计算与校验已删除，仅保留 CHAP `ChapPassWord` 的 MD5。普通请求按每请求独立 SerialNo，认证 ReqID 从 ACK_CHALLENGE 返回并由 Auth 流程沿用。
-- Type 8/50/52 的 NAS→Portal 通知字段已接入解析与事件分发；Type 8 按 H3C 官方流程回 ACK_NTF_LOGOUT(0x0d)，但目标设备 ACK 字段布局待抓包确认。Type 14 为 Portal→NAS 心跳，提供显式单向发送方法；H3C 文档中的 NTF_USER_HEARTBEAT/ACK_NTF_USER_HEARTBEAT 是另一组 Type 15/16 消息，本次没有抓包，不实现。Type 52 的 Session-Time 单位/基准未确认，保留原始 32 位值；Portal 计数器不替代 RADIUS Accounting。
+- Type 8/50/52 的 NAS→Portal 通知字段已接入解析与事件分发；Type 8 按 H3C 官方流程回 ACK_NTF_LOGOUT(0x0d)，但目标设备 ACK 字段布局待抓包确认。Type 14 为 Portal→NAS 心跳，提供显式单向发送方法；H3C 官方文档还列出 NTF_USER_HEARTBEAT/ACK_NTF_USER_HEARTBEAT 名称，第三方 dissector 映射为 Type 15/16；本次没有抓包，不实现。Type 52 的 Session-Time 单位/基准未确认，保留原始 32 位值；Portal 计数器不替代 RADIUS Accounting。
 - Type 48/49 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部结果使用真实账号判定唯一绑定；Type 49 ErrCode=0/1 并回显已确认的上下文 TLV，成功响应用户名属性待抓包确认。**本轮未运行测试、构建或 lint，尚未进行真实设备互通验收**；Type 49 成功响应属性布局和 NAS 放行行为仍需设备抓包确认。
 - Portal 协议会话、自助服务令牌撤销表、MAC 绑定查询并发状态在进程内存，多实例需 sticky 路由或共享缓存。
 - RADIUS 用户密码当前是明文兼容字段，修改密码后仍以明文写回；密码哈希化需要同步改造 RADIUS 认证管线。
