@@ -479,7 +479,7 @@ Type 52 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID
 **通知应答与账务边界**
 
 - 当前证据没有 Type 8、14、50、52 对应的 ACK 报文；因此不定义 ACK Type、ACK TLV、成功码或重传策略。特别是 0x0e 已由抓包确认是 NAS→Portal 的 NTF_USER_HEARTBEAT，不能作为 ACK_NTF_LOGOUT 使用。
-- Type 8 可清理本地同一 NAS 的 Portal 临时认证上下文；Type 14/50/52 作为通知事件分发。Type 50/52 不自动创建或关闭 RADIUS Accounting Session。
+- Type 8 收到后清理本地同一 NAS 的 Portal 临时认证上下文并发送 ACK_NTF_LOGOUT；Type 14 由 Portal 显式发往 NAS；Type 50/52 作为 NAS 通知事件分发。Type 50/52 不自动创建或关闭 RADIUS Accounting Session。
 - Type 52 的流量计数可组合为 Gigawords * 2^32 + Octets，但只作为 Portal 通知提供的计数；不能替代 RADIUS Accounting-Stop、不能合成 Stop，也不能直接作为权威计费事实。
 - 本轮提供的 Type 50/52 属于本小节普通 Portal V2 抓包；不得与 5.3 节 PROJECT-JAVA 私有 MAC-Trigger 中同编号消息混为一谈。编号相同不表示协议族、方向、字段或 ACK 语义相同。
 - Type 9/10 REQ_INFO / ACK_INFO 当前仅保留代码兼容常量，本次没有对应抓包；Type 0x81/0x82 STATUS_NOTIFY / ACK_STATUS_NOTIFY 也没有本次抓包证据，不能列为已确认消息或发送应答。
