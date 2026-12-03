@@ -92,8 +92,8 @@
 | NAS Portal Client | UDP 2000（NAS 侧） | Portal 应用 → NAS | **未实现该协议族** | UNVERIFIED / 边界外 | PROJECT-JAVA（参考范式 4.x） |
 | Portal MAC-Trigger（私有） | UDP 50100（Server 侧） | NAS → Server | **未实现该协议族** | UNVERIFIED / 边界外 | PROJECT-JAVA（参考范式 5.x） |
 
-> **同一编号 48/49 的两套语义**：华为/CMCC **Portal V2 标准**报文 `REQ_MACBINDING_INFO = 0x30(48)` /
-> `ACK_MACBINDING_INFO = 0x31(49)` 是 32 字节头的 MAC 缓存查询，本项目已在 Portal V2 通道实现；
+> **同一编号 48/49 的两套语义**：本项目当前 Portal Type 48/49 按用户提供的抓包命名为 `REQ_MACBINDING_INFO = 0x30(48)` /
+> `ACK_MACBINDING_INFO = 0x31(49)` 是当前 Portal 50100 通道的 MAC 绑定信息查询；本次抓包的设备型号 / 软件版本尚未登记，不能将命名推广为所有 Huawei/CMCC 设备的通用规范；
 > PROJECT-JAVA 参考范式的 **MAC-Trigger 私有协议** Type 48/49 是另一套 16 字节头 + Profile 扩展的
 > 绑定查询（见 5.3），仍为边界外。**编号相同不代表报文头、字段、摘要或业务语义相同，禁止跨协议族推断兼容。**
 
@@ -429,7 +429,7 @@ ToughRADIUS 现状：
 - **Type 49 ErrCode**：`ErrCode=0` 表示 MAC 绑定查询成功；`ErrCode=1` 表示查询失败 / 没有有效绑定。无论命中与否都必须回复 Type 49；未命中不能静默丢弃请求。响应验证字仍按当前 Portal 包装器的响应算法，以请求 Authenticator 作为输入。
 - **唯一数据源**：查询 `radius_user.mac_addr`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。MAC 比较统一规范化，支持冒号、短横线、紧凑十六进制和 Cisco dotted 表示。查询异常、无效 MAC、未命中或出现重复绑定均返回 ErrCode=1。
 - **业务边界**：Type 48/49 只查询并返回绑定信息；Portal **不**因命中而主动发 `REQ_CHALLENGE / REQ_AUTH`。NAS 根据 Type 49 结果决定是否发起后续 RADIUS Access-Request，最终认证结果由 RADIUS Access-Accept / Access-Reject 决定。Portal Web 用户名密码登录仍走独立的 Challenge/Auth 链路。
-- **兼容与证据缺口**：代码接受 Version=1 / Version=2，并在 Type 49 中回显 Type 48 的版本。用户提供的解码结果未包含 Session-ID / Bas-IP / NAS-ID 的数值 TLV 类型，因此 Session-ID 当前按抓包属性顺序兼容提取；取得原始十六进制报文后，应将其 TLV 类型固化为明确常量并增加逐字节验收。设备型号与软件版本也尚未登记，不能据此宣称通用厂商互通。
+- **兼容与证据缺口**：代码接受 Version=1 / Version=2，并在 Type 49 中回显 Type 48 的版本。用户提供的解码结果未包含 Session-ID / Bas-IP / NAS-ID 的数值 TLV 类型，因此 Session-ID 当前按抓包属性顺序兼容提取；且 Portal Session-ID 与 RADIUS User-Name / Calling-Station-Id 示例 MAC 存在值不一致，取得修正后的同一终端原始十六进制报文后，应将 TLV 类型固化为明确常量并增加逐字节验收。设备型号与软件版本也尚未登记，不能据此宣称通用厂商互通。
 - **与 PROJECT-JAVA 私有 MAC-Trigger 的区别**：5.3 节仍描述另一套独立私有协议，不能按相同 Type 48/49 编号推断报文兼容。
 - **托管登录页与自助服务**：登录页由本项目托管；NAS 只配置 URL 并推送用户浏览器。签名 `binding_token` 固定终端 IP / NAS / 入口模式，认证成功后签发自助服务令牌。
 - **两种入口**：NAS 推送时从 URL 读取终端参数并校验 NAS 白名单；主动访问时默认使用 TCP 请求源 IP，除非显式信任反向代理 / NAT 提示。
