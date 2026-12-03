@@ -44,7 +44,7 @@
 | M12 | EAP-PWD 口令认证（按需） | TR-F004 | P3 | 计划中 |
 | M13 | 双语文档站点（mdbook） | TR-F023 | P2（优先） | 已交付 |
 | M14 | 认证后端扩展（LDAP / AD bind，PAP 族） | TR-F025 | P2 | 进行中 |
-| M15 | Portal MAC 绑定查询协议对齐 | TR-F006 / TR-F018 | P1 | 进行中（本次 PR） |
+| M15 | Portal V2 / MAC 绑定查询协议对齐 | TR-F006 / TR-F018 | P1 | 源码已修正，未测试 / 待设备验收 |
 
 ---
 
@@ -338,7 +338,8 @@
 - [x] M15.1 Type 49 ErrCode 0/1 语义、无论命中与否均响应；Type 48 不触发 Portal Challenge/Auth。
 - [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号 `RadiusUser.Username`；Portal 与 RADIUS 共用 MAC 规范化，重复绑定 fail-closed。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id。
 - [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
-- [x] M15.4 根据新增原始 Type 48 十六进制报文，固化 20 字节 Version=1 头与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID，并增加逐字节测试；Type 49 完整响应原始抓包仍待补充。
+- [x] M15.4 根据用户最新原始 Type 48 报文，固化 16 字节 Version=1 固定头（无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节）与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 完整响应原始抓包仍待补充。
+- [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按 SerialNo、响应 Type 与 NAS 源地址关联。源码已更新，按用户要求未运行测试；真实设备互通仍待验收。
 - **交付状态**：实现已进入功能分支 PR；测试 / 构建 / lint 尚未在本执行环境运行，真实 NAS 联调待验证。
 
 ## Agent 排期约定
