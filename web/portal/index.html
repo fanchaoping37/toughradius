@@ -271,7 +271,8 @@
       '接入设备：<b>' + esc(binding.nas_addr || '待选择') + '</b>' +
       (binding.profile ? '　页面：<b>' + esc(binding.profile) + '</b>' : '') +
       (binding.ssid ? '<br>SSID：<b>' + esc(binding.ssid) + '</b>' : '') +
-      (binding.mac ? '　MAC：<b>' + esc(binding.mac) + '</b>' : '');
+      (binding.mac ? '　MAC：<b>' + esc(binding.mac) + '</b>' : '') +
+      (binding.bound_username ? '<br>MAC 绑定账号：<b>' + esc(binding.bound_username) + '</b>' : '');
     $('portalBadge').textContent = binding.need_selection ? '请选择接入设备' : 'Portal 服务正常';
     var link = $('returnLink');
     if (binding.return_url) { link.href = binding.return_url; link.hidden = false; }
@@ -296,6 +297,14 @@
   function doBootstrap() {
     return request(bootstrapUrl()).then(function (data) {
       binding = data;
+      if (data.bound_username) {
+        $('username').value = data.bound_username;
+        $('username').readOnly = true;
+        $('username').title = '当前终端 MAC 已绑定此账号';
+      } else {
+        $('username').readOnly = false;
+        $('username').title = '';
+      }
       renderNetInfo();
       renderNasSelector(data);
       if (data.need_selection || !data.binding_token) {
