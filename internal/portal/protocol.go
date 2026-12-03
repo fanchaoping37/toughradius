@@ -2,7 +2,7 @@
 // (the de-facto standard for Web authentication in mainland China).
 //
 // Scope: server-side UDP protocol exchange with NAS devices — Challenge,
-// Auth, Logout, Info, MAC_QUERY (type 0x30 / 48) and notification messages.
+// Auth, Logout, Info, REQ_MACBINDING_INFO (type 0x30 / 48) and notification messages.
 // RADIUS authentication is performed by the NAS against ToughRADIUS on UDP
 // 1812; this package does not issue RADIUS requests itself.
 //
@@ -22,7 +22,7 @@
 //     时使用的目的端口号，缺省情况下为 50100". It is NOT a reply-to-source-
 //     port scheme, which is exactly why the Portal server must keep one
 //     fixed local port for both directions.
-//   - MAC_QUERY (0x30) and ACK_MAC_QUERY (0x31) travel on that same 50100
+//   - REQ_MACBINDING_INFO (0x30) and ACK_MACBINDING_INFO (0x31) travel on that same 50100
 //     channel; they are distinguished by the Type field, not by a port.
 //   - Consequently: receiving type 48 and actively sending REQ_CHALLENGE /
 //     REQ_AUTH do NOT need separate ports. This matches mainstream products.
