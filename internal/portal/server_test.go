@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"encoding/hex"
 	"net"
 	"sync"
 	"testing"
@@ -273,5 +274,100 @@ func TestRequestTimeout(t *testing.T) {
 	_, err = s.Challenge(&NAS{Addr: "127.0.0.1:19998"}, "u", net.ParseIP("1.1.1.1"))
 	if err != ErrRequestTimeout {
 		t.Errorf("expected ErrRequestTimeout, got %v", err)
+	}
+}
+
+
+func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
+	tests := []struct {
+		name     string
+		resolver func(MacQuery) MacQueryResult
+		wantCode byte
+		wantUser string
+	}{
+		{
+			name: "binding found",
+			resolver: func(q MacQuery) MacQueryResult {
+				if q.MAC != "7C:67:A2:C2:8C:AB" || q.BASIP != "172.10.3.25" || q.NASID != "SX-QZY-bas" {
+					t.Errorf("resolver query fields = %+v", q)
+				}
+				return MacQueryResult{Matched: true, Username: "alice@campus"}
+			},
+			wantCode: ErrSuccess,
+			wantUser: "alice@campus",
+		},
+		{
+			name: "binding not found",
+			resolver: func(MacQuery) MacQueryResult { return MacQueryResult{} },
+			wantCode: ErrReject,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			nasConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer nasConn.Close()
+			nasPort := nasConn.LocalAddr().(*net.UDPAddr).Port
+			s := NewServer(ServerConfig{
+				BindHost: "127.0.0.1",
+				NASPort:  nasPort,
+				SecretFor: func(host string) (string, bool) {
+					return testNASSecret, host == "127.0.0.1"
+				},
+				OnMacQuery: tt.resolver,
+			})
+			s.conn = serverConn
+			t.Cleanup(func() { _ = s.Close() })
+			go func() { _ = s.serve(serverConn) }()
+
+			client, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_ = client.SetReadDeadline(time.Now().Add(time.Second))
+
+			wire, err := hex.DecodeString("000001300000aba700000a6e001a0000000000030b087c67a2c28cab0a06ac0a0319300c53582d515a592d626173")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.WriteTo(wire, serverConn.LocalAddr()); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, MaxPacketLen+1)
+			n, _, err := client.ReadFrom(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply, err := Parse(buf[:n])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reply.Type != TypeAckMacBindingInfo || reply.Version != VersionV1 || reply.ErrCode != tt.wantCode {
+				t.Fatalf("reply type/code = %s/%d, want ACK_MACBINDING_INFO/%d", reply.Type, reply.ErrCode, tt.wantCode)
+			}
+			if !reply.LegacyMacBinding {
+				t.Fatal("Type 49 did not use the captured legacy MAC-binding wire format")
+			}
+			if got := reply.GetStringAttr(AttrUserName); got != tt.wantUser {
+				t.Errorf("reply username = %q, want %q", got, tt.wantUser)
+			}
+			if tt.wantUser != "" && reply.MacAddress() != "7C:67:A2:C2:8C:AB" {
+				t.Errorf("reply MAC = %q, want binary MAC 7C:67:A2:C2:8C:AB", reply.MacAddress())
+			}
+
+			// Type 48 only answers the binding lookup. It must never send a
+			// follow-up Challenge/Auth request to the NAS.
+			_ = nasConn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+			if _, _, err := nasConn.ReadFrom(make([]byte, MaxPacketLen+1)); err == nil {
+				t.Fatal("Type 48 handler unexpectedly sent a Portal request to NAS")
+			}
+		})
 	}
 }

@@ -24,6 +24,7 @@ type Binding struct {
 	UserIP    string `json:"i"`
 	NASAddr   string `json:"n"`
 	MAC       string `json:"m,omitempty"`
+	BoundUsername string `json:"a,omitempty"`
 	SSID      string `json:"s,omitempty"`
 	ReturnURL string `json:"r,omitempty"`
 	Profile   string `json:"p,omitempty"` // login page path that selected the NAS

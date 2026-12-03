@@ -1,8 +1,9 @@
-// Package portal implements the Huawei / CMCC Portal protocol version 2
-// (the de-facto standard for Web authentication in mainland China).
+// Package portal implements the Portal server protocol. Standard login exchanges
+// use the Huawei / CMCC Portal V2 format; the captured Type 48/49 MAC-binding
+// exchange uses a distinct Version 1 wire layout.
 //
 // Scope: server-side UDP protocol exchange with NAS devices — Challenge,
-// Auth, Logout, Info, MAC_QUERY (type 0x30 / 48) and notification messages.
+// Auth, Logout, Info, REQ_MACBINDING_INFO (type 0x30 / 48) and notification messages.
 // RADIUS authentication is performed by the NAS against ToughRADIUS on UDP
 // 1812; this package does not issue RADIUS requests itself.
 //
@@ -22,24 +23,24 @@
 //     时使用的目的端口号，缺省情况下为 50100". It is NOT a reply-to-source-
 //     port scheme, which is exactly why the Portal server must keep one
 //     fixed local port for both directions.
-//   - MAC_QUERY (0x30) and ACK_MAC_QUERY (0x31) travel on that same 50100
+//   - REQ_MACBINDING_INFO (0x30) and ACK_MACBINDING_INFO (0x31) travel on that same 50100
 //     channel; they are distinguished by the Type field, not by a port.
 //   - Consequently: receiving type 48 and actively sending REQ_CHALLENGE /
 //     REQ_AUTH do NOT need separate ports. This matches mainstream products.
 //     If a specific vendor forces a different notification port, deploy a
 //     separate instance rather than breaking this single-socket invariant.
 //
-// Wire format (all multi-byte fields are big-endian):
+// Standard login wire format (all multi-byte fields are big-endian):
 //
 //	offset 0  Ver(1) | Type(1) | AuthType(1) | Rsvd(1)
 //	offset 4  SerialNo(2) | ReqID(2)
 //	offset 8  UserIP(4) | UserPort(2) | ErrCode(1) | AttrNum(1)
-//	offset 16 Authenticator(16)   ← MD5 over the whole packet + shared secret
+//	offset 16 Authenticator(16)
 //	offset 32 Attributes: Type(1) | Length(1) | Value(Length-2) ...
 //
-// For requests the Authenticator field is zeroed before the MD5; for
-// responses the field is replaced with the corresponding request's
-// Authenticator (the same anti-replay scheme used by RADIUS accounting).
+// Captured Type 48/49 MAC-binding messages instead use a 20-byte Version 1
+// header: a preserved two-byte prefix, the 16-bit Portal fields, then TLVs.
+// That variant has no V2 Authenticator field.
 package portal
 
 import (
@@ -49,11 +50,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strings"
+
+	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
 // Protocol constants.
 const (
+	VersionV1       byte = 0x01
 	VersionV2       byte = 0x02
 	HeaderLenV2          = 32
 	MaxPacketLen         = 1024
@@ -77,8 +80,12 @@ const (
 	TypeAckNtfLogout MessageType = 0x0e // Portal → NAS (optional)
 	TypeUserSyn      MessageType = 0x10
 	TypeAckUserSyn   MessageType = 0x11
-	TypeMacQuery     MessageType = 0x30 // NAS → Portal, MAC cache query (type 48, MAC-trigger / MAC-first)
-	TypeAckMacQuery  MessageType = 0x31 // Portal → NAS, MAC cache query response (type 49)
+	TypeReqMacBindingInfo MessageType = 0x30 // NAS → Portal, MAC binding lookup (type 48)
+	TypeAckMacBindingInfo MessageType = 0x31 // Portal → NAS, MAC binding lookup response (type 49)
+
+	// Deprecated aliases retain source compatibility with earlier MAC_QUERY naming.
+	TypeMacQuery    = TypeReqMacBindingInfo
+	TypeAckMacQuery = TypeAckMacBindingInfo
 	TypeStatusNotify MessageType = 0x81 // NAS → Portal (keepalive)
 	TypeAckStatus    MessageType = 0x82 // Portal → NAS
 )
@@ -111,10 +118,10 @@ func (t MessageType) String() string {
 		return "STATUS_NOTIFY"
 	case TypeAckStatus:
 		return "ACK_STATUS_NOTIFY"
-	case TypeMacQuery:
-		return "MAC_QUERY"
-	case TypeAckMacQuery:
-		return "ACK_MAC_QUERY"
+	case TypeReqMacBindingInfo:
+		return "REQ_MACBINDING_INFO"
+	case TypeAckMacBindingInfo:
+		return "ACK_MACBINDING_INFO"
 	default:
 		return fmt.Sprintf("TYPE_0x%02x", byte(t))
 	}
@@ -138,6 +145,7 @@ const (
 	AttrPort          byte = 0x08
 	AttrBasIP         byte = 0x0a
 	AttrUserMac       byte = 0x0b
+	AttrNASID         byte = 0x30
 	AttrUserPrivateIP byte = 0x0d
 	AttrWebAuthenInfo byte = 0x40
 	AttrUserIPv6      byte = 0xf1
@@ -155,7 +163,9 @@ const (
 	ErrUserNotFound    byte = 0xfd
 )
 
-// Header is the fixed 32-byte V2 packet header.
+// Header contains the common Portal fields. Standard Portal V2 messages use a
+// 32-byte header; the captured Version 1 MAC-binding exchange uses its own
+// 20-byte header and is marked on Packet.LegacyMacBinding.
 type Header struct {
 	Version       byte
 	Type          MessageType
@@ -179,7 +189,9 @@ type AVP struct {
 // Packet is a complete Portal V2 message.
 type Packet struct {
 	Header
-	Attributes []AVP
+	Attributes       []AVP
+	LegacyMacBinding bool
+	LegacyPrefix     [2]byte
 }
 
 // NewPacket builds a request/response packet with a zeroed authenticator.
@@ -230,10 +242,18 @@ func (p *Packet) GetStringAttr(typ byte) string {
 // attribute count and TLV boundaries, but not the authenticator — callers
 // must verify that separately with the shared secret.
 func Parse(data []byte) (*Packet, error) {
+	// Captured Version 1 MAC-binding packets have a two-byte zero prefix,
+	// followed by the 18-byte Portal header and TLVs at offset 20. This is
+	// distinct from the 32-byte authenticated Portal V2 header.
+	if len(data) >= 20 && data[0] == 0 && data[1] == 0 &&
+		data[2] == VersionV1 &&
+		(MessageType(data[3]) == TypeReqMacBindingInfo || MessageType(data[3]) == TypeAckMacBindingInfo) {
+		return parseLegacyMacBinding(data)
+	}
 	if len(data) < HeaderLenV2 {
 		return nil, fmt.Errorf("portal: packet too short: %d", len(data))
 	}
-	if data[0] != VersionV2 {
+	if data[0] != VersionV1 && data[0] != VersionV2 {
 		return nil, fmt.Errorf("portal: unsupported version 0x%02x", data[0])
 	}
 	if len(data) > MaxPacketLen {
@@ -273,6 +293,99 @@ func Parse(data []byte) (*Packet, error) {
 		return nil, fmt.Errorf("portal: trailing bytes after attributes: %d", len(data)-pos)
 	}
 	return p, nil
+}
+
+// parseLegacyMacBinding decodes the captured Version 1 Type 48/49 wire
+// layout. Its fixed header is 20 bytes: a two-byte prefix, Version/Type/AuthType/Reserved,
+// SerialNo/ReqID/UserIP/UserPort, 16-bit ErrCode and 16-bit AttrNum; it has no
+// 16-byte V2 authenticator.
+func parseLegacyMacBinding(data []byte) (*Packet, error) {
+	if len(data) < 20 {
+		return nil, fmt.Errorf("portal: legacy MAC-binding packet too short: %d", len(data))
+	}
+	if len(data) > MaxPacketLen {
+		return nil, fmt.Errorf("portal: packet too long: %d", len(data))
+	}
+	errCode := binary.BigEndian.Uint16(data[16:18])
+	attrNum := binary.BigEndian.Uint16(data[18:20])
+	if errCode > 0xff || attrNum > 0xff {
+		return nil, fmt.Errorf("portal: legacy MAC-binding header field out of range: err=%d attrs=%d", errCode, attrNum)
+	}
+	p := &Packet{
+		Header: Header{
+			Version:  data[2],
+			Type:     MessageType(data[3]),
+			AuthType: data[4],
+			Reserved: data[5],
+			SerialNo: binary.BigEndian.Uint16(data[6:8]),
+			ReqID:    binary.BigEndian.Uint16(data[8:10]),
+			UserIP:   net.IPv4(data[10], data[11], data[12], data[13]),
+			UserPort: binary.BigEndian.Uint16(data[14:16]),
+			ErrCode:  byte(errCode),
+			AttrNum:  byte(attrNum),
+		},
+		LegacyMacBinding: true,
+	}
+	copy(p.LegacyPrefix[:], data[:2])
+	pos := 20
+	for i := byte(0); i < p.AttrNum; i++ {
+		if pos+2 > len(data) {
+			return nil, fmt.Errorf("portal: truncated legacy attribute header at %d", pos)
+		}
+		attrLen := int(data[pos+1])
+		if attrLen < 2 || pos+attrLen > len(data) {
+			return nil, fmt.Errorf("portal: invalid legacy attribute length %d at %d", attrLen, pos)
+		}
+		p.Attributes = append(p.Attributes, AVP{
+			Type: data[pos],
+			Value: append([]byte(nil), data[pos+2:pos+attrLen]...),
+		})
+		pos += attrLen
+	}
+	if pos != len(data) {
+		return nil, fmt.Errorf("portal: trailing bytes after legacy attributes: %d", len(data)-pos)
+	}
+	return p, nil
+}
+
+// EncodeLegacyMacBindingResponse serializes the captured Type 49 layout. The
+// request capture has no authenticator field, so this response preserves its
+// two-byte prefix and uses the same 20-byte fixed header.
+func (p *Packet) EncodeLegacyMacBindingResponse(prefix [2]byte) ([]byte, error) {
+	if p.Type != TypeAckMacBindingInfo {
+		return nil, fmt.Errorf("portal: legacy MAC-binding response requires Type 49")
+	}
+	if len(p.Attributes) > 255 {
+		return nil, fmt.Errorf("portal: too many attributes: %d", len(p.Attributes))
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, 20+len(p.Attributes)*8))
+	head := make([]byte, 20)
+	copy(head[:2], prefix[:])
+	head[2] = p.Version
+	head[3] = byte(p.Type)
+	head[4] = p.AuthType
+	head[5] = p.Reserved
+	binary.BigEndian.PutUint16(head[6:8], p.SerialNo)
+	binary.BigEndian.PutUint16(head[8:10], p.ReqID)
+	if ip := p.UserIP.To4(); ip != nil {
+		copy(head[10:14], ip)
+	}
+	binary.BigEndian.PutUint16(head[14:16], p.UserPort)
+	binary.BigEndian.PutUint16(head[16:18], uint16(p.ErrCode))
+	binary.BigEndian.PutUint16(head[18:20], uint16(len(p.Attributes)))
+	buf.Write(head)
+	for _, a := range p.Attributes {
+		if len(a.Value) > MaxAttrValueLen {
+			return nil, fmt.Errorf("portal: attribute 0x%02x value too long: %d", a.Type, len(a.Value))
+		}
+		buf.WriteByte(a.Type)
+		buf.WriteByte(byte(len(a.Value) + 2))
+		buf.Write(a.Value)
+	}
+	if buf.Len() > MaxPacketLen {
+		return nil, fmt.Errorf("portal: encoded packet too long: %d", buf.Len())
+	}
+	return buf.Bytes(), nil
 }
 
 // encodeWithAuth serializes the packet using the supplied authenticator
@@ -385,10 +498,10 @@ func ChapID(reqID uint16) byte {
 	return byte(reqID & 0xff)
 }
 
-// MacAddress extracts the terminal MAC from AttrUserMac (0x0b). Vendors put
-// either 6 raw bytes or an ASCII "aa:bb:cc:dd:ee:ff" / "aabbccddeeff" string
-// in this attribute, so both forms are normalized to upper-case colon form.
-// An empty string means the packet carried no usable MAC.
+// MacAddress extracts the terminal MAC from AttrUserMac (0x0b).
+// Six-byte binary values and common textual formats are normalized to
+// upper-case colon notation. An empty string means the attribute is absent
+// or does not contain a valid MAC address.
 func (p *Packet) MacAddress() string {
 	raw, ok := p.GetAttr(AttrUserMac)
 	if !ok || len(raw) == 0 {
@@ -398,26 +511,11 @@ func (p *Packet) MacAddress() string {
 		return fmt.Sprintf("%02X:%02X:%02X:%02X:%02X:%02X",
 			raw[0], raw[1], raw[2], raw[3], raw[4], raw[5])
 	}
-	s := strings.TrimSpace(string(raw))
-	s = strings.ReplaceAll(s, "-", ":")
-	if strings.Contains(s, ":") {
-		parts := strings.Split(s, ":")
-		if len(parts) == 6 {
-			valid := true
-			for _, part := range parts {
-				if len(part) != 2 {
-					valid = false
-					break
-				}
-			}
-			if valid {
-				return strings.ToUpper(s)
-			}
-		}
-	}
-	if len(s) == 12 {
-		return strings.ToUpper(fmt.Sprintf("%s:%s:%s:%s:%s:%s",
-			s[0:2], s[2:4], s[4:6], s[6:8], s[8:10], s[10:12]))
-	}
-	return ""
+	return NormalizeMACAddress(string(raw))
+}
+
+// NormalizeMACAddress returns a MAC address in upper-case colon notation.
+// It delegates to the shared MAC normalization helper used by RADIUS policy.
+func NormalizeMACAddress(raw string) string {
+	return common.NormalizeMACAddress(raw)
 }

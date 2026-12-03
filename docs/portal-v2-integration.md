@@ -32,8 +32,8 @@
 
 | 方向 | 本地端口 | 对端端口 | 说明 |
 |---|---|---|---|
-| 接收 NAS→Portal（ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / STATUS_NOTIFY / **MAC_QUERY 0x30=48** / 心跳 ACK） | **50100** | — | 单一监听 socket |
-| 发送 Portal→NAS（REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / **ACK_MAC_QUERY 0x31=49**） | **50100**（源端口） | **2000** | 从同一个 socket `WriteTo` 发出 |
+| 接收 NAS→Portal（ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / STATUS_NOTIFY / **REQ_MACBINDING_INFO 0x30=48** / 心跳 ACK） | **50100** | — | 单一监听 socket |
+| 发送 Portal→NAS（REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / **ACK_MACBINDING_INFO 0x31=49**） | **50100**（源端口） | **2000** | 从同一个 socket `WriteTo` 发出 |
 
 依据（主流商业产品事实标准）：
 
@@ -46,8 +46,8 @@
   这正是必须固定单一本地端口的原因。
 - H3C `portal server ... port 50100`（MAC-trigger 典型配置同样写 50100）；
   火山引擎飞连「Portal 协议端口：UDP 50100」。
-- 华为 S7700 Portal V2 报文表明确：`MAC_QUERY 0x30`（接入设备→Portal Server，MAC 缓存查询）
-  与 `ACK_MAC_QUERY 0x31`（Portal Server→接入设备）走同一 Portal 通道，靠 **Type 字段**区分。
+- 华为 S7700 Portal V2 报文表明确：`REQ_MACBINDING_INFO 0x30`（接入设备→Portal Server，MAC 缓存查询）
+  与 `ACK_MACBINDING_INFO 0x31`（Portal Server→接入设备）走同一 Portal 通道，靠 **Type 字段**区分。
 
 因此：**接收 type 48 与主动发起 Challenge/Auth 共用同一个 50100 socket**，靠
 `Type + SerialNo / ReqID + Authenticator` 分发，不需要也不应该拆成两个端口。
@@ -56,23 +56,19 @@
 设备侧配置要点：Portal Server 指向本项目 50100；设备向 Portal Server 发报文的目的端口配 50100；
 RADIUS 认证/计费服务器指向本项目 1812 / 1813。
 
-## 3. MAC 认证（type 48 / MAC_QUERY）
+## 3. MAC 绑定信息查询（Type 48 / Type 49）
 
-- 华为/CMCC Portal V2 中 `MAC_QUERY = 0x30`（十进制 **48**）是接入设备发来的 **MAC 缓存查询**，
-  `ACK_MAC_QUERY = 0x31`（49）是 Portal Server 的应答。它就是「MAC 优先 / MAC-trigger 无感知认证」
-  的触发报文：终端重连时设备先查 MAC 是否已绑定，命中则无需用户再次输入账号密码。
-- 本项目在 `internal/portal/server.go` 的同一个 50100 接收循环里处理 `TypeMacQuery`：
-  校验请求式 Authenticator → 校验来源 NAS 已在白名单 → 解析 `UserIP` 与 `AttrUserMac(0x0b)` →
-  调用应用层解析器 → 用 `EncodeResponse`（响应验证字含请求 Authenticator）回 `ACK_MAC_QUERY`。
-  命中时响应带 `UserName / UserMac` 属性；未命中时不带属性，设备回退到普通 Portal 重定向。
-- 命中且配置了专用凭据时，服务端异步执行 `REQ_CHALLENGE → REQ_AUTH` 完成无感知认证，
-  **RADIUS 仍由 NAS 发起**。凭据必须是 RADIUS 侧配套的**专用 MAC 认证凭据**，
-  绝不是用户明文密码；本系统不保存用户密码到 MAC 绑定表。
-- 绑定来源：`TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED=true` 时，用户交互登录成功后写入
-  `portal_mac_binding`（账号、MAC、SSID、终端 IP、NAS、有效期，默认 2 小时）。
-  管理端 `/api/v1/portal-mac-bindings` 可查看 / 禁用 / 删除绑定。
-- **默认关闭**（`mac_auth_enabled=false`）：此时对所有 MAC_QUERY 只应答「未绑定」，
-  设备正常推送登录页。没有 RADIUS 侧配套凭据与真实设备抓包验证前，不宣称 MAC 优先认证互通。
+本节以用户提供的真实 Portal 报文解码结果为当前实现依据；尚未取得完整原始十六进制报文与设备型号/软件版本，因此不推断未提供的 TLV 数值或厂商扩展。
+
+- NAS → Portal UDP 50100：`REQ_MACBINDING_INFO`（Type **48 / 0x30**）。本次原始十六进制确认固定头为 20 字节：前缀 `00 00`，随后 Version(1)、Type(1)、AuthType(1)、Reserved(1)、SerialNo(2)、ReqID(2)、UserIP(4)、UserPort(2)、ErrCode(2)、AttrNum(2)，TLV 从偏移 `0x14` 开始。前缀含义尚未由厂商资料定义，解析/应答时原样保留。
+- 本次 Type 48 的 TLV 数值已确认：`0x0b` / 长度 8 为六字节二进制终端 MAC；`0x0a` / 长度 6 为四字节二进制 BAS-IP；`0x30` / 长度 12 为 NAS-ID 字符串。示例 MAC 为 `7C:67:A2:C2:8C:AB`，BAS-IP 为 `172.10.3.25`，NAS-ID 为 `SX-QZY-bas`。
+- Portal → NAS UDP 2000：`ACK_MACBINDING_INFO`（Type **49 / 0x31**）。**ErrCode=0 表示查询成功；ErrCode=1 表示查询失败或没有有效绑定。无论命中与否都必须返回 Type 49**，不能用“不回复”表示未绑定。
+- MAC 查询只读取 RADIUS 用户数据中的 MAC 绑定字段 `radius_user.mac_addr`，并要求 `bind_mac > 0`，与 RADIUS MAC/VLAN 绑定策略共用同一份权威数据；不以独立 `portal_mac_binding` 表作为认证依据。Portal 查询与 RADIUS MacBindChecker 共用 MAC 规范化。
+- Portal MAC 绑定查询命中后返回的是 **RADIUS 用户真实账号 `RadiusUser.Username`**，不是 MAC。该账号用于 Portal Web 登录账号识别/代理认证流程；用户仍按 Web Portal 认证流程提交密码，再由 Portal 发 Challenge/Auth 给 NAS。
+- RADIUS 普通账号认证的 `User-Name` 是用户账号；RADIUS MAC 认证则使用小写 MAC 作为 `User-Name`，并携带 `Calling-Station-Id`。MAC 认证检测和绑定比较统一规范化 User-Name 与 Calling-Station-Id，不能将普通账号认证与 MAC 认证混为一类。
+- **Type 48 命中后 Portal 不因该查询主动发送 `REQ_CHALLENGE / REQ_AUTH`**。Type 48/49 查询与 Web Portal 登录是不同交换；Web Portal 用户登录仍走独立 Challenge → Auth，NAS 后续向 ToughRADIUS UDP 1812 发起 RADIUS Access-Request。
+- `portal_mac_binding` 仍可作为 Portal Web 成功登录后的终端登记/管理记录，但不参与 Type 48 权威查询。旧的专用 MAC 密码配置不再用于该流程。
+- **Type 48 报文没有 16 字节 Authenticator 字段**；当前解析器按抓包所示 20 字节格式处理，并以已登记 NAS 的 UDP 源 IP 做来源约束。Type 49 的完整原始响应抓包尚未提供，因此响应先按同一 20 字节头结构回显前缀和关联字段，ErrCode 按 0/1 设置，响应属性布局仍需设备抓包最终确认。
 
 ## 4. 两种入口与终端信息解析
 
@@ -148,14 +144,13 @@ portal:
   trust_client_ip_hint: false      # 主动访问 + NAT/反代才开启
   trust_redirect_user_ip: true     # NAS 推送时以 URL 的 wlanuserip 为准
   default_profile: ""              # /index 的默认 login_path，留空则页面选择
-  mac_auth_enabled: false          # MAC 优先认证（type 48），需 RADIUS 侧配套
-  mac_binding_ttl_hours: 2
-  mac_auth_password: ""            # 专用 MAC 凭据，支持 secret://PORTAL_MAC_TRIGGER/<ref>
+  mac_auth_enabled: false          # Type 48 MAC 绑定查询开关，查询 radius_user.mac_addr
+  mac_binding_ttl_hours: 2         # 仅用于 Portal Web 终端登记记录，不影响 RADIUS MAC 绑定
 ```
 
 环境变量：`TOUGHRADIUS_PORTAL_ENABLED / BIND_HOST / BIND_PORT / NAS_PORT / TIMEOUT / RETRY /
 SESSION_TTL / WEB_SESSION_HOURS / WEB_TRUST_CLIENT_IP_HINT / WEB_TRUST_REDIRECT_USER_IP /
-WEB_DEFAULT_PROFILE / MAC_AUTH_ENABLED / MAC_BINDING_TTL_HOURS / MAC_AUTH_PASSWORD`。
+WEB_DEFAULT_PROFILE / MAC_AUTH_ENABLED / MAC_BINDING_TTL_HOURS`。
 
 在 `portal_nas` 表登记设备（管理 API `/api/v1/portal-nases`）：
 
@@ -167,7 +162,7 @@ POST /api/v1/portal-nases
 ## 7. 登录与自助服务 API
 
 页面加载时调用 `GET /api/v1/portal/web/bootstrap?<原查询串>&profile=<页面路径>`，服务端解析
-重定向参数 / 请求源 IP、确定目标 NAS，返回 10 分钟有效的签名 `binding_token`。
+重定向参数 / 请求源 IP、确定目标 NAS；当 MAC 绑定查询启用且终端 MAC 有唯一有效绑定时，服务端把 `RadiusUser.Username` 写入签名 `binding_token` 并返回 `bound_username`，登录页预填且锁定账号字段，用户输入密码后仍由 Portal Challenge/Auth 完成 Web 认证。
 无法确定 NAS 时返回 `need_selection=true` 与 `nas_options`，页面让用户选择。
 所有 `/api/v1/portal/web/*` 均免管理 JWT，但受绑定令牌 / 会话令牌保护并做限流。
 
@@ -194,25 +189,23 @@ POST /api/v1/portal-nases
 
 ## 8. 报文与算法
 
-- 版本：V2（32 字节头，全大端）；请求验证字 = `MD5(包头(Auth 清零) || 属性 || Secret)`，
+- 现有 Challenge/Auth 登录流程使用 32 字节头，全大端；本次 Type 48/49 MAC 绑定查询采用抓包确认的独立 20 字节 Version=1 头，不带 V2 的 16 字节 Authenticator。普通 Challenge/Auth 请求验证字 = `MD5(包头(Auth 清零) || 属性 || Secret)`，
   响应验证字 = `MD5(包头(Auth 替换为请求 Auth) || 属性 || Secret)`。
 - CHAP 密码 = `MD5(ReqID 低 8 位 || 密码 || 16 字节 Challenge)`，放在属性 0x04。
 - 消息类型：`0x01` REQ_CHALLENGE / `0x02` ACK_CHALLENGE / `0x03` REQ_AUTH /
   `0x04` ACK_AUTH / `0x05` REQ_LOGOUT / `0x06` ACK_LOGOUT / `0x07` AFF_ACK_AUTH /
   `0x08` NTF_LOGOUT / `0x09` REQ_INFO / `0x0a` ACK_INFO /
-  **`0x30` MAC_QUERY（48） / `0x31` ACK_MAC_QUERY（49）** / `0x81` STATUS_NOTIFY。
-- MAC_QUERY 属性：`UserMac(0x0b)` 支持 6 字节二进制、`aa:bb:cc:dd:ee:ff`、
-  `aabbccddeeff`、Cisco `aabb.ccdd.eeff` 四种写法，统一归一化为大写冒号形式。
+  **`0x30` REQ_MACBINDING_INFO（48） / `0x31` ACK_MACBINDING_INFO（49）** / `0x81` STATUS_NOTIFY。
+- Type 48 的终端 MAC 使用 `UserMac(0x0b)`，六字节二进制；BAS-IP 使用 `0x0a` 四字节二进制，NAS-ID 使用 `0x30` 字符串；MAC 统一归一化为大写冒号形式。
 - 下线：用户主动下线走 Portal REQ_LOGOUT；NAS 强制下线发 NTF_LOGOUT（本模块回
   `0x0e` ACK_NTF_LOGOUT 并清理会话）；管理员在 ToughRADIUS 踢线走 RADIUS CoA/DM。
 
 ## 9. 已知限制与验收边界
 
 - 暂不支持 V3（48 字节头 / SHA256 验证字）、H3C iMC 私有方言、IPv6 用户属性 0xf1、USER_SYN 同步。
-- MAC 优先认证已实现「type 48 接收 + 应答 + 可选无感知 Challenge/Auth」，但
-  **RADIUS 侧 MAC 凭据策略、ACK_MAC_QUERY 逐字节语义、设备是否放行**必须真实设备抓包验证；默认关闭。
+- Type 48/49 MAC 绑定查询已按用户提供的 Type 48 原始十六进制实现 20 字节 Version=1 头与 TLV `0x0b/0x0a/0x30`；查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号，Type 49 ErrCode=0/1。Type 49 完整响应属性布局和真实设备放行行为仍需抓包验收；默认关闭。
 - NTF_LOGOUT / STATUS_NOTIFY 的应答当前使用请求式验证字，需随设备抓包一并复核。
-- Portal 协议会话、自助服务令牌撤销表、MAC_QUERY 并发状态在进程内存，多实例需 sticky 路由或共享缓存。
+- Portal 协议会话、自助服务令牌撤销表、MAC 绑定查询并发状态在进程内存，多实例需 sticky 路由或共享缓存。
 - RADIUS 用户密码当前是明文兼容字段，修改密码后仍以明文写回；密码哈希化需要同步改造 RADIUS 认证管线。
 - 按项目要求本轮未执行测试套件、浏览器交互或真实设备联调，仅做
   `go build ./...`、`npm run type-check`、`npm run build` 静态校验。

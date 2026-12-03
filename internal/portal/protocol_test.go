@@ -3,6 +3,7 @@ package portal
 import (
 	"bytes"
 	"crypto/md5" //nolint:gosec // test computes the protocol-mandated MD5
+	"encoding/hex"
 	"net"
 	"testing"
 )
@@ -157,7 +158,7 @@ func TestParseRejectsMalformedPackets(t *testing.T) {
 		data []byte
 	}{
 		{"short", wire[:10]},
-		{"wrong version", append([]byte{0x01}, wire[1:]...)},
+		{"wrong version", append([]byte{0x03}, wire[1:]...)},
 		{"truncated attribute header", wire[:HeaderLenV2+1]},
 		{"bad attribute length", func() []byte {
 			b := append([]byte(nil), wire...)
@@ -173,4 +174,104 @@ func TestParseRejectsMalformedPackets(t *testing.T) {
 			}
 		})
 	}
+}
+
+
+func TestNormalizeMACAddress(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"22:f9:24:87:e3:d8", "22:F9:24:87:E3:D8"},
+		{"22-F9-24-87-E3-D8", "22:F9:24:87:E3:D8"},
+		{"22f92487e3d8", "22:F9:24:87:E3:D8"},
+		{"22f9.2487.e3d8", "22:F9:24:87:E3:D8"},
+		{"invalid", ""},
+		{"22:f9:24:87:e3", ""},
+	}
+	for _, tt := range tests {
+		if got := NormalizeMACAddress(tt.input); got != tt.want {
+			t.Errorf("NormalizeMACAddress(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
+
+
+func TestParseCapturedVersionOneMacBindingInfo(t *testing.T) {
+	p := NewPacket(TypeReqMacBindingInfo, AuthChap, 0x7eb9, 0, net.ParseIP("10.220.1.21"), 0)
+	p.Version = VersionV1
+	if err := p.AddStringAttr(0x7e, "22:f9:24:87:e3:d8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.AddStringAttr(AttrBasIP, "172.10.3.25"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.AddStringAttr(0x7f, "SX-QZY-bas"); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := p.EncodeRequest(testSecret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Version != VersionV1 || parsed.MacAddress() != "22:F9:24:87:E3:D8" {
+		t.Fatalf("captured Type 48 decode = version %d, MAC %q", parsed.Version, parsed.MacAddress())
+	}
+}
+
+func TestParseCapturedLegacyType48Hex(t *testing.T) {
+	raw, err := hex.DecodeString("000001300000aba700000a6e001a0000000000030b087c67a2c28cab0a06ac0a0319300c53582d515a592d626173")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.LegacyMacBinding || p.Version != VersionV1 || p.Type != TypeReqMacBindingInfo {
+		t.Fatalf("unexpected packet format/header: legacy=%v version=%d type=%s", p.LegacyMacBinding, p.Version, p.Type)
+	}
+	if p.SerialNo != 0xaba7 || p.ReqID != 0 || p.UserIP.String() != "10.110.0.26" ||
+		p.UserPort != 0 || p.ErrCode != 0 || p.AttrNum != 3 {
+		t.Fatalf("captured header decoded incorrectly: %+v", p.Header)
+	}
+	if got := p.MacAddress(); got != "7C:67:A2:C2:8C:AB" {
+		t.Fatalf("MAC = %q", got)
+	}
+	if got := string(mustAttr(t, p, AttrBasIP)); got != string([]byte{172, 10, 3, 25}) {
+		t.Fatalf("BAS-IP bytes = %v", []byte(got))
+	}
+	if got := p.GetStringAttr(AttrNASID); got != "SX-QZY-bas" {
+		t.Fatalf("NAS-ID = %q", got)
+	}
+
+	resp := NewPacket(TypeAckMacBindingInfo, p.AuthType, p.SerialNo, p.ReqID, p.UserIP, ErrSuccess)
+	resp.Version = p.Version
+	if err := resp.AddStringAttr(AttrUserName, "alice@campus"); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := resp.EncodeLegacyMacBindingResponse(p.LegacyPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parsed.LegacyMacBinding || parsed.Type != TypeAckMacBindingInfo || parsed.ErrCode != ErrSuccess ||
+		parsed.GetStringAttr(AttrUserName) != "alice@campus" {
+		t.Fatalf("legacy Type 49 response mismatch: %+v", parsed)
+	}
+}
+
+func mustAttr(t *testing.T, p *Packet, typ byte) []byte {
+	t.Helper()
+	value, ok := p.GetAttr(typ)
+	if !ok {
+		t.Fatalf("attribute 0x%02x missing", typ)
+	}
+	return value
 }

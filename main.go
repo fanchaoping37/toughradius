@@ -175,15 +175,6 @@ func main() {
 	// on that same socket. The NAS still sends RADIUS auth to 1812 itself.
 	portalCfg := application.Config().Portal
 	if portalCfg.Enabled {
-		macAuthPassword := portalCfg.MacAuthPassword
-		if portalCfg.MacAuthEnabled && macAuthPassword != "" {
-			resolved, err := secretvault.ResolveConfigured(context.Background(), vault,
-				macAuthPassword, domain.SecretTypePortalMACTrigger)
-			if err != nil {
-				log.Fatalf("resolve portal MAC auth password: %v", err)
-			}
-			macAuthPassword = resolved
-		}
 		portalServer := portal.NewServer(portal.ServerConfig{
 			BindHost:   portalCfg.BindHost,
 			BindPort:   portalCfg.BindPort,
@@ -191,25 +182,20 @@ func main() {
 			Timeout:    time.Duration(portalCfg.Timeout) * time.Second,
 			Retries:    portalCfg.Retry,
 			SessionTTL: time.Duration(portalCfg.SessionTTL) * time.Second,
-			// MAC_QUERY (type 0x30 / 48) cache query for MAC-first auth. It is
-			// opt-in: without a dedicated RADIUS-side MAC credential and real
-			// device capture we answer "not bound" and let the NAS redirect the
-			// user to the hosted login page.
+			// Type 48 MAC binding lookup uses the same authoritative field
+			// (radius_user.mac_addr) as RADIUS MAC/VLAN binding policy. The
+			// Type 49 response only reports the binding; the NAS decides whether
+			// to send its own Access-Request to UDP 1812.
 			OnMacQuery: func(q portal.MacQuery) portal.MacQueryResult {
-				if !portalCfg.MacAuthEnabled || macAuthPassword == "" || q.MAC == "" {
+				if !portalCfg.MacAuthEnabled {
 					return portal.MacQueryResult{}
 				}
-				var binding domain.PortalMacBinding
-				err := application.DB().
-					Where("mac = ? AND status = ? AND expires_at > ?", q.MAC, "enabled", time.Now().UTC()).
-					Order("id DESC").First(&binding).Error
+				result, err := portal.LookupRadiusUserMACBinding(application.DB(), q.MAC)
 				if err != nil {
+					log.Printf("portal MAC binding lookup failed: %v", err)
 					return portal.MacQueryResult{}
 				}
-				return portal.MacQueryResult{
-					Matched: true, Username: binding.Username,
-					Password: macAuthPassword, AuthMode: "chap",
-				}
+				return result
 			},
 		})
 		portalSvc := portal.NewService(portalServer)

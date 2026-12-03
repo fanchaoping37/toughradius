@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 	radiuserrors "github.com/talkincode/toughradius/v9/internal/radiusd/errors"
 	eap "github.com/talkincode/toughradius/v9/internal/radiusd/plugins/eap"
 	vendorparsers "github.com/talkincode/toughradius/v9/internal/radiusd/plugins/vendorparsers"
@@ -124,7 +125,17 @@ func (s *AuthService) stageVendorParsing(ctx *AuthPipelineContext) error {
 	vendorReq := s.ParseVendor(ctx.Request, ctx.NAS.VendorCode)
 	ctx.VendorRequest = vendorReq
 
-	ctx.IsMacAuth = vendorReq.MacAddr != "" && vendorReq.MacAddr == ctx.Username
+	callingStationMAC := common.NormalizeMACAddress(rfc2865.CallingStationID_GetString(ctx.Request.Packet))
+	usernameMAC := common.NormalizeMACAddress(ctx.Username)
+	if usernameMAC != "" {
+		// A MAC-shaped User-Name is MAC authentication, not an ordinary
+		// account name. Calling-Station-Id is mandatory and must identify
+		// the same terminal, even when the attribute is absent or malformed.
+		if callingStationMAC == "" || callingStationMAC != usernameMAC {
+			return radiuserrors.NewMacBindError()
+		}
+		ctx.IsMacAuth = true
+	}
 
 	ctx.VendorRequestForPlugin = &vendorparsers.VendorRequest{
 		MacAddr: vendorReq.MacAddr,

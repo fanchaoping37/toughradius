@@ -22,10 +22,9 @@ type PortalNas struct {
 // TableName specifies the Portal NAS table name.
 func (PortalNas) TableName() string { return "portal_nas" }
 
-// PortalMacBinding records a terminal MAC bound to a subscriber after a
-// successful Portal login. It backs the MAC_QUERY (type 0x30 / 48) cache
-// query used by MAC-first / MAC-trigger authentication. The RADIUS server
-// (not this table) remains authoritative for the actual MAC credential.
+// PortalMacBinding records terminal MAC context observed after a successful
+// Portal Web login. It is retained for Portal-side administration and history;
+// Type 48 MAC binding lookups use RadiusUser.MacAddr as their sole authority.
 type PortalMacBinding struct {
 	ID        int64     `json:"id,string" form:"id"`
 	MAC       string    `gorm:"index" json:"mac" form:"mac"`
