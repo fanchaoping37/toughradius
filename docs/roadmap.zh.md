@@ -336,7 +336,7 @@
 - **关联编号**：`TR-F006` / `TR-F018`
 - **目标**：以实际设备抓包实现 Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO`，并与 RADIUS 用户 MAC 绑定字段共用权威数据。
 - [x] M15.1 Type 49 ErrCode 0/1 语义、无论命中与否均响应；Type 48 不触发 Portal Challenge/Auth。
-- [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号 `RadiusUser.Username`；Portal 与 RADIUS 共用 MAC 规范化，重复绑定 fail-closed。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id。
+- [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部绑定结果解析真实账号 `RadiusUser.Username`（供 Portal Web binding token 使用）；Type 49 成功响应是否携带用户名 TLV 未有抓包证据，不得将内部结果臆写为线上属性；Portal 与 RADIUS 共用 MAC 规范化，重复绑定 fail-closed。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id。
 - [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
 - [x] M15.4 根据用户最新原始 Type 48 报文，固化 16 字节 Version=1 固定头（无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节）与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 完整响应原始抓包仍待补充。
 - [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按 SerialNo、响应 Type 与 NAS 源地址关联。源码已更新，按用户要求未运行测试；真实设备互通仍待验收。
