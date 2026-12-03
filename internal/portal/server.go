@@ -395,7 +395,9 @@ func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, 
 	resp.UserPort = packet.UserPort
 	if result.Matched {
 		_ = resp.AddStringAttr(AttrUserName, result.Username)
-		_ = resp.AddStringAttr(AttrUserMac, query.MAC)
+		if macBytes, parseErr := net.ParseMAC(query.MAC); parseErr == nil {
+			_ = resp.AddAttr(AttrUserMac, macBytes)
+		}
 	}
 	var wire []byte
 	if packet.LegacyMacBinding {
