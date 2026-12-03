@@ -40,15 +40,15 @@ type Notification struct {
 	OutputGigawords     uint32
 }
 
-// ParseNotification decodes one of the NAS-originated Portal V2 notifications
-// confirmed by captures: NTF_LOGOUT (8), NTF_USER_HEARTBEAT (14),
-// NTF_MACUSER_LOGON (50), or NTF_MACUSER_LOGOUT (52).
+// ParseNotification decodes the NAS-originated Portal V2 notifications
+// confirmed by captures: NTF_LOGOUT (8), NTF_MACUSER_LOGON (50), and
+// NTF_MACUSER_LOGOUT (52). Type 14 is Portal-to-NAS in the supplied exchange.
 func ParseNotification(packet *Packet, nasAddr string) (Notification, error) {
 	if packet == nil {
 		return Notification{}, fmt.Errorf("portal: nil notification packet")
 	}
 	switch packet.Type {
-	case TypeNtfLogout, TypeNtfUserHeartbeat, TypeNtfMacUserLogon, TypeNtfMacUserLogout:
+	case TypeNtfLogout, TypeNtfMacUserLogon, TypeNtfMacUserLogout:
 	default:
 		return Notification{}, fmt.Errorf("portal: type %s is not a confirmed notification", packet.Type)
 	}
