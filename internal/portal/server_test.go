@@ -426,7 +426,7 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			if reply.MacAddress() != "22:F9:24:87:E3:D8" {
 				t.Errorf("reply MAC = %q, want echoed 22:F9:24:87:E3:D8", reply.MacAddress())
 			}
-			if got := reply.GetAttr(AttrBasIP); !bytes.Equal(got, []byte{172, 10, 3, 25}) {
+			if got, _ := reply.GetAttr(AttrBasIP); !bytes.Equal(got, []byte{172, 10, 3, 25}) {
 				t.Errorf("reply BAS-IP = %v", got)
 			}
 			if got := reply.GetStringAttr(AttrNASID); got != "SX-QZY-bas" {
