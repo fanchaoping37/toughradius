@@ -56,8 +56,8 @@
 |---|---|
 | PPPoE 拨号 | 代拨聚合网关是**外部独立系统**。本系统只通过 RADIUS/CoA 与其对接，不实现 PADI/PADO/PADR/PADS、LCP/IPCP 或内核转发。 |
 | 接入网引流 | DHCP/DHCPv6 地址推送、Option 160/243、DNS 重定向、Captive 302 由 **NAS** 配置与推送。仓库内相关模块默认关闭，仅为边界外参考实现。**Portal 登录页 URL 在 NAS 上配置，但页面由本系统托管在 `/index` / `/indexv1` / `/indexv2` / `/indexv3` …** |
-| Portal V3 / H3C 私有方言 / 私有 MAC-Trigger | 已交付华为/CMCC Portal V2：单一 UDP 50100 收发（含标准 `MAC_QUERY 0x30=48` / `ACK_MAC_QUERY 0x31=49`）、托管登录页与 `auth_ticket` 流程。V3、H3C iMC 私有方言、PROJECT-JAVA 私有 MAC-Trigger Type 48/52 仍按 [`PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md) 第 5.4 节证据门槛保持边界外，不得以"端口相同/Type 编号相同"推断兼容。 |
-| MAC 优先认证设备互通 | 已实现 type 48 接收、应答与可选无感知 Challenge/Auth，但 **RADIUS 侧专用 MAC 凭据策略与 ACK_MAC_QUERY 逐字节语义必须真实设备抓包验收**；默认关闭（`portal.mac_auth_enabled`）。 |
+| Portal V3 / H3C 私有方言 / 私有 MAC-Trigger | 已交付 Portal 50100 单端口收发、Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO` 绑定查询、托管登录页与 `auth_ticket` 流程。V3、H3C iMC 私有方言、PROJECT-JAVA 私有 MAC-Trigger Type 48/52 仍按 [`PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md) 第 5.4 节证据门槛保持边界外，不得以"端口相同/Type 编号相同"推断兼容。 |
+| Portal MAC 绑定查询设备互通 | Type 48/49 查询链已实现：读取 `radius_user.mac_addr`、Type 49 ErrCode 0/1、NAS 决定后续 RADIUS 认证；**Session-ID TLV 数值类型与 Type 49 逐字节属性仍待原始抓包验收**；默认关闭（`portal.mac_auth_enabled`）。 |
 | EAP-SIM / AKA / FAST / TEAP / OTP | 需外部 AuC/OTP 服务，保持边界外；不得视为已交付。新部署建议优先 EAP-TLS。 |
 | 多租户数据面强制隔离 | 已完成 `sys_tenant`、`tenant_id` 字段与 `TenantScope` helper，但**全部查询点强制 scope 尚未接入验收**。生产请以单租户部署为主，多租户作为后续验收项。 |
 | 生产就绪结论 | 真实设备/商户/运营商互通、压力测试、HA/灾备、安装升级回滚演练、正式等保测评均待客户验收。 |
@@ -311,7 +311,7 @@ TOUGHRADIUS_ANALYTICS_ENABLED=false
 TOUGHRADIUS_RADIUS_PROXY_ENABLED=false
 TOUGHRADIUS_RADIUS_DYNAUTH_ENABLED=false
 TOUGHRADIUS_PORTAL_ENABLED=false
-# 单一 UDP 50100：既收 NAS 报文（含 MAC_QUERY type 48），也作为主动发 REQ_* 的源端口
+# 单一 UDP 50100：既收 NAS 报文（含 REQ_MACBINDING_INFO type 48），也作为主动发 REQ_* 的源端口
 TOUGHRADIUS_PORTAL_BIND_PORT=50100
 TOUGHRADIUS_PORTAL_NAS_PORT=2000
 TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS=12
@@ -321,7 +321,7 @@ TOUGHRADIUS_PORTAL_WEB_TRUST_REDIRECT_USER_IP=true
 TOUGHRADIUS_PORTAL_WEB_TRUST_CLIENT_IP_HINT=false
 # 多台 NAS 时，/index 主动访问使用的默认页面路径；留空则由页面选择
 TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE=
-# MAC 优先认证（type 48）：需 RADIUS 侧配套专用凭据 + 真实设备抓包验收，默认关闭
+# Portal Type 48 MAC 绑定查询：复用 radius_user.mac_addr，Type 49 ErrCode 0/1，默认关闭
 TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED=false
 TOUGHRADIUS_PORTAL_MAC_BINDING_TTL_HOURS=2
 TOUGHRADIUS_PORTAL_MAC_AUTH_PASSWORD=
@@ -574,7 +574,7 @@ Portal 不主动发送 Challenge/Auth；NAS 根据 Type 49 结果自行决定是
 | 上游 AAA | 登记上游 RADIUS / 代拨网关；出站统一 PAP；配置 `disconnect_mode`（DM 或 Accounting-Stop） |
 | Realm 路由 | 按 realm 匹配上游池、属性注入与抄送副本 |
 | Portal NAS | 登记 Portal V2 设备地址/端口/密钥与**登录页路径 `login_path`**（`/indexv1` 等）；单一本机 UDP 50100 收发共用，REQ_* 目标为 NAS 2000 |
-| Portal MAC 绑定 | 查看 / 解绑（禁用）/ 删除 MAC 优先认证绑定记录（`portal_mac_binding`） |
+| Portal MAC 绑定 | 查看 / 禁用 / 删除 Portal Web 登录后的终端登记记录（`portal_mac_binding`，非 Type 48 认证数据源） |
 
 ### 8.3 计费组
 
@@ -922,7 +922,7 @@ systemctl start toughradius
 | `TOUGHRADIUS_RADIUS_DYNAUTH_ENABLED` / `_PORT` | DAS 入站 |
 | `TOUGHRADIUS_PORTAL_ENABLED` / `_BIND_PORT` / `_NAS_PORT` / `_SESSION_TTL` | Portal V2（单一 UDP 50100 收发共用） |
 | `TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS` / `_WEB_TRUST_CLIENT_IP_HINT` / `_WEB_TRUST_REDIRECT_USER_IP` / `_WEB_DEFAULT_PROFILE` | 自助令牌有效期 / 主动访问 NAT 取值 / NAS 推送终端 IP 取值 / 多 NAS 默认页面路径 |
-| `TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED` / `_MAC_BINDING_TTL_HOURS` / `_MAC_AUTH_PASSWORD` | MAC 优先认证（type 48）、绑定有效期、专用凭据 |
+| `TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED` / `_MAC_BINDING_TTL_HOURS` | Portal Type 48 MAC 绑定查询开关、Portal Web 终端登记记录有效期 |
 | `TOUGHRADIUS_SECRET_MASTER_KEYS` / `_MASTER_KEY` / `TOUGHRADIUS_REQUIRE_MANAGED_SECRETS` | 托管密钥 |
 | `TOUGHRADIUS_LICENSE_KEY` / `_LICENSE_SIGNING_KEY` / `TOUGHRADIUS_LICENSE_REQUIRED` | License |
 | `TOUGHRADIUS_OPENAPI_ENABLED` / `_CREDENTIALS` / `_QPS` / `_NONCE_TTL` / `_IDEMPOTENCY_TTL` | 开放 API |
