@@ -10,9 +10,9 @@
 
 1. 里程碑按 `M<序号>` 编号，每个里程碑映射到一个或多个 `TR-F` 功能编号。
 2. 每个里程碑必须拆分为可独立交付、可回滚、可验证的 MVP 子任务。
-3. 状态流转：`计划中 → 进行中 → 已交付`；交付以合并到 `main` 且 CI 通过为准。
+3. 状态流转：`计划中 → 进行中 → 源码已提交 / 待验证 → 已验收`；以 `develop` 为唯一开发分支，是否运行测试/CI 严格遵循用户当前指令。
 4. 严禁触碰非目标方向（见功能清单 `TR-N001`~`TR-N006`）：支付/订单、CRM/工单、通用监控平台、多租户 SaaS、重写协议栈或管理框架、托管式 Captive Portal 产品。
-5. Agent 产出一律走 Pull Request + CI + 人工 Review，禁止直接推送 `main`。
+5. 所有后续代码直接提交 `develop`，不新建功能分支、不创建 PR；用户明确要求不测试时，不运行测试、构建或 lint，也不得声称验证通过。
 6. **自我迭代**：每交付一个子任务后，勾选、更新里程碑状态、回填/拆分/重排子任务，并把新发现需求经功能清单纳入，保持本路线图与清单自洽。
 7. **交付记录密度**：已交付子任务只保留结果、证据、剩余风险与可追溯入口；长篇实现过程优先沉淀到 PR、提交记录或后续 changelog，避免路线图退化为执行日志。
 8. **任务选择规则**：开发任务优先选择最高优先级里程碑中第一个未勾选且未标注 `阻塞` / `待证据` 的子任务；被阻塞任务保留原因，但不阻塞后续可执行项。
@@ -23,7 +23,7 @@
 | --- | --- |
 | 计划中 | 已排期未开始 |
 | 进行中 | 有进行中的 PR / Issue |
-| 已交付 | 已合并且 CI 通过 |
+| 源码已提交 / 待验证 | 已直接提交 develop，按要求未执行验证或真实设备联调 |\n| 已验收 | 所需测试 / CI 与设备验收证据已具备 |
 | 阻塞 | 有外部依赖或待决策 |
 
 ## 里程碑总览
@@ -44,7 +44,7 @@
 | M12 | EAP-PWD 口令认证（按需） | TR-F004 | P3 | 计划中 |
 | M13 | 双语文档站点（mdbook） | TR-F023 | P2（优先） | 已交付 |
 | M14 | 认证后端扩展（LDAP / AD bind，PAP 族） | TR-F025 | P2 | 进行中 |
-| M15 | Portal V2 / MAC 绑定查询协议对齐 | TR-F006 / TR-F018 | P1 | 源码已修正，未测试 / 待设备验收 |
+| M15 | Portal V2 普通交互、通知与 MAC 绑定协议闭环 | TR-F006 / TR-F018 | P1 | 源码已修正，未测试 / 待设备验收 |
 
 ---
 
@@ -334,20 +334,21 @@
 ## M15 — Portal MAC 绑定查询协议对齐
 
 - **关联编号**：`TR-F006` / `TR-F018`
-- **目标**：以实际设备抓包实现 Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO`，并与 RADIUS 用户 MAC 绑定字段共用权威数据。
+- **目标**：依据实际设备抓包完成普通 Portal V2 Challenge/Auth/Logout、NAS 主动通知、Type 48/49 MAC 绑定查询，并与 RADIUS 用户 MAC 绑定字段共用权威数据。
 - [x] M15.1 Type 49 ErrCode 0/1 语义、无论命中与否均响应；Type 48 不触发 Portal Challenge/Auth。
 - [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部绑定结果解析真实账号 `RadiusUser.Username`（供 Portal Web binding token 使用）；Type 49 成功响应是否携带用户名 TLV 未有抓包证据，不得将内部结果臆写为线上属性；Portal 与 RADIUS 共用 MAC 规范化，重复绑定 fail-closed。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id。
 - [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
 - [x] M15.4 根据用户最新原始 Type 48 报文，固化 16 字节 Version=1 固定头（无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节）与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 完整响应原始抓包仍待补充。
-- [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按精确 NAS endpoint、UserIP、SerialNo 与预期响应 Type 关联；Type 49 回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性；Portal NAS 启动注册与管理 API 不再要求或解析 Secret，历史数据库列隐藏保留。源码已直接提交 develop，按用户要求未运行测试；真实设备互通仍待验收。
-- **交付状态**：源码修正已直接提交 `develop`；未运行测试 / 构建 / lint，真实 NAS 联调待验证；无需功能分支或 PR。
+- [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按精确 NAS endpoint、UserIP、SerialNo 与预期响应 Type 关联；Type 49 回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性；Portal NAS 启动注册与管理 API 不再要求或解析 Secret，历史数据库列隐藏保留。
+- [x] M15.6 根据用户提供的完整交互抓包，修正 SerialNo 为逐请求分配、ReqID 为 Challenge 返回的认证关联值；AFF_ACK_AUTH 沿用 Auth 请求的 SerialNo/ReqID；补齐 Type 8 NTF_LOGOUT、Type 14 NTF_USER_HEARTBEAT、Type 50 NTF_MACUSER_LOGON、Type 52 NTF_MACUSER_LOGOUT 的 TLV 解析与事件分发；Type 8/14/50/52 无 ACK 抓包，不发送猜测 ACK；Type 52 不生成 RADIUS Accounting-Stop，计数器不替代 RADIUS Accounting。源码直接提交 develop，未运行测试/构建/lint。
+- **交付状态**：源码与文档已直接提交 `develop`；未运行测试 / 构建 / lint，真实 NAS 联调待验证；无需功能分支或 PR。
 
 ## Agent 排期约定
 
-- **开发入口**：开发任务按优先级选题 → 选用对应执行 SOP → 实施验证 → 质量门禁 → PR → 路线图更新。
+- **开发入口**：开发任务按优先级选题 → 阅读架构基线与协议规范 → 直接在 develop 实施 → 更新代码与文档基线；测试/构建/lint 是否执行以用户当前指令为准。
 - 调度优先级：先 P1（`M2 → M3 → M8 → M9`，均已交付），再 P2（已置顶交付 `M13` 文档站点与 `M4` agent 质量门禁；`M7` 已交付（上游评估收口、协议路径 CI 验收闭环）；当前优先收尾 `M14`，其后 `M10`（`M5` 计划批次 M5.1–M5.4 已交付，余量按需驱动）），最后 P3（`M6 / M11 / M12`）；同优先级里程碑按依赖与可执行性取，P2/P3 仅在更高优先级里程碑无可执行子任务时填充。**M13 置顶依据**：用户指令将 mdbook 文档站点列为优先实现，先收编散落文档并对外呈现既有能力（含 EAP 套件）。EAP 套件优先续接 M1（EAP-TLS）：先 PEAP-MSCHAPv2（兼容）、再 EAP-TTLS（后端适配），TLS 1.3 / TEAP / EAP-PWD 列为中长期 / 按需。
-- 单次 agent 任务只认领一个未勾选子任务（最小闭环），完成后在本文件勾选并在 PR 引用里程碑编号。
+- 单次 agent 任务只认领一个未勾选子任务（最小闭环），完成后在本文件勾选并记录 develop 提交，不创建 PR。
 - **路线图维护**：每轮交付后勾选已交付项、更新里程碑状态、回填/拆分/重排子任务，并保持本文件与功能清单状态一致。
-- 任何超出 `TR-F` 清单的需求，必须先提交清单更新 PR，再排入本路线图。
-- 每个涉及协议或数据流的子任务，交付时必须带 **CI 可自动执行的验收测试**（单元或 `test/integration/`）。
+- 任何超出 `TR-F` 清单的需求，先直接在 develop 更新功能清单与路线图，再开始实现。
+- 协议或数据流改动应维护相应自动化测试用例；用户明确要求不测试时不得运行测试/CI，须在基线中注明验证尚未执行。
 - 选任务口径：优先取**优先级最高里程碑**中自上而下第一个未勾选、且未标注 `阻塞` / `待证据` 的 `- [ ] M*.*`（优先级见里程碑总览的优先级列与上面的调度优先级排期）；同优先级里程碑按序号顺序。agent 在**本机**用你自己的 agent 运行，不在 CI 执行；运行参考与护栏见 [`.agents/README.md`](../.agents/README.md)。
