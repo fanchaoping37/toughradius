@@ -15,11 +15,13 @@ import (
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
-// Protocol constants.
+// Protocol constants. "Portal V2" is the protocol edition; the on-wire
+// Ver field defined by QB-D-026-2008 remains 0x01.
 const (
 	VersionV1       byte = 0x01
-	VersionV2       byte = 0x02
-	HeaderLenV2          = 32
+	VersionV2       byte = VersionV1 // compatibility alias; Portal V2 wire Ver is 1
+	HeaderLen            = 16
+	HeaderLenV2          = HeaderLen // compatibility alias
 	MaxPacketLen         = 1024
 	MaxAttrValueLen      = 253
 )
