@@ -372,10 +372,17 @@ func (s *Server) handleMacQuery(packet *Packet, remote net.Addr, host string) {
 	resp.Version = packet.Version
 	resp.Reserved = packet.Reserved
 	resp.UserPort = packet.UserPort
-	if result.Matched {
-		_ = resp.AddStringAttr(AttrUserName, result.Username)
-		if macBytes, parseErr := net.ParseMAC(query.MAC); parseErr == nil {
-			_ = resp.AddAttr(AttrUserMac, macBytes)
+	// The observed Type 49 failure response echoes the request context TLVs.
+	// Keep the same confirmed context fields for either ErrCode. Do not invent
+	// a success-only username attribute until a successful device capture
+	// confirms that response layout.
+	for _, attr := range packet.Attributes {
+		switch attr.Type {
+		case AttrUserMac, AttrBasIP, AttrNASID:
+			if err := resp.AddAttr(attr.Type, attr.Value); err != nil {
+				zap.L().Error("portal ACK_MACBINDING_INFO attribute encode failed", zap.Error(err))
+				return
+			}
 		}
 	}
 	wire, err := resp.Encode()
