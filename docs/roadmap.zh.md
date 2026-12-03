@@ -340,7 +340,7 @@
 - [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
 - [x] M15.4 根据用户最新原始 Type 48 报文，固化 16 字节 Version=1 固定头（无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节）与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 完整响应原始抓包仍待补充。
 - [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按精确 NAS endpoint、UserIP、SerialNo 与预期响应 Type 关联；Type 49 回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性；Portal NAS 启动注册与管理 API 不再要求或解析 Secret，历史数据库列隐藏保留。
-- [x] M15.6 根据用户提供的完整交互抓包，修正 SerialNo 为逐请求分配、ReqID 为 Challenge 返回的认证关联值；AFF_ACK_AUTH 沿用 Auth 请求的 SerialNo/ReqID；补齐 Type 8 NTF_LOGOUT、Type 14 NTF_USER_HEARTBEAT、Type 50 NTF_MACUSER_LOGON、Type 52 NTF_MACUSER_LOGOUT 的 TLV 解析与事件分发；Type 8/14/50/52 无 ACK 抓包，不发送猜测 ACK；Type 52 不生成 RADIUS Accounting-Stop，计数器不替代 RADIUS Accounting。源码直接提交 develop，未运行测试/构建/lint。
+- [x] M15.6 根据用户提供的完整交互抓包，修正 SerialNo 为逐请求分配、ReqID 为 Challenge 返回的认证关联值；AFF_ACK_AUTH 沿用 Auth 请求的 SerialNo/ReqID；Type 8 NTF_LOGOUT 入站后按官方流程回复 ACK_NTF_LOGOUT(0x0d)（目标设备 ACK 字段布局待抓包确认）；Type 14 为 Portal→NAS 心跳，提供显式单向发送方法，不作为入站通知；Type 50/52 NTF_MACUSER_LOGON/LOGOUT 解析与事件分发；Type 52 不生成 RADIUS Accounting-Stop，计数器不替代 RADIUS Accounting。源码直接提交 develop，未运行测试/构建/lint。
 - **交付状态**：源码与文档已直接提交 `develop`；未运行测试 / 构建 / lint，真实 NAS 联调待验证；无需功能分支或 PR。
 
 ## Agent 排期约定
