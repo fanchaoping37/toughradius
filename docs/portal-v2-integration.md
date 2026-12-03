@@ -156,7 +156,7 @@ WEB_DEFAULT_PROFILE / MAC_AUTH_ENABLED / MAC_BINDING_TTL_HOURS`。
 
 ```json
 POST /api/v1/portal-nases
-{"name":"AC-1","addr":"10.0.0.1","port":2000,"secret":"secret://PORTAL_NAS/ac-1","login_path":"/indexv1","status":"enabled"}
+{"name":"AC-1","addr":"10.0.0.1","port":2000,"login_path":"/indexv1","status":"enabled"}
 ```
 
 ## 7. 登录与自助服务 API
