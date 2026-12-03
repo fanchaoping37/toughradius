@@ -129,7 +129,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/app` | 应用装配、迁移、动态配置、缓存刷新、cron、metrics | 已接线 |
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
-| `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、auth_ticket、**REQ_MACBINDING_INFO 0x30 / ACK_MACBINDING_INFO 0x31** | 已接线（协议侧） |
+| `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、auth_ticket、**REQ_MACBINDING_INFO 0x30 / ACK_MACBINDING_INFO 0x31** | 部分实现（旧 32/20 字节头与独立 MD5 Authenticator 逻辑待纠正） |
 | `internal/portalweb` | 登录页绑定令牌、自助会话令牌、**双入口（NAS 推送 / 主动访问）重定向解析**、内存限流 | 已接线（商业化交付面） |
 | `web/portal` | 托管用户 Portal 登录页与自助服务静态页面（嵌入二进制，服务在 `/index`、`/indexv1`、`/indexv2`、`/indexv3` …，`/portal` 兼容） | 已接线（商业化交付面） |
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
@@ -495,7 +495,7 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
 `/index` 可用 `portal.default_profile` 指定默认设备。组装 `REQ_CHALLENGE / REQ_AUTH` 的业务输入
 只有 **终端 IP + 账号 + 密码**，Challenge 由服务端自动完成。
 
-### 10.2 已实现
+### 10.2 部分实现（Portal 协议格式待修正）
 
 - **协议侧（`internal/portal`）**：Portal V2 Challenge/Auth/Logout 等消息的协议固定头为 16 字节（Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum），TLV 从偏移 16 开始；不包含独立 MD5 Authenticator 字段，也不执行 RADIUS Response Authenticator / Message-Authenticator 校验。CHAP 的 MD5 仅用于 `ChapPassWord` 属性，不是 Portal 报文签名。Type 48/49 MAC 绑定查询同为 16 字节 Version=1 固定头，无 `00 00` 前缀；**当前源码仍残留旧 32 字节 Portal V2 + MD5 校验和 20 字节 Type 48/49 解析，协议实现待修正，不得标记为完成**；CHAP
   `MD5(ReqID低8位‖密码‖Challenge)` 与 PAP；Challenge / Auth / Logout / Info / 心跳、
