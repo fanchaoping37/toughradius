@@ -16,8 +16,7 @@
 
 - 权威范围基线为
   [`docs/feature-checklist.md`](https://github.com/talkincode/toughradius/blob/main/docs/feature-checklist.md)
-  （英文版见
-  [`docs/feature-checklist.en.md`](https://github.com/talkincode/toughradius/blob/main/docs/feature-checklist.en.md)）。
+  （`docs/feature-checklist.en.md` 仅保留兼容入口，不再维护重复英文状态）。
 - 每个任务、issue、PR、测试与评审记录都映射到形如 `TR-F004` 的功能编号。
 - 若某需求无法映射到现有编号，先更新功能清单（范围、状态、验收边界、理由），
   再改动代码。
