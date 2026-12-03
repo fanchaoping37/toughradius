@@ -503,8 +503,8 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
   NTF_LOGOUT。`auth_ticket` HMAC-SHA256 签名、2 分钟 TTL、绑定用户名/IP/MAC/Challenge、一次性消费。
   管理桥 `/api/v1/portal/challenge|auth|logout|session` 保留给小程序，`RequireTicket=true`。
   Type 48 由应用层 `OnMacQuery` 调用 `LookupRadiusUserMACBinding` 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，命中返回真实账号 `RadiusUser.Username`；
-  Type 49 以 ErrCode 0/1 返回命中/未命中，重复 MAC 绑定 fail-closed；不主动触发 Challenge/Auth。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且同时携带 Calling-Station-Id；两者规范化比较。
-- **托管登录页（`web/portal`）**：账号密码输入、CHAP/PAP 选择、入口模式与终端信息来源展示、
+  Type 49 以 ErrCode 0/1 返回命中/未命中，重复 MAC 绑定 fail-closed；不主动触发 Challenge/Auth。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且同时携带 Calling-Station-Id；MAC 身份识别与绑定校验规范化比较。
+- **托管登录页（`web/portal`）**：账号密码输入、CHAP/PAP 选择、入口模式与终端信息来源展示；MAC 绑定开关启用时，bootstrap 复用 `radius_user.mac_addr` 查找真实账号，将账号写入签名 binding token 并预填/锁定用户名字段，用户仍需输入密码完成 Portal Challenge/Auth；
   多 NAS 设备下拉切换、最终认证结果、登录成功后自助服务入口；同一嵌入页面由
   `/index`、`/indexv1` ~ `/indexv99`（`/portal` 兼容）多路径渲染，随管理面 1816/1817 提供。
 - **绑定与安全（`internal/portalweb`）**：`binding_token` 把终端 IP、目标 NAS、入口模式签名绑定 10 分钟；
