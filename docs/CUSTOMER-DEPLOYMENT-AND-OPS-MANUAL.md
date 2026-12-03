@@ -57,7 +57,7 @@
 | PPPoE 拨号 | 代拨聚合网关是**外部独立系统**。本系统只通过 RADIUS/CoA 与其对接，不实现 PADI/PADO/PADR/PADS、LCP/IPCP 或内核转发。 |
 | 接入网引流 | DHCP/DHCPv6 地址推送、Option 160/243、DNS 重定向、Captive 302 由 **NAS** 配置与推送。仓库内相关模块默认关闭，仅为边界外参考实现。**Portal 登录页 URL 在 NAS 上配置，但页面由本系统托管在 `/index` / `/indexv1` / `/indexv2` / `/indexv3` …** |
 | Portal V3 / H3C 私有方言 / 私有 MAC-Trigger | 已交付 Portal 50100 单端口收发、Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO` 绑定查询、托管登录页与 `auth_ticket` 流程。V3、H3C iMC 私有方言、PROJECT-JAVA 私有 MAC-Trigger Type 48/52 仍按 [`PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md) 第 5.4 节证据门槛保持边界外，不得以"端口相同/Type 编号相同"推断兼容。 |
-| Portal MAC 绑定查询设备互通 | Type 48/49 查询链已实现：读取 `radius_user.mac_addr`、Type 49 ErrCode 0/1、NAS 决定后续 RADIUS 认证；**Session-ID TLV 数值类型与 Type 49 逐字节属性仍待原始抓包验收**；默认关闭（`portal.mac_auth_enabled`）。 |
+| Portal MAC 绑定查询设备互通 | Type 48/49 查询链已实现：读取 `radius_user.mac_addr` 且要求 `bind_mac > 0`、Type 49 ErrCode 0/1、NAS 决定后续 RADIUS 认证；**Session-ID TLV 数值类型与 Type 49 逐字节属性仍待原始抓包验收**；默认关闭（`portal.mac_auth_enabled`）。 |
 | EAP-SIM / AKA / FAST / TEAP / OTP | 需外部 AuC/OTP 服务，保持边界外；不得视为已交付。新部署建议优先 EAP-TLS。 |
 | 多租户数据面强制隔离 | 已完成 `sys_tenant`、`tenant_id` 字段与 `TenantScope` helper，但**全部查询点强制 scope 尚未接入验收**。生产请以单租户部署为主，多租户作为后续验收项。 |
 | 生产就绪结论 | 真实设备/商户/运营商互通、压力测试、HA/灾备、安装升级回滚演练、正式等保测评均待客户验收。 |
@@ -347,7 +347,7 @@ Web JWT 密钥无法解析，管理面无法登录。正确顺序：
 | `NAS_RADIUS` | NAS RADIUS 共享密钥；在 NAS 设备的"密钥"字段填 `secret://NAS_RADIUS/<ref>` |
 | `RADIUS_UPSTREAM` | 上游 AAA / 代拨网关 / RadSec 密钥 |
 | `PORTAL_NAS` | Portal V2 设备密钥 |
-| `PORTAL_MAC_TRIGGER` | 预留给独立私有 MAC-Trigger 对接；当前 Portal Type 48/49 查询不使用此类凭据，直接查询 `radius_user.mac_addr` |
+| `PORTAL_MAC_TRIGGER` | 预留给独立私有 MAC-Trigger 对接；当前 Portal Type 48/49 查询不使用此类凭据，直接查询 `radius_user.mac_addr` 且要求 `bind_mac > 0` |
 | `WEB_JWT` | 管理后台 JWT 签名密钥 |
 | `OPEN_API` | 北向 AppKey 的 AppSecret（凭证页创建时自动写入） |
 
@@ -492,7 +492,7 @@ RADIUS 认证/计费服务器指向 **1812 / 1813**。
 #### 可选：Portal MAC 绑定信息查询（Type 48/49）
 
 启用 `TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED=true` 后，NAS 发来的 `REQ_MACBINDING_INFO`（Type 48）
-在 UDP 50100 查询 `radius_user.mac_addr`；MAC 格式统一规范化，只有唯一且启用的 RADIUS 用户才视为命中。
+在 UDP 50100 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`；MAC 格式统一规范化，只有唯一且启用的 RADIUS 用户才视为命中。
 Portal 始终返回 `ACK_MACBINDING_INFO`（Type 49）：`ErrCode=0` 成功，`ErrCode=1` 未命中或失败。
 Portal 不主动发送 Challenge/Auth；NAS 根据 Type 49 结果自行决定是否发起 RADIUS Access-Request（UDP 1812）。
 `portal_mac_binding` 管理页仍展示 Portal Web 登录后的终端登记记录，但不是 Type 48 查询的数据源。
@@ -893,7 +893,7 @@ systemctl start toughradius
 | 主动访问 `/index` 提示“请选择接入设备” | 多台 NAS 且未配置 `default_profile`，页面路径无法唯一确定目标 | 用页面下拉选择设备，或设置 `TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE=/indexv1`；给每台 NAS 配好 `login_path` |
 | 页面提示 NAS 未注册 / 路径未匹配 | 推送的 `nasip` 或页面 `login_path` 与 `portal_nas` 登记不一致 | 在“网络 → Portal NAS”登记设备并填写 `login_path`；推送参数必须在白名单内 |
 | Portal 登录显示 `PORTAL_CHALLENGE_FAILED` / `PORTAL_AUTH_FAILED` | UDP 50100 不可达、NAS 2000 端口/密钥错误、设备 `port 50100` 未配、报文格式与设备 Profile 不符 | 核对设备 Portal Server 目的端口 50100 与共享密钥；抓包复核 V2 32 字节头；不要套用 V3/H3C 参数 |
-| Portal MAC 绑定查询未命中 | `mac_auth_enabled=false`、RADIUS 用户未配置匹配的 `mac_addr`、MAC 重复或状态禁用 | 启用 Type 48 查询；检查 `radius_user.mac_addr`、用户状态与唯一性；确认 Type 49 ErrCode；抓包核对 Session-ID TLV |
+| Portal MAC 绑定查询未命中 | `mac_auth_enabled=false`、RADIUS 用户未配置匹配的 `mac_addr`、MAC 重复或状态禁用 | 启用 Type 48 查询；检查 `radius_user.mac_addr`、`bind_mac=1`、用户状态与唯一性；确认 Type 49 ErrCode；抓包核对 Session-ID TLV |
 | 自助服务 401 | 自助令牌过期、被下线撤销、终端 IP 变更 | 重新登录；确认 `TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS` 与多实例 sticky 路由 |
 | Webhook 一直 `failed`/`dead` | 接收端非 2xx、验签失败、网络不可达 | 用探针事件复现；按原始 body 验签；查看投递账本 `last_error` |
 | 支付回调 401 | 渠道签名/金额不匹配、时间窗或证书配置错误 | 核对渠道凭证与回调原文；不得跳过验签 |
