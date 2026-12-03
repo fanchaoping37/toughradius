@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/talkincode/toughradius/v9/internal/app"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 	radiuserrors "github.com/talkincode/toughradius/v9/internal/radiusd/errors"
 	eap "github.com/talkincode/toughradius/v9/internal/radiusd/plugins/eap"
 	vendorparsers "github.com/talkincode/toughradius/v9/internal/radiusd/plugins/vendorparsers"
@@ -124,7 +125,9 @@ func (s *AuthService) stageVendorParsing(ctx *AuthPipelineContext) error {
 	vendorReq := s.ParseVendor(ctx.Request, ctx.NAS.VendorCode)
 	ctx.VendorRequest = vendorReq
 
-	ctx.IsMacAuth = vendorReq.MacAddr != "" && vendorReq.MacAddr == ctx.Username
+	requestMAC := common.NormalizeMACAddress(vendorReq.MacAddr)
+	usernameMAC := common.NormalizeMACAddress(ctx.Username)
+	ctx.IsMacAuth = requestMAC != "" && usernameMAC != "" && requestMAC == usernameMAC
 
 	ctx.VendorRequestForPlugin = &vendorparsers.VendorRequest{
 		MacAddr: vendorReq.MacAddr,
