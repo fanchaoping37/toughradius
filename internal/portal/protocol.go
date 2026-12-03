@@ -30,100 +30,25 @@ const (
 type MessageType byte
 
 const (
-	TypeReqChallenge MessageType = 0x01 // Portal → NAS
-	TypeAckChallenge MessageType = 0x02 // NAS → Portal
-	TypeReqAuth      MessageType = 0x03 // Portal → NAS
-	TypeAckAuth      MessageType = 0x04 // NAS → Portal
-	TypeReqLogout    MessageType = 0x05 // Portal → NAS
-	TypeAckLogout    MessageType = 0x06 // NAS → Portal
-	TypeAffAckAuth   MessageType = 0x07 // Portal → NAS (no reply expected)
-	TypeNtfLogout    MessageType = 0x08 // NAS → Portal (forced logout)
-	TypeReqInfo      MessageType = 0x09 // Portal → NAS
-	TypeAckInfo      MessageType = 0x0a // NAS → Portal
-	TypeAckNtfLogout MessageType = 0x0e // Portal → NAS (optional)
-	TypeUserSyn      MessageType = 0x10
-	TypeAckUserSyn   MessageType = 0x11
+	TypeReqChallenge      MessageType = 0x01 // Portal → NAS
+	TypeAckChallenge      MessageType = 0x02 // NAS → Portal
+	TypeReqAuth           MessageType = 0x03 // Portal → NAS
+	TypeAckAuth           MessageType = 0x04 // NAS → Portal
+	TypeReqLogout         MessageType = 0x05 // Portal → NAS
+	TypeAckLogout         MessageType = 0x06 // NAS → Portal
+	TypeAffAckAuth        MessageType = 0x07 // Portal → NAS (no reply expected)
+	TypeNtfLogout         MessageType = 0x08 // NAS → Portal (forced logout)
+	TypeReqInfo           MessageType = 0x09 // Portal → NAS
+	TypeAckInfo           MessageType = 0x0a // NAS → Portal
+	TypeAckNtfLogout      MessageType = 0x0e // Portal → NAS (optional)
+	TypeUserSyn           MessageType = 0x10
+	TypeAckUserSyn        MessageType = 0x11
 	TypeReqMacBindingInfo MessageType = 0x30 // NAS → Portal, MAC binding lookup (type 48)
 	TypeAckMacBindingInfo MessageType = 0x31 // Portal → NAS, MAC binding lookup response (type 49)
 
 	// Deprecated aliases retain source compatibility with earlier MAC_QUERY naming.
-	TypeMacQuery    = TypeReqMacBindingInfo
-	TypeAckMacQuery = TypeAckMacBindingInfo
-	TypeStatusNotify MessageType = 0x81 // NAS → Portal (keepalive)
-	TypeAckStatus    MessageType = 0x82 // Portal → NAS
-)
-
-func (t MessageType) String() string {
-	switch t {
-	case TypeReqChallenge:
-		return "REQ_CHALLENGE"
-	case TypeAckChallenge:
-		return "ACK_CHALLENGE"
-	case TypeReqAuth:
-		return "REQ_AUTH"
-	case TypeAckAuth:
-		return "ACK_AUTH"
-	case TypeReqLogout:
-		return "REQ_LOGOUT"
-	case TypeAckLogout:
-		return "ACK_LOGOUT"
-	case TypeAffAckAuth:
-		return "AFF_ACK_AUTH"
-	case TypeNtfLogout:
-		return "NTF_LOGOUT"
-	case TypeReqInfo:
-		return "REQ_INFO"
-	case TypeAckInfo:
-		return "ACK_INFO"
-	case TypeAckNtfLogout:
-		return "ACK_NTF_LOGOUT"
-	case TypeStatusNotify:
-		return "STATUS_NOTIFY"
-	case TypeAckStatus:
-		return "ACK_STATUS_NOTIFY"
-	case TypeReqMacBindingInfo:
-		return "REQ_MACBINDING_INFO"
-	case TypeAckMacBindingInfo:
-		return "ACK_MACBINDING_INFO"
-	default:
-		return fmt.Sprintf("TYPE_0x%02x", byte(t))
-	}
-}
-
-// Authent// Protocol constants. "Portal V2" is the protocol edition; the on-wire
-// Ver field defined by QB-D-026-2008 remains 0x01.
-const (
-	VersionV1       byte = 0x01
-	VersionV2       byte = VersionV1 // compatibility alias; Portal V2 wire Ver is 1
-	HeaderLen            = 16
-	HeaderLenV2          = HeaderLen // compatibility alias
-	MaxPacketLen         = 1024
-	MaxAttrValueLen      = 253
-)
-
-// MessageType identifies a Portal message.
-type MessageType byte
-
-const (
-	TypeReqChallenge MessageType = 0x01 // Portal → NAS
-	TypeAckChallenge MessageType = 0x02 // NAS → Portal
-	TypeReqAuth      MessageType = 0x03 // Portal → NAS
-	TypeAckAuth      MessageType = 0x04 // NAS → Portal
-	TypeReqLogout    MessageType = 0x05 // Portal → NAS
-	TypeAckLogout    MessageType = 0x06 // NAS → Portal
-	TypeAffAckAuth   MessageType = 0x07 // Portal → NAS (no reply expected)
-	TypeNtfLogout    MessageType = 0x08 // NAS → Portal (forced logout)
-	TypeReqInfo      MessageType = 0x09 // Portal → NAS
-	TypeAckInfo      MessageType = 0x0a // NAS → Portal
-	TypeAckNtfLogout MessageType = 0x0e // Portal → NAS (optional)
-	TypeUserSyn      MessageType = 0x10
-	TypeAckUserSyn   MessageType = 0x11
-	TypeReqMacBindingInfo MessageType = 0x30 // NAS → Portal, MAC binding lookup (type 48)
-	TypeAckMacBindingInfo MessageType = 0x31 // Portal → NAS, MAC binding lookup response (type 49)
-
-	// Deprecated aliases retain source compatibility with earlier MAC_QUERY naming.
-	TypeMacQuery    = TypeReqMacBindingInfo
-	TypeAckMacQuery = TypeAckMacBindingInfo
+	TypeMacQuery     = TypeReqMacBindingInfo
+	TypeAckMacQuery  = TypeAckMacBindingInfo
 	TypeStatusNotify MessageType = 0x81 // NAS → Portal (keepalive)
 	TypeAckStatus    MessageType = 0x82 // Portal → NAS
 )
@@ -286,6 +211,7 @@ func Parse(data []byte) (*Packet, error) {
 	if data[3] != 0 {
 		return nil, fmt.Errorf("portal: reserved header byte must be zero: 0x%02x", data[3])
 	}
+
 	p := &Packet{Header: Header{
 		Version:  data[0],
 		Type:     MessageType(data[1]),
@@ -298,6 +224,7 @@ func Parse(data []byte) (*Packet, error) {
 		ErrCode:  data[14],
 		AttrNum:  data[15],
 	}}
+
 	pos := HeaderLen
 	for i := 0; i < int(p.AttrNum); i++ {
 		if pos+2 > len(data) {
@@ -335,6 +262,7 @@ func (p *Packet) Encode() ([]byte, error) {
 	if len(p.Attributes) > 255 {
 		return nil, fmt.Errorf("portal: too many attributes: %d", len(p.Attributes))
 	}
+
 	buf := bytes.NewBuffer(make([]byte, 0, HeaderLen+len(p.Attributes)*8))
 	head := make([]byte, HeaderLen)
 	head[0] = p.Version
@@ -343,13 +271,12 @@ func (p *Packet) Encode() ([]byte, error) {
 	head[3] = p.Reserved
 	binary.BigEndian.PutUint16(head[4:6], p.SerialNo)
 	binary.BigEndian.PutUint16(head[6:8], p.ReqID)
-	if ip := p.UserIP.To4(); ip != nil {
-		copy(head[8:12], ip)
-	}
+	copy(head[8:12], p.UserIP.To4())
 	binary.BigEndian.PutUint16(head[12:14], p.UserPort)
 	head[14] = p.ErrCode
 	head[15] = byte(len(p.Attributes))
 	buf.Write(head)
+
 	for _, a := range p.Attributes {
 		if len(a.Value) > MaxAttrValueLen {
 			return nil, fmt.Errorf("portal: attribute 0x%02x value too long: %d", a.Type, len(a.Value))
@@ -365,7 +292,9 @@ func (p *Packet) Encode() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-|| password || challenge), chapID = low byte of ReqID
+// ChapPassword computes the 16-byte CHAP password:
+//
+//	MD5(chapID || password || challenge), chapID = low byte of ReqID
 //
 // Password is used as-is (no zero padding); the challenge comes from
 // ACK_CHALLENGE and must be exactly 16 bytes.
