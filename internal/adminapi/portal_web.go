@@ -340,7 +340,7 @@ func PortalWebLogin(c echo.Context) error {
 	// Keep a Portal Web terminal-registration record for the administration view.
 	// Type 48 binding lookup reads RadiusUser.MacAddr and never this table.
 	upsertPortalMacBinding(c, binding, username)
-	portalWebAudit(c, payload.Username, "portal_web:login", "status=accepted nas="+binding.NASAddr+" ip="+binding.UserIP)
+	portalWebAudit(c, username, "portal_web:login", "status=accepted nas="+binding.NASAddr+" ip="+binding.UserIP)
 	return ok(c, map[string]interface{}{
 		"authenticated": true,
 		"token":         token,
