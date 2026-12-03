@@ -427,7 +427,7 @@ ToughRADIUS 现状：
 - **端口设计**：单一 UDP 50100 socket 收发共用；接收 NAS 的 Challenge/Auth ACK、通知与 Type 48 查询，同时作为 Portal 发往 NAS UDP 2000 的本地源端口。两种业务靠 Type / SerialNo / ReqID / Authenticator 区分，不拆监听端口。
 - **本次确认的 Type 48/49 抓包语义（CAPTURE）**：NAS → Portal 的 `REQ_MACBINDING_INFO`（Type 48 / 0x30）携带 Version=1、CHAP、SerialNo、ReqID、UserIP，以及 `Session-ID`、`Bas-IP`、`NAS-ID` 属性；其中 `Session-ID` 的值是终端 MAC。Portal → NAS 返回 `ACK_MACBINDING_INFO`（Type 49 / 0x31）。
 - **Type 49 ErrCode**：`ErrCode=0` 表示 MAC 绑定查询成功；`ErrCode=1` 表示查询失败 / 没有有效绑定。无论命中与否都必须回复 Type 49；未命中不能静默丢弃请求。响应验证字仍按当前 Portal 包装器的响应算法，以请求 Authenticator 作为输入。
-- **唯一数据源**：查询 `radius_user.mac_addr`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。MAC 比较统一规范化，支持冒号、短横线、紧凑十六进制和 Cisco dotted 表示。查询异常、无效 MAC、未命中或出现重复绑定均返回 ErrCode=1。
+- **唯一数据源**：查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。MAC 比较统一规范化，支持冒号、短横线、紧凑十六进制和 Cisco dotted 表示。查询异常、无效 MAC、未命中或出现重复绑定均返回 ErrCode=1。
 - **业务边界**：Type 48/49 只查询并返回绑定信息；Portal **不**因命中而主动发 `REQ_CHALLENGE / REQ_AUTH`。NAS 根据 Type 49 结果决定是否发起后续 RADIUS Access-Request，最终认证结果由 RADIUS Access-Accept / Access-Reject 决定。Portal Web 用户名密码登录仍走独立的 Challenge/Auth 链路。
 - **兼容与证据缺口**：代码接受 Version=1 / Version=2，并在 Type 49 中回显 Type 48 的版本。用户提供的解码结果未包含 Session-ID / Bas-IP / NAS-ID 的数值 TLV 类型，因此 Session-ID 当前按抓包属性顺序兼容提取；且 Portal Session-ID 与 RADIUS User-Name / Calling-Station-Id 示例 MAC 存在值不一致，取得修正后的同一终端原始十六进制报文后，应将 TLV 类型固化为明确常量并增加逐字节验收。设备型号与软件版本也尚未登记，不能据此宣称通用厂商互通。
 - **与 PROJECT-JAVA 私有 MAC-Trigger 的区别**：5.3 节仍描述另一套独立私有协议，不能按相同 Type 48/49 编号推断报文兼容。
