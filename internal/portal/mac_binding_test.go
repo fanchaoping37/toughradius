@@ -23,7 +23,7 @@ func newMACBindingTestDB(t *testing.T) *gorm.DB {
 func TestLookupRadiusUserMACBinding(t *testing.T) {
 	db := newMACBindingTestDB(t)
 	if err := db.Create(&domain.RadiusUser{
-		Username: "22aff7a047ae", MacAddr: "22-AF-F7-A0-47-AE", BindMac: 1, Status: "enabled",
+		Username: "alice@campus", MacAddr: "22-AF-F7-A0-47-AE", BindMac: 1, Status: "enabled",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestLookupRadiusUserMACBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Matched || got.Username != "22aff7a047ae" {
+	if !got.Matched || got.Username != "alice@campus" {
 		t.Fatalf("lookup result = %+v, want unique enabled RADIUS user", got)
 	}
 
