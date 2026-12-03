@@ -305,7 +305,8 @@ func (s *Server) handleAck(packet *Packet, remote net.Addr) {
 	s.mu.RLock()
 	pend, ok := s.pending[packet.SerialNo]
 	s.mu.RUnlock()
-	if !ok || packet.Type != pend.expectedType || remote.String() != pend.expectedRemote {
+	if !ok || packet.Type != pend.expectedType || remote.String() != pend.expectedRemote ||
+		packet.UserIP.String() != pend.expectedUserIP {
 		return // late, duplicate, or unrelated response
 	}
 	select {
@@ -434,7 +435,12 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 	if expectedType == 0 {
 		return nil, fmt.Errorf("portal: no response type defined for %s", packet.Type)
 	}
-	pend := &pendingRequest{expectedType: expectedType, expectedRemote: target.String(), result: make(chan *Packet, 1)}
+	pend := &pendingRequest{
+		expectedType:   expectedType,
+		expectedRemote: target.String(),
+		expectedUserIP: packet.UserIP.To4().String(),
+		result:         make(chan *Packet, 1),
+	}
 	s.mu.Lock()
 	s.pending[packet.SerialNo] = pend
 	s.mu.Unlock()
