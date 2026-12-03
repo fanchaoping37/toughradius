@@ -1,4 +1,4 @@
-// Package portal implements the Huawei / CMCC Portal protocol version 2
+// Package portal implements the Portal server protocol. Standard login exchanges use the Huawei / CMCC Portal V2 format; the captured Type 48/49 MAC-binding exchange uses a distinct Version 1 wire layout.
 // (the de-facto standard for Web authentication in mainland China).
 //
 // Scope: server-side UDP protocol exchange with NAS devices — Challenge,
