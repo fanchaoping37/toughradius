@@ -238,7 +238,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 2. 上游 RADIUS Server Shared Secret（`radius_upstream.secret`）；
 3. 用户运营商账号密码（`radius_realm_route.mapped_password`）。
 
-另有 Portal NAS Secret（`portal_nas.secret`）、Portal MAC-Trigger Secret 与 Web JWT Secret（`web.secret`），不得混用。
+`portal_nas.secret` 仅作为历史兼容字段保留，Portal V2 不读取、不使用该字段进行报文认证；NAS RADIUS Secret、其他厂商私有 MAC-Trigger 凭据与 Web JWT Secret（`web.secret`）仍各自独立，不得混用。
 
 **D9 已接线（代码基准 `8f88b9d`）**：新增五类 Secret 类型枚举、托管引用
 `secret://TYPE/ref`、`credential_secret` / `credential_secret_audit` 两张表，以及
