@@ -4,7 +4,7 @@
 > 更新日期：2026-12-03
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`e792d749ba5bee57d7e559e8195267c6619ffe0e`（Portal V2 16 字节固定头与无包级 Authenticator 代码修正；develop 起点 `a5a63a2`。Type 48 使用用户最新原始抓包确认的 16 字节固定头（报文从 `01 30` 开始，无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节），TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 ErrCode=0/1 始终响应，16 字节响应头按请求关联字段构造，并回显已由失败响应抓包确认的 MAC/BAS-IP/NAS-ID 上下文 TLV；成功响应属性布局尚未确认，不臆造用户名 TLV；MAC 查询内部解析 `RadiusUser.Username`，Portal Web bootstrap 可将其写入 binding token；Portal Web bootstrap 以 MAC 绑定解析账号并签入 binding token，页面预填锁定账号，切换无绑定 NAS 时清除旧账号，用户输入密码完成 Portal Challenge/Auth；RADIUS 普通账号 User-Name 是账号，RADIUS MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id，缺失/不匹配时 fail-closed，按统一 MAC 规范化比较；前序商业 Portal、自助服务与 AAA 基线见后续历史条目）
+> 基准提交：`5e7e041fcd636311939a0c6eae2141c7e2d3d07a`（Portal V2 16 字节固定头与无包级 Authenticator 代码修正；develop 起点 `a5a63a2`。Type 48 使用用户最新原始抓包确认的 16 字节固定头（报文从 `01 30` 开始，无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节），TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 ErrCode=0/1 始终响应，16 字节响应头按请求关联字段构造，并回显已由失败响应抓包确认的 MAC/BAS-IP/NAS-ID 上下文 TLV；成功响应属性布局尚未确认，不臆造用户名 TLV；MAC 查询内部解析 `RadiusUser.Username`，Portal Web bootstrap 可将其写入 binding token；Portal Web bootstrap 以 MAC 绑定解析账号并签入 binding token，页面预填锁定账号，切换无绑定 NAS 时清除旧账号，用户输入密码完成 Portal Challenge/Auth；RADIUS 普通账号 User-Name 是账号，RADIUS MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id，缺失/不匹配时 fail-closed，按统一 MAC 规范化比较；前序商业 Portal、自助服务与 AAA 基线见后续历史条目）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
