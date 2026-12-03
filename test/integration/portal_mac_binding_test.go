@@ -18,7 +18,7 @@ import (
 // against the Portal server and a PostgreSQL-backed RadiusUser MAC binding.
 func TestPortalMACBindingInfoExchange(t *testing.T) {
 	const portalSecret = "it-portal-secret"
-	username := "22aff7a047ae"
+	username := "alice@campus"
 	require.NoError(t, h.appCtx.DB().Create(&domain.RadiusUser{
 		ID:        common.UUIDint64(),
 		Username:  username,
