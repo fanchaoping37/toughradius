@@ -47,7 +47,7 @@
 - H3C `portal server ... port 50100`（MAC-trigger 典型配置同样写 50100）；
   火山引擎飞连「Portal 协议端口：UDP 50100」。
 - 华为 S7700 Portal V2 报文表明确：`REQ_MACBINDING_INFO 0x30`（接入设备→Portal Server，MAC 缓存查询）
-  与 `ACK_MAC_QUERY 0x31`（Portal Server→接入设备）走同一 Portal 通道，靠 **Type 字段**区分。
+  与 `ACK_MACBINDING_INFO 0x31`（Portal Server→接入设备）走同一 Portal 通道，靠 **Type 字段**区分。
 
 因此：**接收 type 48 与主动发起 Challenge/Auth 共用同一个 50100 socket**，靠
 `Type + SerialNo / ReqID + Authenticator` 分发，不需要也不应该拆成两个端口。
