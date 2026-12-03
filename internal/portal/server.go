@@ -28,9 +28,9 @@ type NAS struct {
 	Secret string // Portal shared secret
 }
 
-// MacQuery describes a REQ_MACBINDING_INFO (type 0x30 / 48) received from a NAS. It is
-// the "MAC cache query" used by MAC-first / MAC-trigger authentication: the
-// device asks whether this terminal MAC is already bound to a subscriber.
+// MacQuery describes a REQ_MACBINDING_INFO (type 0x30 / 48) received from a NAS.
+// The device asks whether this terminal MAC has a matching enabled RADIUS user
+// binding; the Portal server only reports the lookup result.
 type MacQuery struct {
 	NASAddr  string // resolved NAS Portal address (host:port)
 	UserIP   string // terminal IPv4 from the packet header
@@ -57,7 +57,7 @@ type ServerConfig struct {
 	SessionTTL  time.Duration                    // session lifetime (default 10m)
 	SecretFor   func(host string) (string, bool) // resolves shared secret by NAS host
 	OnNtfLogout func(userIP, username string)    // called on NAS-initiated forced logout
-	// OnMacQuery resolves a MAC_QUERY (type 48) against the RADIUS user's
+	// OnMacQuery resolves REQ_MACBINDING_INFO (type 48) against the RADIUS user's
 	// configured MAC binding. A nil resolver answers with Type 49 ErrCode=1.
 	// The handler only reports the lookup result; the NAS decides whether to
 	// initiate a separate RADIUS authentication exchange.
@@ -349,7 +349,7 @@ func (s *Server) handleNtfLogout(packet *Packet, secret []byte, remote net.Addr)
 	s.ackNotification(TypeAckNtfLogout, packet, secret, remote)
 }
 
-// handleMacQuery answers a Type 48 MAC binding lookup with Type 49.
+// handleMacQuery answers REQ_MACBINDING_INFO (Type 48) with ACK_MACBINDING_INFO (Type 49).
 // This exchange only reports whether a matching RADIUS user binding exists;
 // it never starts Challenge/Auth. The NAS owns any subsequent RADIUS request.
 func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, host string) {
