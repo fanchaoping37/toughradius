@@ -50,7 +50,7 @@
   与 `ACK_MACBINDING_INFO 0x31`（Portal Server→接入设备）走同一 Portal 通道，靠 **Type 字段**区分。
 
 因此：**接收 type 48 与主动发起 Challenge/Auth 共用同一个 50100 socket**，靠
-`Type + SerialNo / ReqID + Authenticator` 分发，不需要也不应该拆成两个端口。
+`Type + SerialNo / ReqID` 分发，不需要也不应该拆成两个端口。
 若个别厂商强制要求独立通知端口（少数资料提到 50200），应单独部署实例适配，不破坏单 socket 不变量。
 
 设备侧配置要点：Portal Server 指向本项目 50100；设备向 Portal Server 发报文的目的端口配 50100；
