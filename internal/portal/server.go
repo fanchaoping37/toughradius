@@ -35,6 +35,8 @@ type MacQuery struct {
 	NASAddr  string // resolved NAS Portal address (host:port)
 	UserIP   string // terminal IPv4 from the packet header
 	MAC      string // normalized terminal MAC, empty when the packet has none
+	BASIP    string // BAS address carried in Type 48 attribute 0x0a
+	NASID    string // NAS identifier carried in Type 48 attribute 0x30
 	SerialNo uint16
 	ReqID    uint16
 }
@@ -301,9 +303,10 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 		}
 		s.ackNotification(TypeAckStatus, packet, secret, remote)
 	case TypeReqMacBindingInfo:
-		// REQ_MACBINDING_INFO is a request-style packet (authenticator computed with a
-		// zeroed field), so Verify is called with a nil requestAuth.
-		if !packet.Verify(secret, nil) {
+		// Captured Version 1 MAC-binding packets use the 18-byte legacy
+		// header and contain no authenticator. Other supported wire forms
+		// retain the existing request-authenticator validation.
+		if !packet.LegacyMacBinding && !packet.Verify(secret, nil) {
 			zap.L().Warn("portal REQ_MACBINDING_INFO invalid authenticator", zap.String("remote", host))
 			return
 		}
@@ -349,6 +352,14 @@ func (s *Server) handleNtfLogout(packet *Packet, secret []byte, remote net.Addr)
 	s.ackNotification(TypeAckNtfLogout, packet, secret, remote)
 }
 
+func portalAttrIPv4(packet *Packet, attrType byte) string {
+	value, ok := packet.GetAttr(attrType)
+	if !ok || len(value) != net.IPv4len {
+		return ""
+	}
+	return net.IP(value).String()
+}
+
 // handleMacQuery answers REQ_MACBINDING_INFO (Type 48) with ACK_MACBINDING_INFO (Type 49).
 // This exchange only reports whether a matching RADIUS user binding exists;
 // it never starts Challenge/Auth. The NAS owns any subsequent RADIUS request.
@@ -362,6 +373,8 @@ func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, 
 		NASAddr:  nasAddr,
 		UserIP:   packet.UserIP.To4().String(),
 		MAC:      packet.MacAddress(),
+		BASIP:    portalAttrIPv4(packet, AttrBasIP),
+		NASID:    packet.GetStringAttr(AttrNASID),
 		SerialNo: packet.SerialNo,
 		ReqID:    packet.ReqID,
 	}
@@ -382,7 +395,12 @@ func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, 
 		_ = resp.AddStringAttr(AttrUserName, result.Username)
 		_ = resp.AddStringAttr(AttrUserMac, query.MAC)
 	}
-	wire, err := resp.EncodeResponse(secret, packet.Authenticator)
+	var wire []byte
+	if packet.LegacyMacBinding {
+		wire, err = resp.EncodeLegacyMacBindingResponse(packet.LegacyPrefix)
+	} else {
+		wire, err = resp.EncodeResponse(secret, packet.Authenticator)
+	}
 	if err != nil {
 		zap.L().Error("portal ACK_MACBINDING_INFO encode failed", zap.Error(err))
 		return
