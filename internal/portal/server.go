@@ -297,7 +297,7 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 		s.handleAck(packet, remote)
 	case TypeNtfLogout:
 		s.handleNtfLogout(packet, remote, host)
-	case TypeNtfUserHeartbeat, TypeNtfMacUserLogon, TypeNtfMacUserLogout:
+	case TypeNtfMacUserLogon, TypeNtfMacUserLogout:
 		s.handleNotification(packet, remote)
 	case TypeReqMacBindingInfo:
 		s.handleMacQuery(packet, remote, host)
@@ -347,8 +347,11 @@ func (s *Server) handleNtfLogout(packet *Packet, remote net.Addr, host string) {
 	if s.cfg.OnNotification != nil {
 		s.cfg.OnNotification(notification)
 	}
-	// No ACK type or response layout for NTF_LOGOUT is confirmed by the
-	// supplied capture set; do not reply with Type 0x0e (it is a heartbeat).
+	// H3C Portal command references define ACK_NTF_LOGOUT as the response
+	// to NTF_LOGOUT. The minimal response uses the common 16-byte fixed header,
+	// echoes request correlation fields, and carries no TLVs. Confirm this
+	// response layout against the target NAS capture before vendor certification.
+	s.ackNotification(TypeAckNtfLogout, packet, remote)
 }
 
 func (s *Server) handleNotification(packet *Packet, remote net.Addr) {
@@ -438,7 +441,10 @@ func (s *Server) handleMacQuery(packet *Packet, remote net.Addr, host string) {
 }
 
 func (s *Server) ackNotification(typ MessageType, request *Packet, remote net.Addr) {
-	resp := NewPacket(typ, 0, request.SerialNo, request.ReqID, request.UserIP, ErrSuccess)
+	resp := NewPacket(typ, request.AuthType, request.SerialNo, request.ReqID, request.UserIP, ErrSuccess)
+	resp.Version = request.Version
+	resp.Reserved = request.Reserved
+	resp.UserPort = request.UserPort
 	wire, err := resp.Encode()
 	if err != nil {
 		zap.L().Error("portal notification ACK encode failed", zap.Error(err))
@@ -512,6 +518,40 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 		}
 	}
 	return nil, ErrRequestTimeout
+}
+
+// SendUserHeartbeat sends the captured Portal-to-NAS heartbeat message (Type 14).
+// The target profile's response behavior is not established by the supplied
+// capture, so this is a one-way send and does not wait for an ACK.
+func (s *Server) SendUserHeartbeat(nas *NAS, userIP net.IP, reqID uint16, textInfo string) error {
+	if userIP == nil || userIP.To4() == nil {
+		return errors.New("portal: user IP must be IPv4")
+	}
+	host, addr, err := nasHostPort(nas, s.cfg.NASPort)
+	if err != nil {
+		return err
+	}
+	if !s.trustedNAS(host) {
+		return ErrNASNotFound
+	}
+	if s.conn == nil {
+		return errors.New("portal: server is not listening")
+	}
+	packet := NewPacket(TypeNtfHeartbeat, AuthChap, s.nextSerial(), reqID, userIP, ErrSuccess)
+	if textInfo != "" {
+		if err := packet.AddStringAttr(AttrTextInfo, textInfo); err != nil {
+			return err
+		}
+	}
+	wire, err := packet.Encode()
+	if err != nil {
+		return err
+	}
+	_, err = s.conn.WriteTo(wire, mustResolveUDP(addr))
+	if err != nil {
+		return fmt.Errorf("portal: send user heartbeat: %w", err)
+	}
+	return nil
 }
 
 // responseType returns the response expected for a request message.
