@@ -1,46 +1,76 @@
 # 文档地图
 
-> English version: [Documentation Map](../en/documentation-map.md)
+> 本页是 ToughRADIUS 中文文档总入口。仓库工程文档以中文为主维护；mdBook 站点继续保留中英文镜像，RFC 原文、协议字段、代码符号和配置键保留标准原文。
 
-本手册采用分批收编的方式构建。下表先列出手册自身的章节，再列出仍位于仓库中的
-文档位置，使所有文档都能从同一入口访问。
+## 一、先读这四份权威文档
 
-## 手册章节
+| 顺序 | 文档 | 唯一职责 |
+|---|---|---|
+| 1 | [架构与开发基线](https://github.com/fanchaoping37/toughradius/blob/develop/docs/ARCHITECTURE-BASELINE.md) | 当前产品边界、架构决策、模块状态、已完成 / 未完成事项、验收状态和变更记录 |
+| 2 | [协议规范与业务流程手册](https://github.com/fanchaoping37/toughradius/blob/develop/docs/PROTOCOL-SPEC.md) | RADIUS / CoA / Portal 协议、字段语义、业务时序、安全规则、FreeRADIUS 3.2.x 对照和偏差清单 |
+| 3 | [功能清单](https://github.com/fanchaoping37/toughradius/blob/develop/docs/feature-checklist.md) | 产品范围、功能编号和验收边界 |
+| 4 | [中文开发路线图](https://github.com/fanchaoping37/toughradius/blob/develop/docs/roadmap.zh.md) | 里程碑、开发顺序、待办任务和交付证据 |
+
+> **效力规则：** 代码、配置和数据模型反映当前实现事实；用户明确确认的业务规则是产品约束；架构基线决定完成状态；协议手册决定协议正确性。历史专项文档不能覆盖当前基线。
+
+## 二、面向开发者的项目文档
+
+| 文档 | 用途 |
+|---|---|
+| [项目架构与业务流转说明](https://github.com/fanchaoping37/toughradius/blob/develop/docs/PROJECT-GUIDE.md) | 分层架构、认证 / 计费 / CoA / Portal 请求链路、源码阅读路线 |
+| [Agent 开发规范](https://github.com/fanchaoping37/toughradius/blob/develop/AGENT.md) | AI Agent 开发护栏、质量门禁、GitHub 协作和文档维护规则（权威） |
+| [Agent 技能库说明](https://github.com/fanchaoping37/toughradius/blob/develop/.agents/README.md) | 技能 SOP 索引、开发流程和工具链 |
+| [Vendor VSA 缺口基线](https://github.com/fanchaoping37/toughradius/blob/develop/docs/vendor-vsa-gap-baseline.md) | 厂商 VSA 字典、解析器与响应增强器的专项差距清单 |
+
+## 三、面向部署与对接人员的文档
+
+| 文档 | 用途 |
+|---|---|
+| [商业版客户部署与操作手册](https://github.com/fanchaoping37/toughradius/blob/develop/docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md) | 安装、端口、配置、首次初始化、业务开通、管理后台、备份升级和排障 |
+| [Portal V2 与用户 Portal Web 对接指南](https://github.com/fanchaoping37/toughradius/blob/develop/docs/portal-v2-integration.md) | Portal V2 UDP 50100 / NAS UDP 2000、MAC_QUERY、双入口和多 NAS 页面映射 |
+| [代拨网关对接契约](https://github.com/fanchaoping37/toughradius/blob/develop/docs/dial-gateway-integration.md) | 外部代拨网关 / 上游运营商 AAA 的 RADIUS、PAP、Accounting 和 CoA 对接 |
+| [等保技术措施说明](https://github.com/fanchaoping37/toughradius/blob/develop/docs/compliance/README.md) | 等保 2.0 技术措施对应说明模板，不是正式测评报告 |
+| [等保证据框架](https://github.com/fanchaoping37/toughradius/blob/develop/docs/compliance/EVIDENCE-FRAMEWORK.md) | 取证项目、证据路径和复核状态工作表 |
+
+## 四、mdBook 中文使用手册
 
 | 章节 | 内容 |
-| ---- | ---- |
-| [概述](./overview.md) | 项目简介、核心能力与服务模型 |
+|---|---|
+| [概述](./overview.md) | 产品定位、核心能力与服务模型 |
 | [核心术语与概念](./concepts.md) | AAA 术语、认证请求流转与密码协议 |
 | [快速开始](./quickstart.md) | 安装、初始化、首个用户与调试 |
-| [厂商对接指南](./vendor-guide.md) | MikroTik、华为、Cisco、H3C、中兴、爱快等对接案例 |
-| [Portal / Hotspot 对接边界](./portal-hotspot-boundary.md) | 商业版由本系统托管 `/index` / `/indexvN` 登录页与自助服务；NAS 只推送 URL、做 Portal V2 / RADIUS 交互；单一 UDP 50100 收发共用、双入口与多 NAS 页面映射 |
-| [场景实战手册](./cookbook.md) | 端到端运维场景（五段式）：MikroTik PPPoE / Hotspot / CoA；华为 BRAS 分级套餐 / 线路绑定 / CoA；H3C / 中兴 / 爱快 / Cisco 差异速查 |
-| [管理系统用户手册](./admin-manual.md) | 管理控制台逐页说明 |
-| [运维指南](./ops-guide.md) | 配置参考、证书、监控、备份与命令行工具 |
-| [LDAP / AD 认证后端](./auth-ldap.md) | 针对 LDAP/AD 目录校验口令（仅 PAP 族）：bind 模式、TLS、安全、指标 |
-| [常见问题解答](./faq.md) | 按主题分组的常见问题 |
-| [协议与 RFC 索引](./rfc-index.md) | 协议标准与代码的对应关系 |
+| [厂商对接指南](./vendor-guide.md) | MikroTik、华为、Cisco、H3C、中兴、爱快等设备对接 |
+| [Portal / Hotspot 对接边界](./portal-hotspot-boundary.md) | 托管用户 Portal 页面、NAS 职责、双入口与多 NAS 映射 |
+| [场景实战手册](./cookbook.md) | PPPoE / Hotspot / CoA、华为 BRAS 套餐与厂商差异 |
+| [管理系统用户手册](./admin-manual.md) | 管理控制台各页面说明 |
+| [运维指南](./ops-guide.md) | 配置、证书、监控、备份和命令行工具 |
+| [LDAP / AD 认证后端](./auth-ldap.md) | LDAP Bind、PAP 族边界、TLS 和错误指标 |
+| [常见问题解答](./faq.md) | 常见配置与故障排查 |
+| [协议与 RFC 索引](./rfc-index.md) | 协议标准与代码实现的对应关系 |
 | [安全策略](./security-policy.md) | 安全公告与升级指引 |
-| [Agent 开发指南](./agent-guide.md) | 面向贡献者的 AI-agent 工作流、质量门禁与自动委托循环摘要 |
+| [Agent 开发指南](./agent-guide.md) | 开发流程摘要与质量门禁 |
+| [文档地图](./documentation-map.md) | 当前页面 |
+| [mdBook 与 GitBook 并存](./gitbook-coexistence.md) | 文档单一事实来源与发布关系 |
 
-## 仓库内文档
+## 五、历史资料与归档证据
 
-| 文档              | 说明                                       | 当前位置 |
-| ----------------- | ------------------------------------------ | -------- |
-| README            | 项目介绍、特性与快速上手                    | [README.md](https://github.com/talkincode/toughradius/blob/main/README.md) |
-| Agent 指南        | AI Agent 开发指南与协作规则                 | [Agent 开发指南](./agent-guide.md)（手册摘要） · [AGENT.md](https://github.com/talkincode/toughradius/blob/main/AGENT.md)（权威） |
-| 安全策略          | 安全公告与升级指引                          | [安全策略](./security-policy.md)（权威） · [SECURITY.md](https://github.com/talkincode/toughradius/blob/main/SECURITY.md)（指针） |
-| 架构基线          | **唯一有效**的架构与开发状态基线、状态矩阵与验收口径 | [docs/ARCHITECTURE-BASELINE.md](https://github.com/talkincode/toughradius/blob/main/docs/ARCHITECTURE-BASELINE.md) |
-| 项目说明          | 架构与业务流转说明（分层、时序、数据模型、读码路线） | [docs/PROJECT-GUIDE.md](https://github.com/talkincode/toughradius/blob/main/docs/PROJECT-GUIDE.md) |
-| 协议规范手册      | **唯一有效**的协议规范与业务流程手册：RADIUS / Portal / MAC-Trigger 协议族与端口辨析、报文结构、AAA 流程、安全校验、FreeRADIUS 对照、已知偏差清单 | [docs/PROTOCOL-SPEC.md](https://github.com/talkincode/toughradius/blob/main/docs/PROTOCOL-SPEC.md) |
-| 代拨 / 上游 AAA 对接 | 外部代拨网关 ↔ 本项目 RADIUS/CoA 对接契约；全接入类型（IPoE/PPPoE/EAP/Portal）账号转换、统一 PAP、属性清单与厂商差异 | [docs/dial-gateway-integration.md](https://github.com/talkincode/toughradius/blob/main/docs/dial-gateway-integration.md) |
-| 功能清单          | 功能范围基线（`TR-F` 编号）                 | [docs/feature-checklist.md](https://github.com/talkincode/toughradius/blob/main/docs/feature-checklist.md) · [English](https://github.com/talkincode/toughradius/blob/main/docs/feature-checklist.en.md) |
-| 路线图            | 长期路线图与里程碑                          | [docs/roadmap.zh.md](https://github.com/talkincode/toughradius/blob/main/docs/roadmap.zh.md) |
-| RFC 索引          | 项目使用的协议标准索引                       | [协议与 RFC 索引](./rfc-index.md)（权威） · [docs/rfcs/README.md](https://github.com/talkincode/toughradius/blob/main/docs/rfcs/README.md)（原始目录） |
+以下文件保留用于追溯早期实现和决策，不再承担当前架构或产品状态的定义职责：
 
-> **迁移计划。** 手册现已覆盖 README 中面向用户的内容（概述、快速开始、厂商
-> 对接、管理手册、运维、FAQ）；README 继续作为 GitHub 首页并链接到这里。
-> Agent 指南现已新增手册[摘要章节](./agent-guide.md)，指向权威的
-> [`AGENT.md`](https://github.com/talkincode/toughradius/blob/main/AGENT.md)；
-> 由于 agent 工具链直接引用，`AGENT.md` 仍保留在仓库根目录。功能清单与路线图是
-> 由专门流程维护的**活文档**，保持在 `docs/` 中并以链接方式纳入。
+- [FreeRADIUS 早期对比说明](https://github.com/fanchaoping37/toughradius/blob/develop/docs/freeradius-comparison.md)：已收敛为当前协议手册的入口说明，旧分支对比结论不再有效。
+- [第三批二开记录](https://github.com/fanchaoping37/toughradius/blob/develop/docs/campus-aaa-second-dev.md)：历史实现记录。
+- [第四批二开记录](https://github.com/fanchaoping37/toughradius/blob/develop/docs/campus-aaa-fourth-dev.md)：历史实现记录，部分产品边界已被后续决策修订。
+- [RFC 原文目录](https://github.com/fanchaoping37/toughradius/blob/develop/docs/rfcs/README.md)：协议标准原文归档；实现结论仍以协议手册和当前源码为准。
+
+## 六、仓库首页与在线站点
+
+- [项目首页 README](https://github.com/fanchaoping37/toughradius/blob/develop/README.md)
+- [中文在线手册](https://www.toughradius.net/)
+- [GitHub develop 分支](https://github.com/fanchaoping37/toughradius/tree/develop)
+
+## 七、文档维护约定
+
+1. 不新建第二份架构基线、协议手册、功能清单或路线图。
+2. 新的架构状态只更新 `docs/ARCHITECTURE-BASELINE.md`；新的协议行为只更新 `docs/PROTOCOL-SPEC.md`。
+3. 新增功能先登记 `TR-Fxxx)，再排入 `docs/roadmap.zh.md`。
+4. 部署手册和设备对接契约可以独立存在，但不得自行声明与架构基线冲突的完成状态。
+5. 每次代码交付后同步更新相关文档；未执行的测试、设备联调、商户联调或生产演练必须如实标为待验收。
