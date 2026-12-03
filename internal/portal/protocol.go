@@ -40,7 +40,8 @@ const (
 	TypeNtfLogout         MessageType = 0x08 // NAS → Portal (forced logout)
 	TypeReqInfo           MessageType = 0x09 // Portal → NAS
 	TypeAckInfo           MessageType = 0x0a // NAS → Portal
-	TypeNtfUserHeartbeat MessageType = 0x0e // NAS → Portal, observed user heartbeat notification
+	TypeAckNtfLogout     MessageType = 0x0d // Portal → NAS, forced-logout notification ACK (H3C profile)
+	TypeNtfHeartbeat     MessageType = 0x0e // Portal → NAS, heartbeat (capture decoder label: NTF_USER_HEARTBEA)
 	TypeUserSyn          MessageType = 0x10
 	TypeAckUserSyn       MessageType = 0x11
 	TypeNtfMacUserLogon  MessageType = 0x32 // NAS → Portal, observed MAC user logon notification (type 50)
@@ -75,8 +76,10 @@ func (t MessageType) String() string {
 		return "REQ_INFO"
 	case TypeAckInfo:
 		return "ACK_INFO"
-	case TypeNtfUserHeartbeat:
-		return "NTF_USER_HEARTBEAT"
+	case TypeAckNtfLogout:
+		return "ACK_NTF_LOGOUT"
+	case TypeNtfHeartbeat:
+		return "NTF_HEARTBEAT"
 	case TypeNtfMacUserLogon:
 		return "NTF_MACUSER_LOGON"
 	case TypeNtfMacUserLogout:
