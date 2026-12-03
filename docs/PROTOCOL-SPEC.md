@@ -438,6 +438,52 @@ ToughRADIUS 现状：
 - **两种入口**：NAS 推送时从 URL 读取终端参数并校验 NAS 白名单；主动访问时默认使用 TCP 请求源 IP，除非显式信任反向代理 / NAT 提示。
 - **未验证 / 未实现**：真实设备 Type 49 逐字节互通、未命中后的 NAS 页面跳转行为、多实例会话状态共享、V3 / H3C 私有方言仍待验证。
 
+### 5.1.1 普通 Portal V2 请求、响应与 NAS 通知（CAPTURE）
+
+> 本小节仅描述用户提供的同一组普通 Portal V2 报文，不是 PROJECT-JAVA NAS Portal Client 或私有 MAC-Trigger Profile。
+
+**固定头与关联字段**
+
+- 报文固定头为 16 字节：Version(1) / Type(1) / Pap-Chap(1) / Reserved(1) / SerialNo(2) / ReqID(2) / UserIP(4) / UserPort(2) / ErrCode(1) / AttrNum(1)；TLV 从偏移 16 开始。
+- Version 字段为 1。Portal 没有独立 MD5 Authenticator，也没有整包 MD5 + Secret 校验；CHAP 的 MD5 仅用于 Chap-Password。
+- **SerialNo 是逐请求报文关联号**：REQ_CHALLENGE/ACK_CHALLENGE 使用 0x0006，REQ_AUTH/ACK_AUTH/AFF_ACK_AUTH 使用 0x0007，REQ_LOGOUT/ACK_LOGOUT 使用 0x0008。请求与响应回显同一 SerialNo，新的请求分配新的 SerialNo。
+- **ReqID 是认证关联字段**：REQ_CHALLENGE 初始为 0，ACK_CHALLENGE 返回 0x5150；REQ_AUTH、ACK_AUTH、AFF_ACK_AUTH 沿用 0x5150。本次 REQ_LOGOUT/ACK_LOGOUT 的 ReqID 为 0。不能把 SerialNo 当作 ReqID，也不能把 Challenge SerialNo 复用到后续 Auth/Logout。
+
+**已确认的普通请求 / 响应**
+
+| Type | 名称 | 方向 | 抓包确认内容 |
+|---:|---|---|---|
+| 1 | REQ_CHALLENGE | Portal → NAS | CHAP，AttrNum=0 |
+| 2 | ACK_CHALLENGE | NAS → Portal | ErrCode=0，Challenge TLV 0x03，值 16 字节 |
+| 3 | REQ_AUTH | Portal → NAS | User-Name TLV 0x01；CHAP 密码 TLV 0x04 |
+| 4 | ACK_AUTH | NAS → Portal | 成功样例 ErrCode=0、AttrNum=0；失败样例 ErrCode=1，带 Session-ID 0x0b 与 Text-Info 0x05（IPOVERFLOW） |
+| 7 | AFF_ACK_AUTH | Portal → NAS | ACK_AUTH 成功后发送的单向确认；抓包 AttrNum=0，无响应样本 |
+| 5 | REQ_LOGOUT | Portal → NAS | AttrNum=0，ReqID=0 |
+| 6 | ACK_LOGOUT | NAS → Portal | 对应 REQ_LOGOUT 的响应，ErrCode=0、AttrNum=0 |
+
+CHAP 密码算法为 MD5(ReqID 低 8 位 || Password || 16-byte Challenge)。本次 Challenge ReqID=0x5150，CHAP ID 取低字节 0x50。
+
+**已确认的 NAS 主动通知**
+
+| Type | 名称 | 方向 | 抓包确认内容 |
+|---:|---|---|---|
+| 8 | NTF_LOGOUT | NAS → Portal | 用户 IP、SerialNo、ReqID；Text-Info 0x05，样例为 User request |
+| 14 (0x0e) | NTF_USER_HEARTBEAT | NAS → Portal | 用户 IP、SerialNo、ReqID；Text-Info 0x05，样例为 User request |
+| 50 (0x32) | NTF_MACUSER_LOGON | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、NAS-Port-ID、Session-Start-Time、HTTP-User-Agent |
+| 52 (0x34) | NTF_MACUSER_LOGOUT | NAS → Portal | Session-ID/MAC、BAS-IP、User-Name、NAS-ID、Session-Stop-Time、Session-Time、输入/输出 Octets、Packets、Gigawords |
+
+Type 50 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID 0x30、NAS-Port-ID 0x50、Session-Start-Time 0x31、HTTP-User-Agent 0x34。
+
+Type 52 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID 0x30、Session-Stop-Time 0x32、Session-Time 0x33、Acct-INPUT-Octets 0x35、Acct-OUTPUT-Octets 0x36、Acct-INPUT-Packets 0x37、Acct-OUTPUT-Packets 0x38、Acct-INPUT-GigaWords 0x39、Acct-OUTPUT-GigaWords 0x3a。样例中的这些计数值均为 4 字节网络序。Session-Start-Time / Session-Stop-Time 的 epoch 规则、Session-Time 的单位与基准尚未由抓包充分确认，解析层保留原始 uint32，不擅自转换为时长或日期。
+
+**通知应答与账务边界**
+
+- 当前证据没有 Type 8、14、50、52 对应的 ACK 报文；因此不定义 ACK Type、ACK TLV、成功码或重传策略。特别是 0x0e 已由抓包确认是 NAS→Portal 的 NTF_USER_HEARTBEAT，不能作为 ACK_NTF_LOGOUT 使用。
+- Type 8 可清理本地同一 NAS 的 Portal 临时认证上下文；Type 14/50/52 作为通知事件分发。Type 50/52 不自动创建或关闭 RADIUS Accounting Session。
+- Type 52 的流量计数可组合为 Gigawords * 2^32 + Octets，但只作为 Portal 通知提供的计数；不能替代 RADIUS Accounting-Stop、不能合成 Stop，也不能直接作为权威计费事实。
+- 本轮提供的 Type 50/52 属于本小节普通 Portal V2 抓包；不得与 5.3 节 PROJECT-JAVA 私有 MAC-Trigger 中同编号消息混为一谈。编号相同不表示协议族、方向、字段或 ACK 语义相同。
+- Type 9/10 REQ_INFO / ACK_INFO 当前仅保留代码兼容常量，本次没有对应抓包；Type 0x81/0x82 STATUS_NOTIFY / ACK_STATUS_NOTIFY 也没有本次抓包证据，不能列为已确认消息或发送应答。
+
 ### 5.2 NAS Portal Client 协议（UDP 2000，PROJECT-JAVA 参考语义）
 
 > 本节是**参考范式摘要，不是 ToughRADIUS 实现说明**。本项目未实现该协议族（见 2. 表）。
@@ -499,16 +545,7 @@ ToughRADIUS 现状：
   标记 `REVIEW`，**不关闭当前 Session**
   → **Type 52 不生成 RADIUS Accounting-Stop，不关闭 RADIUS Accounting Session，不生成 Usage**；
   RADIUS Session 只由真实 Accounting 与 Grant 控制。
-- 其他消息：枚举可识别 Type 50/51（MAC 用户上线通知及 ACK）、Type 54（请求 MAC 用户离线）。
-  **不能因枚举存在就视为所有厂商已启用**；支持状态、方向、属性、响应 Type、字段布局与重试语义必须逐条由
-  Profile 配置并有正式资料/抓包证据。H3C 不同文档版本可能使用 `REQ_MACBIND` / `ACK_MACBIND` /
-  `NTF_MTUSER_LOGON` / `NTF_MTUSER_LOGOUT` 等名称，CMCC/iMC 服务器类型也影响 Profile；
-  名称相似不等于 Type、字段或摘要算法相同。
-- 安全与可靠性：Portal 报文本身不使用独立 MD5 Authenticator，不能把 `PORTAL_MAC_TRIGGER` Secret 当作整包 MD5 签名密钥；若某厂商扩展另需凭据，必须有单独证据与用途定义，**不能与 NAS RADIUS Secret 或 Portal Client 凭据混用**；
-  只按源地址 + 监听 endpoint 找 NAS，未知或歧义来源丢弃；请求 fingerprint 绑定原始报文字节与可信
-  NAS/endpoint 语境，不能只用 MAC 作幂等键；Request Journal 保存摘要、Profile/Secret 版本引用、状态、
-  响应原始字节与恢复信息，Secret 明文不落库；会触发 Portal 登录/下线的操作必须先持久化意图并定义
-  UNKNOWN 恢复路径；只有能证明幂等或有协议级重放保证时才自动重试；日志脱敏。
+- 其他消息：PROJECT-JAVA 私有 MAC-Trigger 的 Type 50/51（MAC 用户上线通知及 ACK）、Type 52/53（MAC 用户下线通知及 ACK）与本项目普通 Portal V2 本次抓包的 Type 50/52 **不是同一协议 Profile**。当前 Portal V2 Type 50/52 的方向均为 NAS → Portal，分别是 NTF_MACUSER_LOGON / NTF_MACUSER_LOGOUT；其 ACK 尚无抓包证据。**不能因编号相同就套用私有 MAC-Trigger 的 ACK、属性或业务处理**。H3C 不同文档版本可能使用 REQ_MACBIND / ACK_MACBIND / NTF_MTUSER_LOGON / NTF_MTUSER_LOGOUT 等名称，CMCC/iMC 服务器类型也影响 Profile；名称相似不等于 Type、字段或摘要算法相同。
 
 ### 5.4 启用新 Profile 的证据门槛
 
