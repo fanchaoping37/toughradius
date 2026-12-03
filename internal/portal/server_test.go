@@ -307,8 +307,15 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			nasConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer nasConn.Close()
+			nasPort := nasConn.LocalAddr().(*net.UDPAddr).Port
 			s := NewServer(ServerConfig{
 				BindHost: "127.0.0.1",
+				NASPort:  nasPort,
 				SecretFor: func(host string) (string, bool) {
 					return testNASSecret, host == "127.0.0.1"
 				},
@@ -354,6 +361,13 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			}
 			if got := reply.GetStringAttr(AttrUserName); got != tt.wantUser {
 				t.Errorf("reply username = %q, want %q", got, tt.wantUser)
+			}
+
+			// Type 48 only answers the binding lookup. It must never send a
+			// follow-up Challenge/Auth request to the NAS.
+			_ = nasConn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+			if _, _, err := nasConn.ReadFrom(make([]byte, MaxPacketLen+1)); err == nil {
+				t.Fatal("Type 48 handler unexpectedly sent a Portal request to NAS")
 			}
 		})
 	}
