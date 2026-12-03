@@ -10,7 +10,7 @@ import (
 
 // LookupRadiusUserMACBinding resolves a terminal MAC against the authoritative
 // MAC address field used by RADIUS user binding policy. It returns a match
-// only when exactly one enabled RADIUS user owns the normalized MAC; duplicate
+// only when exactly one enabled RADIUS user has BindMac enabled and owns the normalized MAC; duplicate
 // bindings fail closed instead of selecting an arbitrary account.
 func LookupRadiusUserMACBinding(db *gorm.DB, rawMAC string) (MacQueryResult, error) {
 	if db == nil {
