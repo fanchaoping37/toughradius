@@ -191,7 +191,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 - **托管登录页与两种入口（2026-12-03 商业化更新）**：登录页由本系统托管，NAS 只配置 URL 并推送浏览器；
   页面路径 `/index`（主动访问通用入口）与 `/indexv1`/`/indexv2`/`/indexv3` …（每台 NAS 一个，
   `portal_nas.login_path`）。**NAS 推送**时终端信息取 URL 参数（`nasip` 必须在已登记 Portal NAS 白名单内）；
-  **主动访问**时无参数，终端 IP 只取 TCP 请求源地址、目标 NAS 由页面路径识别并可手动切换。
+  **主动访问**时默认无参数、终端 IP 取 TCP 请求源地址，目标 NAS 由页面路径识别并可手动切换；仅在明确部署反向代理 / NAT 且信任代理提供的终端 IP 时，才显式启用 `portal.trust_client_ip_hint` 允许 URL 提示覆盖 TCP 源地址。
   组装 `REQ_CHALLENGE / REQ_AUTH` 的业务输入只有 **终端 IP + 账号 + 密码**，Challenge 由服务端自动完成。
   登录页调用 `/api/v1/portal/web/*`，用签名 `binding_token` 固定终端 IP / NAS / 入口模式，用
   `auth_ticket` 防重放，最终成功或失败来自 NAS ACK_AUTH；成功后签发自助服务会话令牌。
@@ -490,7 +490,7 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
 
 **两种入口与多 NAS 页面映射**：① **NAS 推送**：URL 带 `nasip/wlanuserip/usermac/ssid/url`，
 终端信息取 URL，`nasip` 必须在已登记 `portal_nas` 白名单内；② **主动访问**：用户直接输入
-`/index` 或 `/indexvN`，无参数，终端 IP **只取 TCP 请求源地址**、忽略 URL 中的 IP 参数，
+`/index` 或 `/indexvN`，默认无参数，终端 IP **取 TCP 请求源地址**、忽略 URL 中的 IP 参数；如部署反向代理 / NAT 并明确启用 `portal.trust_client_ip_hint=true`，则允许受信 URL 提示覆盖，
 目标 NAS 由 `portal_nas.login_path` 页面路径识别，页面提供下拉纠正输错的不匹配页面，
 `/index` 可用 `portal.default_profile` 指定默认设备。组装 `REQ_CHALLENGE / REQ_AUTH` 的业务输入
 只有 **终端 IP + 账号 + 密码**，Challenge 由服务端自动完成。
@@ -509,7 +509,7 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
   `/index`、`/indexv1` ~ `/indexv99`（`/portal` 兼容）多路径渲染，随管理面 1816/1817 提供。
 - **绑定与安全（`internal/portalweb`）**：`binding_token` 把终端 IP、目标 NAS、入口模式签名绑定 10 分钟；
   `ParseRedirect` 区分 NAS 推送（终端信息取 URL，`trust_redirect_user_ip` 默认开）与主动访问
-  （忽略 URL IP 参数、强制 TCP 源地址），兼容华为 `ac-ip/uaddress/umac/redirect-url`、
+  （默认忽略 URL IP 参数、使用 TCP 源地址；仅显式启用 `portal.trust_client_ip_hint` 才允许受信提示覆盖），兼容华为 `ac-ip/uaddress/umac/redirect-url`、
   H3C `nasip/user-ipaddress/user-mac`、CMCC `wlanuserip/wlanacip/usermac/url` 等别名，
   回跳允许 http(s) 绝对地址或站内相对路径（仅浏览器跳转，服务端不跟随，拒绝脚本/凭据 URL）；
   `auth_ticket` 防重放；自助服务令牌 HMAC 签名、域分离、默认 12 小时、可撤销；公开端点固定窗口限流。
@@ -779,7 +779,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
    主动访问取 TCP 源地址、可选 MAC 优先认证配置；Secret 类型下拉与支付回调免 JWT 两处交付契约修复继续有效。
 8. 用户 Portal Web 与 Portal 协议侧已做源码级核对：NAS 只配置页面 URL（每台设备一个 `/indexvN`，
    `portal_nas.login_path` 映射 + 页面下拉纠正）；**双入口**——NAS 推送从 URL 取 `nasip`/`wlanuserip`/`usermac`/`ssid`
-   并校验 `nasip` 白名单，主动访问无参数、终端 IP **只取 TCP 请求源地址**、忽略 URL 中的 IP 参数防伪造；
+   并校验 `nasip` 白名单，主动访问默认无参数、终端 IP 取 TCP 请求源地址；仅在明确部署反向代理 / NAT 时可显式启用 `portal.trust_client_ip_hint` 信任 URL 提示覆盖，默认不信任；
    组装 REQ_CHALLENGE / REQ_AUTH 的业务输入仅「终端 IP + 账号 + 密码」，Challenge 由服务端自动完成；
    最终成功/失败取自 NAS ACK_AUTH；自助端点全部从签名令牌读取用户名，不信任请求体中的账号；
    支付下单金额取套餐价格、渠道取配置默认值；captive 参考实现显式放行 `/index` 与 `/indexv*`。
@@ -799,7 +799,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
-| 2026-12-03 | `6d6893d`（Portal 单端口 type48 与双入口多 NAS 登录页识别） | **Portal 端口 / MAC 认证 / 双入口 / 多 NAS 收敛**：① **端口采用主流商业产品做法，不分离**——单一 UDP 50100 socket 收发共用，既收 NAS 的 ACK/NTF/STATUS/MAC_QUERY(0x30)，也作为 REQ_CHALLENGE/REQ_AUTH/REQ_LOGOUT/AFF_ACK_AUTH/ACK_MAC_QUERY(0x31) 的本地源端口，目标 NAS UDP 2000；华为 `port 50100` 是「设备发往 Portal Server 的目的端口」而非按源端口回包，iMaster NCE-Campus / H3C iMC / 火山飞连均不拆分。② 实现 **Portal V2 标准 MAC_QUERY 0x30 / ACK_MAC_QUERY 0x31**（type 48/49）与可选 MAC 优先认证：同一 50100 处理、`portal_mac_binding` 表、不存用户明文密码、`secret://PORTAL_MAC_TRIGGER/<ref>` 专用凭据、默认关闭需设备抓包；明确与 PROJECT-JAVA 私有 MAC-Trigger（Type 48/49/52）**不是同一协议族，编号相同不构成兼容证据**。③ **双入口**：NAS 推送从 URL 取 `nasip`/`wlanuserip`/`usermac`/`ssid`/`url`（含华为/H3C/CMCC 别名）并校验 `nasip` 白名单；主动访问无参数、终端 IP 只取 TCP 请求源地址、忽略 URL IP 参数防伪造；组装 REQ_CHALLENGE/REQ_AUTH 仅需终端 IP + 账号 + 密码。④ **多 NAS 页面映射**：`/index` 通用入口 + `/indexv1`~`/indexv99`（`/portal` 兼容），`portal_nas.login_path` + `default_profile` + 页面「选择接入设备」下拉纠正用户输入的不匹配页面；`binding_token` 绑定终端 IP/NAS/入口模式/Profile，自助会话令牌域分离签名。⑤ 数据模型新增 `portal_mac_binding`（45 张表）、管理端新增「Portal MAC 绑定」资源页（32 个 Resource）。⑥ 同步 `docs/portal-v2-integration.md`、`docs/PROTOCOL-SPEC.md`、`docs/PROJECT-GUIDE.md`、`docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md`、`.env.example`、双语边界/文档地图/厂商指南/功能清单（废止「不托管登录页」旧口径）。**仅做 `go build ./...` / `npm run type-check` / `npm run build` 静态校验，未执行测试、浏览器交互或真实设备联调；ACK_MAC_QUERY 逐字节语义、RADIUS 侧 MAC 凭据策略、多实例 sticky、NAT/反代场景由客户下载后验收。** |
+| 2026-12-03 | `6d6893d`（Portal 单端口 type48 与双入口多 NAS 登录页识别） | **Portal 端口 / MAC 认证 / 双入口 / 多 NAS 收敛**：① **端口采用主流商业产品做法，不分离**——单一 UDP 50100 socket 收发共用，既收 NAS 的 ACK/NTF/STATUS/MAC_QUERY(0x30)，也作为 REQ_CHALLENGE/REQ_AUTH/REQ_LOGOUT/AFF_ACK_AUTH/ACK_MAC_QUERY(0x31) 的本地源端口，目标 NAS UDP 2000；华为 `port 50100` 是「设备发往 Portal Server 的目的端口」而非按源端口回包，iMaster NCE-Campus / H3C iMC / 火山飞连均不拆分。② 实现 **Portal V2 标准 MAC_QUERY 0x30 / ACK_MAC_QUERY 0x31**（type 48/49）与可选 MAC 优先认证：同一 50100 处理、`portal_mac_binding` 表、不存用户明文密码、`secret://PORTAL_MAC_TRIGGER/<ref>` 专用凭据、默认关闭需设备抓包；明确与 PROJECT-JAVA 私有 MAC-Trigger（Type 48/49/52）**不是同一协议族，编号相同不构成兼容证据**。③ **双入口**：NAS 推送从 URL 取 `nasip`/`wlanuserip`/`usermac`/`ssid`/`url`（含华为/H3C/CMCC 别名）并校验 `nasip` 白名单；主动访问默认无参数、终端 IP 取 TCP 请求源地址；仅在明确部署反向代理 / NAT 时可显式启用 `portal.trust_client_ip_hint` 信任 URL 提示覆盖，默认不信任；组装 REQ_CHALLENGE/REQ_AUTH 仅需终端 IP + 账号 + 密码。④ **多 NAS 页面映射**：`/index` 通用入口 + `/indexv1`~`/indexv99`（`/portal` 兼容），`portal_nas.login_path` + `default_profile` + 页面「选择接入设备」下拉纠正用户输入的不匹配页面；`binding_token` 绑定终端 IP/NAS/入口模式/Profile，自助会话令牌域分离签名。⑤ 数据模型新增 `portal_mac_binding`（45 张表）、管理端新增「Portal MAC 绑定」资源页（32 个 Resource）。⑥ 同步 `docs/portal-v2-integration.md`、`docs/PROTOCOL-SPEC.md`、`docs/PROJECT-GUIDE.md`、`docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md`、`.env.example`、双语边界/文档地图/厂商指南/功能清单（废止「不托管登录页」旧口径）。**仅做 `go build ./...` / `npm run type-check` / `npm run build` 静态校验，未执行测试、浏览器交互或真实设备联调；ACK_MAC_QUERY 逐字节语义、RADIUS 侧 MAC 凭据策略、多实例 sticky、NAT/反代场景由客户下载后验收。** |
 | 2026-12-03 | `8b62c7b`（托管用户 Portal Web 登录页与自助服务） | **商业化用户 Portal 落地**：新增独立托管页面 `web/portal/index.html`（`/portal`），由 NAS 配置登录页 URL 并推送浏览器，本系统负责页面与 Portal V2 交互；新增 `internal/portalweb`（绑定令牌、自助会话令牌、重定向参数别名解析、限流）与 `internal/adminapi/portal_web.go` 10 个公开端点（`bootstrap/login/session/logout/account/usage/plans/orders/card/password`），JWT 白名单仅放 `/api/v1/portal/web`，所有端点由签名令牌保护；登录经 Challenge → Auth 把账号密码封装为 Portal V2 报文发往 NAS UDP 2000，最终成功/失败取自 NAS ACK_AUTH；成功后签发自助令牌，用户仅能查看令牌绑定账号的状态、账单、套餐、充值卡与改密；下单金额取套餐价格、渠道取配置默认值；`portal.web_session_hours` 与 `portal.trust_client_ip_hint` 进入配置/环境变量；captive 参考实现默认路径改为 `/captive/login` 并显式放行 `/portal`。**边界更新**：原“本项目不托管登录页”口径废止，DHCP/DNS/DHCPv6/Captive 引流与 V3/H3C/MAC-Trigger 仍保持边界外。**仅做 `go build ./...` / `npm run type-check` / `npm run build` 静态校验，未执行测试、浏览器交互或真实设备联调。** |
 | 2026-12-02 | `01b4795`（客户部署与操作手册 + 交付契约修复） | **新增客户交付文档并修正两处会导致客户操作失败的问题**：① 新增 `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md`，覆盖产品边界、端口/环境规划、源码与容器构建、配置基线、首次初始化、探针自检、业务开通顺序、31 个 Resource 的日常操作、开放 API 签名规范、Webhook 验签、备份升级回滚、安全加固、已知边界与故障排查；② `web/src/resources/commercialOps.tsx` 的 Secret 类型下拉改为后端 `secretvault` 实际接受的六类（`NAS_RADIUS`/`RADIUS_UPSTREAM`/`PORTAL_NAS`/`PORTAL_MAC_TRIGGER`/`WEB_JWT`/`OPEN_API`），原 `NAS`/`UPSTREAM`/`RADSEC`/`PORTAL`/`WEBHOOK` 会被 `Reference()` 拒绝；③ `internal/webserver/server.go` 将 `/api/v1/billing/payments/notify` 加入 `JwtSkipPrefix`——商户回调依赖渠道 HMAC/RSA2 验签、无法携带管理 JWT，签名与金额校验保持 fail-closed。**仅做 `go build ./...` / `npm run type-check` 静态校验，未执行测试、商户回调联调或部署演练。** |
 | 2026-12-02 | `bcdb5ca`（商业化前后端闭合） | **商业化 AAA 系统前后端完成闭合**：新增通用 `ActionButton`（参数表单 + 确认弹窗 + API 调用 + 通知 + 刷新），把后端约 24 个商业化写端点全部接入前端——① 财务：账期生成/结算/CSV 导出、发票开具/作废、信用控制执行/信用策略、退款（Idempotency-Key）、会话/NAS重启/死信三类对账、会话审计导出；② 运维：配置发布/回滚/快照、License 安装/吊销、Webhook CRUD/重试/探针、租户增删改、CoA 任务重试；③ 新建 5 个此前完全缺失的资源页：Secret 生命周期（含审计抽屉）、操作日志、迁移状态（自定义对象端点）、计费目录（套餐/订阅/计费项）、开放 API 凭证；④ 侧边栏 `CustomMenu` 按 RADIUS/网络/计费/运营/系统五组重写，31 个 Resource 全部可达，双语 i18n 键补齐；⑤ 开放 API 凭证可管理化：新增 `sys_openapi_credential`（44 张表）+ `OPEN_API` 密钥类，AppSecret 存 `credential_secret` 托管密钥库，`openAPIAuth` 改为环境变量/DB 双源解析，管理 CRUD + 轮换 + 状态变更。**安全决策**：不实现 `/api/v1/open/sign`（该前缀跳过 JWT，无鉴权实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实 Portal 流程走已有 auth_ticket）。**本轮未执行测试，仅 `go build ./...` / `npm run type-check` / `npm run build` 静态校验通过；设备/商户/运营商联调、压力测试、生产迁移演练、正式等保测评仍未验收。** |
