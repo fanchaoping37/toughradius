@@ -196,7 +196,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
   登录页调用 `/api/v1/portal/web/*`，用签名 `binding_token` 固定终端 IP / NAS / 入口模式，用
   `auth_ticket` 防重放，最终成功或失败来自 NAS ACK_AUTH；成功后签发自助服务会话令牌。
 - **MAC 绑定查询（type 48/49）**：同一 50100 通道处理 `REQ_MACBINDING_INFO 0x30` /
-  `ACK_MACBINDING_INFO 0x31`；Type 48 只查询 `radius_user.mac_addr` 且要求 `bind_mac > 0` 且要求 `bind_mac > 0`，Type 49 始终响应且 ErrCode=0/1 表示成功/失败；
+  `ACK_MACBINDING_INFO 0x31`；Type 48 只查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，Type 49 始终响应且 ErrCode=0/1 表示成功/失败；
   不主动触发 Challenge/Auth，后续 RADIUS Access-Request 由 NAS 发起。默认由 `portal.mac_auth_enabled` 控制查询开关；
   `portal_mac_binding` 仅保留 Portal Web 终端登记用途，不是认证权威源。Version=1 已兼容并由 Type 49 回显；
   Session-ID TLV 数值类型待原始报文确认。与 PROTOCOL-SPEC 5.3 的 PROJECT-JAVA 私有 MAC-Trigger（同编号 48/49）**不是同一协议族**。
