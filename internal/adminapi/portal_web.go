@@ -235,8 +235,19 @@ func PortalWebBootstrap(c echo.Context) error {
 		}
 		return fail(c, http.StatusBadRequest, "NAS_NOT_FOUND", err.Error(), nil)
 	}
+	boundUsername := ""
+	if cfg.Portal.MacAuthEnabled && params.MAC != "" {
+		macBinding, lookupErr := portal.LookupRadiusUserMACBinding(GetDB(c), params.MAC)
+		if lookupErr != nil {
+			return fail(c, http.StatusInternalServerError, "MAC_BINDING_LOOKUP_FAILED", "查询终端 MAC 绑定账号失败", nil)
+		}
+		if macBinding.Matched {
+			boundUsername = macBinding.Username
+		}
+	}
 	token, err := portalWeb().IssueBinding(portalweb.Binding{
 		UserIP: params.UserIP, NASAddr: nasAddr, MAC: params.MAC,
+		BoundUsername: boundUsername,
 		SSID: params.SSID, ReturnURL: params.ReturnURL,
 		Profile: params.Profile, Pushed: params.Pushed, IPFromURL: params.IPFromURL,
 	})
@@ -251,6 +262,7 @@ func PortalWebBootstrap(c echo.Context) error {
 		"profile":         params.Profile, "pushed": params.Pushed,
 		"ip_from_url": params.IPFromURL, "nas_options": options,
 		"mac_auth_enabled": cfg.Portal.MacAuthEnabled,
+		"bound_username":   boundUsername,
 	})
 }
 
@@ -281,6 +293,13 @@ func PortalWebLogin(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "INVALID_BINDING", "接入绑定已失效，请刷新页面", nil)
 	}
+	username := strings.TrimSpace(payload.Username)
+	if binding.BoundUsername != "" {
+		if username != binding.BoundUsername {
+			return fail(c, http.StatusForbidden, "PORTAL_BOUND_ACCOUNT_MISMATCH", "当前终端 MAC 已绑定账号，请使用绑定账号登录", nil)
+		}
+		username = binding.BoundUsername
+	}
 	// Only a trusted NAS-pushed URL may supply a terminal IP that differs
 	// from the TCP source address (binding.IPFromURL). A direct visit always
 	// uses the TCP source IP, which is re-checked here against the binding.
@@ -292,14 +311,14 @@ func PortalWebLogin(c echo.Context) error {
 	}
 
 	challenge, err := svc.Challenge(portal.ChallengeRequest{
-		NASAddr: binding.NASAddr, Username: payload.Username,
+		NASAddr: binding.NASAddr, Username: username,
 		UserIP: binding.UserIP, MAC: binding.MAC,
 	})
 	if err != nil {
 		return fail(c, http.StatusBadGateway, "PORTAL_CHALLENGE_FAILED", "接入设备挑战失败："+err.Error(), nil)
 	}
 	result, err := svc.Authenticate(portal.AuthRequest{
-		NASAddr: binding.NASAddr, Username: payload.Username, Password: payload.Password,
+		NASAddr: binding.NASAddr, Username: username, Password: payload.Password,
 		UserIP: binding.UserIP, MAC: binding.MAC, AuthMode: payload.AuthMode,
 		Ticket: challenge.Ticket,
 	})
@@ -307,28 +326,28 @@ func PortalWebLogin(c echo.Context) error {
 		return fail(c, http.StatusBadGateway, "PORTAL_AUTH_FAILED", "接入设备认证失败："+err.Error(), nil)
 	}
 	if !result.Authenticated {
-		portalWebAudit(c, payload.Username, "portal_web:login", "status=rejected err_code="+strconv.Itoa(int(result.ErrCode)))
+		portalWebAudit(c, username, "portal_web:login", "status=rejected err_code="+strconv.Itoa(int(result.ErrCode)))
 		return ok(c, map[string]interface{}{
 			"authenticated": false, "message": result.Message,
 			"nas_info": result.NASInfo, "err_code": result.ErrCode,
 		})
 	}
 
-	token, err := portalWeb().IssueSession(payload.Username, binding.UserIP, binding.NASAddr, binding.MAC, binding.IPFromURL)
+	token, err := portalWeb().IssueSession(username, binding.UserIP, binding.NASAddr, binding.MAC, binding.IPFromURL)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法生成会话令牌", nil)
 	}
 	// Keep a Portal Web terminal-registration record for the administration view.
 	// Type 48 binding lookup reads RadiusUser.MacAddr and never this table.
-	upsertPortalMacBinding(c, binding, payload.Username)
+	upsertPortalMacBinding(c, binding, username)
 	portalWebAudit(c, payload.Username, "portal_web:login", "status=accepted nas="+binding.NASAddr+" ip="+binding.UserIP)
 	return ok(c, map[string]interface{}{
 		"authenticated": true,
 		"token":         token,
 		"expires_in":    int(portalWeb().SessionTTL().Seconds()),
-		"username":      payload.Username,
+		"username":      username,
 		"message":       result.Message,
-		"account":       portalAccountSummary(c, payload.Username),
+		"account":       portalAccountSummary(c, username),
 	})
 }
 
