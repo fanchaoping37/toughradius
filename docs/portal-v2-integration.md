@@ -162,7 +162,7 @@ POST /api/v1/portal-nases
 ## 7. 登录与自助服务 API
 
 页面加载时调用 `GET /api/v1/portal/web/bootstrap?<原查询串>&profile=<页面路径>`，服务端解析
-重定向参数 / 请求源 IP、确定目标 NAS，返回 10 分钟有效的签名 `binding_token`。
+重定向参数 / 请求源 IP、确定目标 NAS；当 MAC 绑定查询启用且终端 MAC 有唯一有效绑定时，服务端把 `RadiusUser.Username` 写入签名 `binding_token` 并返回 `bound_username`，登录页预填且锁定账号字段，用户输入密码后仍由 Portal Challenge/Auth 完成 Web 认证。
 无法确定 NAS 时返回 `need_selection=true` 与 `nas_options`，页面让用户选择。
 所有 `/api/v1/portal/web/*` 均免管理 JWT，但受绑定令牌 / 会话令牌保护并做限流。
 
