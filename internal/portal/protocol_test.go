@@ -115,6 +115,26 @@ func TestParseCapturedType48Hex(t *testing.T) {
 	}
 }
 
+func TestParseCapturedType49FailureHex(t *testing.T) {
+	raw, err := hex.DecodeString("01310000aba700000a6e001a000001030b087c67a2c28cab0a06ac0a0319300c53582d515a592d626173")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Version != VersionV1 || p.Type != TypeAckMacBindingInfo || p.SerialNo != 0xaba7 ||
+		p.UserIP.String() != "10.110.0.26" || p.ErrCode != ErrReject || p.AttrNum != 3 {
+		t.Fatalf("captured Type 49 header mismatch: %+v", p.Header)
+	}
+	if p.MacAddress() != "7C:67:A2:C2:8C:AB" ||
+		!bytes.Equal(mustAttr(t, p, AttrBasIP), []byte{172, 10, 3, 25}) ||
+		p.GetStringAttr(AttrNASID) != "SX-QZY-bas" {
+		t.Fatalf("captured Type 49 context attributes mismatch: %+v", p.Attributes)
+	}
+}
+
 func TestChapPasswordVector(t *testing.T) {
 	h := md5.New() //nolint:gosec // test vector for CHAP, not packet authentication
 	h.Write([]byte{0x78})
