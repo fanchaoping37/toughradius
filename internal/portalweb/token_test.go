@@ -23,7 +23,7 @@ func TestBindingRoundTripPreservesMACResolvedAccount(t *testing.T) {
 	}
 }
 
-func TestBindingSignatureProtectsMACResolvedAccount(t *testing.T) {
+func TestBindingSignatureRejectsPayloadTampering(t *testing.T) {
 	manager := NewManager("portal-test-secret", time.Hour)
 	token, err := manager.IssueBinding(Binding{
 		UserIP: "10.110.0.26", NASAddr: "172.10.3.25:2000",
@@ -32,15 +32,13 @@ func TestBindingSignatureProtectsMACResolvedAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Alter the serialized account claim without recomputing the HMAC.
-	mutated := token
-	for i := 0; i+len("alice@campus") <= len(mutated); i++ {
-		if mutated[i:i+len("alice@campus")] == "alice@campus" {
-			mutated = mutated[:i] + "mallory@evil" + mutated[i+len("alice@campus"):]
-			break
-		}
+	// Change the signed payload while keeping its original HMAC signature.
+	replacement := "A"
+	if token[0] == 'A' {
+		replacement = "B"
 	}
+	mutated := replacement + token[1:]
 	if _, err := manager.VerifyBinding(mutated); err == nil {
-		t.Fatal("tampered bound account claim unexpectedly verified")
+		t.Fatal("tampered binding payload unexpectedly verified")
 	}
 }
