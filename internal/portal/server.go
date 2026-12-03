@@ -58,7 +58,8 @@ type ServerConfig struct {
 	Retries     int                              // retransmissions after the first try (default 2)
 	SessionTTL  time.Duration                    // session lifetime (default 10m)
 	SecretFor   func(host string) (string, bool) // legacy callback; bool acts as a trusted-NAS allow-list
-	OnNtfLogout func(userIP, username string)    // called on NAS-initiated forced logout
+	OnNtfLogout func(userIP, username string)    // legacy callback for NTF_LOGOUT
+	OnNotification func(Notification)             // confirmed NAS notifications; no guessed ACK is sent
 	// OnMacQuery resolves REQ_MACBINDING_INFO (type 48) against the RADIUS user's
 	// configured MAC binding. A nil resolver answers with Type 49 ErrCode=1.
 	// The handler only reports the lookup result; the NAS decides whether to
@@ -96,12 +97,14 @@ type Session struct {
 	ReqID     uint16
 	Challenge []byte
 	UpdatedAt time.Time
+	NASHost   string
 }
 
 type pendingRequest struct {
-	expectedType MessageType
+	expectedType   MessageType
 	expectedRemote string
-	result       chan *Packet
+	expectedUserIP string
+	result         chan *Packet
 }
 
 // Server implements the Portal V2 protocol side. It sends requests to NAS
@@ -290,9 +293,9 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 	case TypeAckChallenge, TypeAckAuth, TypeAckLogout, TypeAckInfo:
 		s.handleAck(packet, remote)
 	case TypeNtfLogout:
-		s.handleNtfLogout(packet, remote)
-	case TypeStatusNotify:
-		s.ackNotification(TypeAckStatus, packet, remote)
+		s.handleNtfLogout(packet, remote, host)
+	case TypeNtfUserHeartbeat, TypeNtfMacUserLogon, TypeNtfMacUserLogout:
+		s.handleNotification(packet, remote)
 	case TypeReqMacBindingInfo:
 		s.handleMacQuery(packet, remote, host)
 	default:
@@ -315,21 +318,53 @@ func (s *Server) handleAck(packet *Packet, remote net.Addr) {
 	}
 }
 
-func (s *Server) handleNtfLogout(packet *Packet, remote net.Addr) {
-	userIP := packet.UserIP.String()
-	username := packet.GetStringAttr(AttrUserName)
+func (s *Server) handleNtfLogout(packet *Packet, remote net.Addr, host string) {
+	notification, err := ParseNotification(packet, remote.String())
+	if err != nil {
+		zap.L().Warn("portal logout notification rejected", zap.String("remote", remote.String()), zap.Error(err))
+		return
+	}
+	userIP := notification.UserIP
 	zap.S().Infow("portal forced logout notification",
-		"namespace", "portal", "user_ip", userIP, "username", username)
+		"namespace", "portal", "user_ip", userIP, "username", notification.Username)
+	// Only clear the Portal attempt created through this NAS. Portal logout
+	// never synthesizes or terminates a RADIUS Accounting session.
 	s.mu.Lock()
 	if serial, ok := s.byUserIP[userIP]; ok {
-		delete(s.byUserIP, userIP)
-		delete(s.sessions, serial)
+		if session := s.sessions[serial]; session != nil && session.NASHost == host {
+			delete(s.byUserIP, userIP)
+			delete(s.sessions, serial)
+		}
 	}
 	s.mu.Unlock()
 	if s.cfg.OnNtfLogout != nil {
-		s.cfg.OnNtfLogout(userIP, username)
+		s.cfg.OnNtfLogout(userIP, notification.Username)
 	}
-	s.ackNotification(TypeAckNtfLogout, packet, remote)
+	if s.cfg.OnNotification != nil {
+		s.cfg.OnNotification(notification)
+	}
+	// No ACK type or response layout for NTF_LOGOUT is confirmed by the
+	// supplied capture set; do not reply with Type 0x0e (it is a heartbeat).
+}
+
+func (s *Server) handleNotification(packet *Packet, remote net.Addr) {
+	notification, err := ParseNotification(packet, remote.String())
+	if err != nil {
+		zap.L().Warn("portal notification rejected", zap.String("remote", remote.String()), zap.Error(err))
+		return
+	}
+	zap.S().Debugw("portal NAS notification received",
+		"namespace", "portal",
+		"type", notification.Type.String(),
+		"nas", notification.NASAddr,
+		"user_ip", notification.UserIP,
+		"username", notification.Username,
+		"session_id", notification.SessionID)
+	if s.cfg.OnNotification != nil {
+		s.cfg.OnNotification(notification)
+	}
+	// NTF_USER_HEARTBEAT / NTF_MACUSER_LOGON / NTF_MACUSER_LOGOUT are
+	// one-way notifications in the supplied captures. No ACK is invented.
 }
 
 func portalAttrIPv4(packet *Packet, attrType byte) string {
@@ -523,6 +558,7 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 		ReqID:     resp.ReqID,
 		Challenge: append([]byte(nil), challenge...),
 		UpdatedAt: time.Now(),
+		NASHost:   nasHost(nas, s.cfg.NASPort),
 	}
 	s.mu.Lock()
 	s.sessions[serial] = session
