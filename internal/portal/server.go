@@ -303,7 +303,7 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 		}
 		s.ackNotification(TypeAckStatus, packet, secret, remote)
 	case TypeReqMacBindingInfo:
-		// Captured Version 1 MAC-binding packets use the 18-byte legacy
+		// Captured Version 1 MAC-binding packets use the 20-byte legacy
 		// header and contain no authenticator. Other supported wire forms
 		// retain the existing request-authenticator validation.
 		if !packet.LegacyMacBinding && !packet.Verify(secret, nil) {
