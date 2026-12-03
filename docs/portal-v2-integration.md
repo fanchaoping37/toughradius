@@ -66,7 +66,7 @@ RADIUS 认证/计费服务器指向本项目 1812 / 1813。
 - Type 48/49 是独立的查询/应答交换：Portal 校验 NAS Secret 与请求 Authenticator，按 MAC 查找唯一且启用的 RADIUS 用户，然后用响应 Authenticator（包含请求 Authenticator）回 Type 49。命中返回 ErrCode=0 和绑定信息；未命中、MAC 无效、没有唯一用户或查询失败返回 ErrCode=1。
 - **Type 48 命中后 Portal 不发送 `REQ_CHALLENGE / REQ_AUTH`**。NAS 根据 Type 49 结果自行决定是否继续认证；后续 RADIUS Access-Request 由 NAS 发往 ToughRADIUS UDP 1812，既有 RADIUS MAC 认证策略负责最终 Access-Accept / Access-Reject。用户名密码登录仍使用独立的 Challenge → Auth 流程。
 - `portal_mac_binding` 仍可作为 Portal Web 成功登录后的终端登记/管理记录，但不参与 Type 48 权威查询。旧的专用 MAC 密码配置不再用于该流程；`mac_auth_enabled=false` 时 Type 49 仍正常返回，只是 ErrCode=1。
-- **属性编码待补证据**：抓包解码标签给出了 Session-ID / Bas-IP / NAS-ID，但未提供各 TLV 的数值类型；当前解析器优先识别既有 User-Mac TLV，并按本次抓包的属性顺序以首个属性值兼容读取 Session-ID。取得原始报文后应把 Session-ID 的 TLV 数值固定为明确常量并增加逐字节验收。
+- **属性编码待补证据**：抓包解码标签给出了 Session-ID / Bas-IP / NAS-ID，但未提供各 TLV 的数值类型；当前解析器优先识别既有 User-Mac TLV，并按本次抓包的属性顺序以首个属性值兼容读取 Session-ID。另需注意：示例 Portal Session-ID `22:f9:24:87:e3:d8` 与 RADIUS `User-Name=22aff7a047ae` / `Calling-Station-Id=22-AF-F7-A0-47-AE` 并非同一 MAC（后两者一致）；需提供修正后的同一终端抓包后，才能完成准确的跨协议端到端验收。
 
 ## 4. 两种入口与终端信息解析
 
