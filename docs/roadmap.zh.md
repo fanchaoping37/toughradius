@@ -339,7 +339,7 @@
 - [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部绑定结果解析真实账号 `RadiusUser.Username`（供 Portal Web binding token 使用）；Type 49 成功响应是否携带用户名 TLV 未有抓包证据，不得将内部结果臆写为线上属性；Portal 与 RADIUS 共用 MAC 规范化，重复绑定 fail-closed。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id。
 - [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
 - [x] M15.4 根据用户最新原始 Type 48 报文，固化 16 字节 Version=1 固定头（无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节）与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID；Type 49 完整响应原始抓包仍待补充。
-- [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按精确 NAS endpoint、SerialNo 与预期响应 Type 关联；Type 49 回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性。源码已直接提交 develop，按用户要求未运行测试；真实设备互通仍待验收。
+- [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按精确 NAS endpoint、UserIP、SerialNo 与预期响应 Type 关联；Type 49 回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性；Portal NAS 启动注册与管理 API 不再要求或解析 Secret，历史数据库列隐藏保留。源码已直接提交 develop，按用户要求未运行测试；真实设备互通仍待验收。
 - **交付状态**：源码修正已直接提交 `develop`；未运行测试 / 构建 / lint，真实 NAS 联调待验证；无需功能分支或 PR。
 
 ## Agent 排期约定
