@@ -42,7 +42,10 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 		},
 		OnMacQuery: func(q portal.MacQuery) portal.MacQueryResult {
 			result, lookupErr := portal.LookupRadiusUserMACBinding(h.appCtx.DB(), q.MAC)
-			require.NoError(t, lookupErr)
+			if lookupErr != nil {
+				t.Errorf("lookup RADIUS MAC binding: %v", lookupErr)
+				return portal.MacQueryResult{}
+			}
 			return result
 		},
 	})
@@ -82,7 +85,7 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 	}
 
 	t.Run("unique enabled binding returns ErrCode zero", func(t *testing.T) {
-		response := exchange("22:f9:24:87:e3:d8")
+		response := exchange("22:af:f7:a0:47:ae")
 		require.Equal(t, byte(0), response.ErrCode)
 		require.Equal(t, expectedUsername, response.GetStringAttr(portal.AttrUserName))
 	})
