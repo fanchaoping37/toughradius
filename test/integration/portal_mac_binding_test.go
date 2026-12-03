@@ -32,7 +32,6 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 
 	// The RADIUS username is deliberately unique per run; the resolver returns
 	// that exact account while looking up the MAC stored in RadiusUser.MacAddr.
-	expectedUsername := username
 	portalPort, err := freeUDPPort()
 	require.NoError(t, err)
 	server := portal.NewServer(portal.ServerConfig{
@@ -83,11 +82,14 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 	t.Run("unique enabled binding returns ErrCode zero", func(t *testing.T) {
 		response := exchange("7c:67:a2:c2:8c:ab")
 		require.Equal(t, byte(0), response.ErrCode)
-		require.Equal(t, expectedUsername, response.GetStringAttr(portal.AttrUserName))
+		require.Equal(t, byte(3), response.AttrNum)
+		require.Equal(t, "7C:67:A2:C2:8C:AB", response.MacAddress())
+		require.Equal(t, "SX-QZY-bas", response.GetStringAttr(portal.AttrNASID))
 	})
 	t.Run("unbound MAC returns ErrCode one response", func(t *testing.T) {
 		response := exchange("7c:67:a2:c2:8c:ff")
 		require.Equal(t, byte(1), response.ErrCode)
-		require.Empty(t, response.GetStringAttr(portal.AttrUserName))
+		require.Equal(t, byte(3), response.AttrNum)
+		require.Equal(t, "7C:67:A2:C2:8C:FF", response.MacAddress())
 	})
 }
