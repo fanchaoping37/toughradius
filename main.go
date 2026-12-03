@@ -9,7 +9,6 @@ import (
 	"os"
 	"runtime"
 	"strconv"
-	"strings"
 	"time"
 	_ "time/tzdata"
 
@@ -191,20 +190,12 @@ func main() {
 				if !portalCfg.MacAuthEnabled {
 					return portal.MacQueryResult{}
 				}
-				mac := portal.NormalizeMACAddress(q.MAC)
-				if mac == "" {
+				result, err := portal.LookupRadiusUserMACBinding(application.DB(), q.MAC)
+				if err != nil {
+					log.Printf("portal MAC binding lookup failed: %v", err)
 					return portal.MacQueryResult{}
 				}
-				compactMAC := strings.ReplaceAll(mac, ":", "")
-				var users []domain.RadiusUser
-				err := application.DB().
-					Where("status = ?", "enabled").
-					Where("UPPER(REPLACE(REPLACE(REPLACE(mac_addr, ':', ''), '-', ''), '.', '')) = ?", compactMAC).
-					Order("id ASC").Limit(2).Find(&users).Error
-				if err != nil || len(users) != 1 {
-					return portal.MacQueryResult{}
-				}
-				return portal.MacQueryResult{Matched: true, Username: users[0].Username}
+				return result
 			},
 		})
 		portalSvc := portal.NewService(portalServer)
