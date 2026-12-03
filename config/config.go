@@ -175,7 +175,7 @@ type RadiusdConfig struct {
 // S-series / WAC, H3C iMC / AC, Volcano Engine Feilian). It is NOT split:
 //
 //   - One UDP socket on bind_port (default 50100) both receives every
-//     NAS->Portal message (ACK_*, NTF_LOGOUT, STATUS_NOTIFY, MAC_QUERY
+//     NAS->Portal message (ACK_*, NTF_LOGOUT, STATUS_NOTIFY, REQ_MACBINDING_INFO
 //     type 0x30/48, heartbeat) and sends every Portal->NAS request
 //     (REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / ACK_MACBINDING_INFO
 //     type 0x31/49). Outgoing requests therefore also use source port 50100.
