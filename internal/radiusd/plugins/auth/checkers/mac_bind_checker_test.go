@@ -187,7 +187,7 @@ func TestMacBindChecker_ValidatesMACUsernameAgainstCallingStationID(t *testing.T
 				t.Fatal(err)
 			}
 			authCtx := &auth.AuthContext{
-				Request: packet.Request(nil),
+				Request: &radius.Request{Packet: packet},
 				User: &domain.RadiusUser{
 					Username: "7c67a2c28cab",
 					BindMac:  0,
