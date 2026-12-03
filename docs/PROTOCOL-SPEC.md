@@ -446,7 +446,7 @@ ToughRADIUS 现状：
 - 定位：Portal Client 是 NAS/AC/BRAS 与 Portal 认证服务之间的厂商协议。Portal Web 不直接向
   RADIUS UDP 1812 发认证包，也不冒充 NAS Portal Client。
   链路：终端 → NAS Captive Portal → Portal Web(HTTPS) → Portal 应用 → NAS Portal Client(UDP 2000) → NAS → RADIUS(1812)。
-- 报文模型：Portal 报文使用协议定义的固定头与可变 TLV 属性；普通 Portal V2 Challenge/Auth 在本项目中使用既有 32 字节头格式，MAC-Trigger Type 48/49/52 用户抓包确认使用 16 字节固定头。**Portal 报文没有独立 MD5 Authenticator 字段，不存在整包 MD5 + Secret 的请求/响应签名校验；不得按 RADIUS 头部 Authenticator 或 MA 的方式处理。** CHAP 的 MD5 仅用于 CHAP 响应数据本身，不是 Portal 报文签名。具体字段布局仍按各消息抓包/Profile 确认。
+- 报文模型：Portal 报文使用协议定义的固定头与可变 TLV 属性；普通 Portal V2 Challenge/Auth 的标准固定头为 16 字节（Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum）；MAC-Trigger Type 48/49/52 用户抓包同样确认使用 16 字节固定头。**Portal 报文没有独立 MD5 Authenticator 字段，不存在整包 MD5 + Secret 的请求/响应签名校验；不得按 RADIUS 头部 Authenticator 或 MA 的方式处理。** CHAP 的 MD5 仅用于 CHAP 响应数据本身，不是 Portal 报文签名。具体字段布局仍按各消息抓包/Profile 确认。
 - 常见 Type：1/2 REQ/ACK_CHALLENGE、3/4 REQ/ACK_AUTH、5/6 REQ/ACK_LOGOUT、7 AFF_ACK_AUTH、
   8 NTF_LOGOUT（NAS → Server）、9/10 REQ/ACK_INFO、11/12 确认类、13–20 心跳/挑战/通知类、
   33/34 NTF_AUTH、35/36 查询状态类。方向表只用于识别已知语义；消息是否启用、属性与应答关系由锁定
@@ -469,7 +469,7 @@ ToughRADIUS 现状：
 > （架构基线 10.3 明列为未实现）。状态：`UNVERIFIED / 边界外`。
 >
 > **不要与 5.1 节的 Portal V2 Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO` 混淆**：
-> 两者 Type 编号都出现 48/49，但本协议是 16 字节固定头 + TLV 的私有协议；本项目普通 Portal Challenge/Auth 使用既有 32 字节头格式。两类 Portal 报文均不包含独立 MD5 Authenticator 字段。编号相同不构成任何兼容性证据。
+> 两者 Type 编号都出现 48/49，但本协议是 16 字节固定头 + TLV 的私有协议；普通 Portal V2 Challenge/Auth 按《中国移动WLAN业务PORTAL协议规范 V2.0.0》使用 16 字节固定头；两类 Portal 报文均不包含独立 MD5 Authenticator 字段。编号相同不构成任何兼容性证据。
 
 - 定位：NAS 发往 MAC 绑定/认证服务的私有 UDP 协议，**不是 RADIUS Access，也不是 Portal Client UDP 2000**。
   NAS 维护 MAC-trigger 条目，流量达到免认证阈值后查询 MAC 与 Portal 账号绑定，命中时由 NAS 发起传统 Portal 认证。
@@ -598,7 +598,7 @@ D7 / D8 状态不变。** 状态与验收口径以架构基线第 18/19 节为�
 | D4 | 上游下线模式选择未实现 | 澄清 4：上游用 CoA → 发 DM；上游仅 RADIUS → 发 Accounting-Stop(2) | **已接线，待设备联调（2026-11-30）**：`radius_upstream.disconnect_mode` + 管理 API / 前端字段；`proxy/upstream_disconnect.go` 构造 RFC 2866 keyed Authenticator 的 Accounting-Stop；`adminapi/proxy_relay.go` 与 PANABIT 按模式分发，30 秒进程内去重 | 跨重启持久化重投纳入 `radius_coa_task`；运营商 AAA 实测 NAK / 超时语义 | 9.3 / 11.2 |
 | D5 | MA 默认非 fail-closed | 本文 3.5：不支持 / 未确认组合 fail closed | **已收敛（2026-11-30）**：默认 `enforce`、未知值 fail-closed；EAP 强制 MA；代理上游响应 MA 缺失 / 验签失败即拒绝回 NAS | 存量不发 MA 的 NAS 需显式改 `warn` 或升级；设备侧验证 | 4.2 |
 | D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`auth_response_cache.go` 统一包装所有认证响应；`radius_auth_dedup` 原子占位 + 精确响应材料，重发不重跑管线/代理/replicate；Proxy-State 按请求顺序回送并重算 MA。计费 raw record + dead letter 保留 ACK 后崩溃恢复路径；代理 replicate / PANABIT 仍为 best-effort，不宣称逐目的地 durable outbox | 多实例共享会话状态、代理逐目的地 Outbox 与跨重启上游 Stop 重投仍待实现/联调；不得序列化本机 UDP/TLS 资源 | 5.1 / 6.1 / 7.2 |
-| D7 | Portal 头长度 / Profile 未锁定 | 本文 5.1 / 5.2：16 字节头 + Profile 扩展 vs 本项目 32 字节头，字段布局不得互推 | `internal/portal/protocol.go` 固定 32 字节头；无 Profile 版本化配置 | 按 Vendor/Model/Version 引入 Profile；新设备必须有抓包样本与字段/属性布局证据 | 10.2 / 10.3 |
+| D7 | Portal 线上格式与源码实现不一致 | 中国移动 WLAN Portal V2.0.0 §6.2 定义 16 字节固定头 + TLV，无独立 MD5 Authenticator；用户 Type 48/49/52 抓包也为 16 字节头 | `internal/portal/protocol.go` 当前仍按 32 字节头解析并计算独立 MD5 Authenticator，Type 48/49 旧分支仍残留 20 字节头；**源码与协议证据不一致，必须修正，当前不能视为合规实现** | 按 16 字节 Portal 固定头重构所有消息解析/编码与请求关联；CHAP MD5 只用于 ChapPassWord 属性；删除 Portal 整包 MD5 签名/校验与旧 20/32 字节布局 | 10.2 / 10.3 |
 | D8 | MAC-Trigger / NAS Portal Client 未实现 | 本文 5.2 / 5.3、架构基线 10.3 | 仓库无对应实现；`internal/portal` 仅为华为/CMCC Portal V2 Server | 保持 `UNVERIFIED / 边界外`；如立项，另建独立协议包并按 5.4 证据门槛启用 | 10.3 / 11.1 |
 | D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：五类 Secret 独立、KMS/HSM、密文完整性、轮换审计 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`internal/secretvault` 提供五类 Secret、`secret://TYPE/ref`、AES-256-GCM + AAD 完整性、指纹、版本轮换与审计表；管理 API 只返回元数据；`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 拒绝明文；NAS / 上游 / Portal / Web 已接入解析 | 外部 KMS/HSM、主密钥备份/吊销流程和真实部署验证未完成；MAC-Trigger 协议族仍在边界外 | 4.3 |
 
