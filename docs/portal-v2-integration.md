@@ -198,7 +198,7 @@ POST /api/v1/portal-nases
 - Type 48 的终端 MAC 使用 `0x0b` 六字节二进制；BAS-IP 使用 `0x0a` 四字节二进制，NAS-ID 使用 `0x30` 字符串；Type 49 ErrCode=0/1，响应回显已由失败响应抓包确认的上下文 TLV。
 - Type 50 上线通知 TLV：Session-ID/MAC `0x0b`、BAS-IP `0x0a`、User-Name `0x01`、NAS-ID `0x30`、NAS-Port-ID `0x50`、Session-Start-Time `0x31`、HTTP-User-Agent `0x34`。
 - Type 52 下线通知 TLV：Session-ID/MAC `0x0b`、BAS-IP `0x0a`、User-Name `0x01`、NAS-ID `0x30`、Session-Stop-Time `0x32`、Session-Time `0x33`、输入/输出 Octets `0x35/0x36`、输入/输出 Packets `0x37/0x38`、输入/输出 Gigawords `0x39/0x3a`。这些数值字段在样例中均为 4 字节网络序；时间字段的 epoch/单位以及 Session-Time 的真实语义仍待厂商资料或更多样本确认，代码保留原始数值。
-- **通知应答证据边界**：Type 8 NTF_LOGOUT 的响应名称 ACK_NTF_LOGOUT 已由华为/H3C 官方流程资料确认；公开 H3C 消息映射将其编号列为 0x0d。当前代码发送 16 字节最小 ACK（回显 Version/AuthType/SerialNo/ReqID/UserIP/UserPort，ErrCode=0、AttrNum=0），但该目标设备的 ACK 原始抓包仍待确认。Type 14 是 Portal→NAS 心跳，不是 Type 8 的 ACK；本次样例只实现显式单向发送，不启动未确认的周期定时器。Type 50/52 只上报 Portal 通知事件，不直接改变 RADIUS Accounting 会话或用量账本。Type 52 的 Portal 计数器可用于展示/辅助对账，不能未经规则确认替代 RADIUS Accounting。
+- **通知应答证据边界**：Type 8 NTF_LOGOUT 的响应名称 ACK_NTF_LOGOUT 已由华为/H3C 官方流程资料确认；第三方 Wireshark dissector 将其编号映射为 0x0d。当前代码发送 16 字节最小 ACK（回显 Version/AuthType/SerialNo/ReqID/UserIP/UserPort，ErrCode=0、AttrNum=0），但该目标设备的 ACK 原始抓包仍待确认。Type 14 是 Portal→NAS 心跳，不是 Type 8 的 ACK；本次样例只实现显式单向发送，不启动未确认的周期定时器。Type 50/52 只上报 Portal 通知事件，不直接改变 RADIUS Accounting 会话或用量账本。Type 52 的 Portal 计数器可用于展示/辅助对账，不能未经规则确认替代 RADIUS Accounting。
 - Type 50/52 是本次用户提供的当前 Portal V2 报文证据；不要与 PROJECT-JAVA 私有 MAC-Trigger 中相同编号的另一套消息语义混淆。
 - 下线：用户主动下线走 Portal REQ_LOGOUT/ACK_LOGOUT；NAS 强制下线发 NTF_LOGOUT；管理员在 ToughRADIUS 踢线走 RADIUS CoA/DM。三种操作不互相伪造对方协议的 ACK 或 Accounting 事实。
 
