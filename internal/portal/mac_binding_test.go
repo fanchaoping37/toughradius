@@ -23,7 +23,7 @@ func newMACBindingTestDB(t *testing.T) *gorm.DB {
 func TestLookupRadiusUserMACBinding(t *testing.T) {
 	db := newMACBindingTestDB(t)
 	if err := db.Create(&domain.RadiusUser{
-		Username: "22aff7a047ae", MacAddr: "22-AF-F7-A0-47-AE", Status: "enabled",
+		Username: "22aff7a047ae", MacAddr: "22-AF-F7-A0-47-AE", BindMac: 1, Status: "enabled",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestLookupRadiusUserMACBindingFailsClosedOnDuplicate(t *testing.T) {
 	db := newMACBindingTestDB(t)
 	for _, username := range []string{"user-a", "user-b"} {
 		if err := db.Create(&domain.RadiusUser{
-			Username: username, MacAddr: "22:f9:24:87:e3:d8", Status: "enabled",
+			Username: username, MacAddr: "22:f9:24:87:e3:d8", BindMac: 1, Status: "enabled",
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func TestLookupRadiusUserMACBindingFailsClosedOnDuplicate(t *testing.T) {
 func TestLookupRadiusUserMACBindingIgnoresDisabledUser(t *testing.T) {
 	db := newMACBindingTestDB(t)
 	if err := db.Create(&domain.RadiusUser{
-		Username: "disabled-user", MacAddr: "22:f9:24:87:e3:d8", Status: "disabled",
+		Username: "disabled-user", MacAddr: "22:f9:24:87:e3:d8", BindMac: 1, Status: "disabled",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -84,5 +84,22 @@ func TestLookupRadiusUserMACBindingIgnoresDisabledUser(t *testing.T) {
 	}
 	if got.Matched {
 		t.Fatalf("disabled user unexpectedly matched: %+v", got)
+	}
+}
+
+
+func TestLookupRadiusUserMACBindingRequiresRADIUSBindFlag(t *testing.T) {
+	db := newMACBindingTestDB(t)
+	if err := db.Create(&domain.RadiusUser{
+		Username: "unbound-user", MacAddr: "22:f9:24:87:e3:d8", BindMac: 0, Status: "enabled",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err := LookupRadiusUserMACBinding(db, "22:f9:24:87:e3:d8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Matched {
+		t.Fatalf("user without RADIUS BindMac enabled unexpectedly matched: %+v", got)
 	}
 }
