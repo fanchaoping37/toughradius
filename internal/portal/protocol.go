@@ -1,5 +1,6 @@
-// Package portal implements the Portal server protocol. Standard login exchanges use the Huawei / CMCC Portal V2 format; the captured Type 48/49 MAC-binding exchange uses a distinct Version 1 wire layout.
-// (the de-facto standard for Web authentication in mainland China).
+// Package portal implements the Portal server protocol. Standard login exchanges
+// use the Huawei / CMCC Portal V2 format; the captured Type 48/49 MAC-binding
+// exchange uses a distinct Version 1 wire layout.
 //
 // Scope: server-side UDP protocol exchange with NAS devices — Challenge,
 // Auth, Logout, Info, REQ_MACBINDING_INFO (type 0x30 / 48) and notification messages.
@@ -29,17 +30,17 @@
 //     If a specific vendor forces a different notification port, deploy a
 //     separate instance rather than breaking this single-socket invariant.
 //
-// Wire format (all multi-byte fields are big-endian):
+// Standard login wire format (all multi-byte fields are big-endian):
 //
 //	offset 0  Ver(1) | Type(1) | AuthType(1) | Rsvd(1)
 //	offset 4  SerialNo(2) | ReqID(2)
 //	offset 8  UserIP(4) | UserPort(2) | ErrCode(1) | AttrNum(1)
-//	offset 16 Authenticator(16)   ← MD5 over the whole packet + shared secret
+//	offset 16 Authenticator(16)
 //	offset 32 Attributes: Type(1) | Length(1) | Value(Length-2) ...
 //
-// For requests the Authenticator field is zeroed before the MD5; for
-// responses the field is replaced with the corresponding request's
-// Authenticator (the same anti-replay scheme used by RADIUS accounting).
+// Captured Type 48/49 MAC-binding messages instead use a 20-byte Version 1
+// header: a preserved two-byte prefix, the 16-bit Portal fields, then TLVs.
+// That variant has no V2 Authenticator field.
 package portal
 
 import (
@@ -164,7 +165,7 @@ const (
 
 // Header contains the common Portal fields. Standard Portal V2 messages use a
 // 32-byte header; the captured Version 1 MAC-binding exchange uses its own
-// 18-byte header and is marked on Packet.LegacyMacBinding.
+// 20-byte header and is marked on Packet.LegacyMacBinding.
 type Header struct {
 	Version       byte
 	Type          MessageType
