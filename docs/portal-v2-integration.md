@@ -192,13 +192,13 @@ POST /api/v1/portal-nases
 - 普通 Portal V2 报文使用 16 字节固定头，全大端：`Ver(1) | Type(1) | Pap/Chap(1) | Rsv(1) | SerialNo(2) | ReqID(2) | UserIP(4) | UserPort(2) | ErrCode(1) | AttrNum(1)`，TLV 从偏移 16 开始。**Portal 协议没有独立 MD5 Authenticator 字段，也没有整包 MD5/MD5-Secret 校验流程**；不得在 Portal 头部插入 Authenticator、计算 Portal 请求/响应摘要或复用 RADIUS 的校验逻辑。
 - **SerialNo / ReqID 分工（由完整交互抓包确认）**：SerialNo 按每个请求报文递增/分配，响应回显该请求的 SerialNo；REQ_CHALLENGE 的 ACK_CHALLENGE 返回 NAS 分配的 ReqID，后续 REQ_AUTH / ACK_AUTH / AFF_ACK_AUTH 沿用该 ReqID。抓包样例依次为 Challenge SerialNo=6、Auth SerialNo=7、Logout SerialNo=8；REQ_LOGOUT 的 ReqID 为 0。不得把 Challenge 的 SerialNo 复用到 Auth 和 Logout。
 - CHAP 密码 = `MD5(ReqID 低 8 位 || 密码 || 16 字节 Challenge)`，放在属性 `0x04`。Challenge 属性为 `0x03`，样例长度 16 字节。
-- 已由用户抓包确认的普通交互：`0x01` REQ_CHALLENGE / `0x02` ACK_CHALLENGE；`0x03` REQ_AUTH / `0x04` ACK_AUTH；`0x05` REQ_LOGOUT / `0x06` ACK_LOGOUT；`0x07` AFF_ACK_AUTH（认证成功后 Portal→NAS 的单向确认，不等待响应）；`0x08` NTF_LOGOUT（NAS→Portal）；`0x0e` NTF_USER_HEARTBEAT（NAS→Portal，抓包解码名称为 NTF_USER_HEARTBEA）；`0x30/0x31` REQ/ACK_MACBINDING_INFO；`0x32` NTF_MACUSER_LOGON；`0x34` NTF_MACUSER_LOGOUT。
+- 已由用户抓包确认的普通交互：`0x01` REQ_CHALLENGE / `0x02` ACK_CHALLENGE；`0x03` REQ_AUTH / `0x04` ACK_AUTH；`0x05` REQ_LOGOUT / `0x06` ACK_LOGOUT；`0x07` AFF_ACK_AUTH（认证成功后 Portal→NAS 的单向确认，不等待响应）；`0x08` NTF_LOGOUT（NAS→Portal）；`0x0d` ACK_NTF_LOGOUT（Portal→NAS，H3C 文档定义的强制下线通知响应）；`0x0e` Portal→NAS 心跳报文（本次抓包解码名称为 NTF_USER_HEARTBEA，H3C 资料将 Type 14 命名为 NTF_HEARTBEAT）；`0x30/0x31` REQ/ACK_MACBINDING_INFO；`0x32` NTF_MACUSER_LOGON；`0x34` NTF_MACUSER_LOGOUT。
 - `0x09/0x0a` REQ_INFO / ACK_INFO 在当前代码中保留兼容常量，但本轮提供的交互抓包未包含它们；`0x81/0x82` STATUS_NOTIFY / ACK_STATUS_NOTIFY 也没有本轮抓包证据，不作为已确认消息实现或应答。
 - ACK_CHALLENGE 的 Challenge 为 TLV `0x03`；REQ_AUTH 的 User-Name 为 `0x01`、CHAP 密码为 `0x04`；ACK_AUTH 失败样例携带 Session-ID `0x0b` 和 Text-Info `0x05`（如 `IPOVERFLOW`）。成功 ACK_AUTH 样例 ErrCode=0、AttrNum=0。
 - Type 48 的终端 MAC 使用 `0x0b` 六字节二进制；BAS-IP 使用 `0x0a` 四字节二进制，NAS-ID 使用 `0x30` 字符串；Type 49 ErrCode=0/1，响应回显已由失败响应抓包确认的上下文 TLV。
 - Type 50 上线通知 TLV：Session-ID/MAC `0x0b`、BAS-IP `0x0a`、User-Name `0x01`、NAS-ID `0x30`、NAS-Port-ID `0x50`、Session-Start-Time `0x31`、HTTP-User-Agent `0x34`。
 - Type 52 下线通知 TLV：Session-ID/MAC `0x0b`、BAS-IP `0x0a`、User-Name `0x01`、NAS-ID `0x30`、Session-Stop-Time `0x32`、Session-Time `0x33`、输入/输出 Octets `0x35/0x36`、输入/输出 Packets `0x37/0x38`、输入/输出 Gigawords `0x39/0x3a`。这些数值字段在样例中均为 4 字节网络序；时间字段的 epoch/单位以及 Session-Time 的真实语义仍待厂商资料或更多样本确认，代码保留原始数值。
-- **通知应答证据边界**：Type 8、14、50、52 均有 NAS→Portal 通知抓包，但没有对应 ACK 抓包；当前只解析并分发事件，不发送推测 ACK。Type 8 可清理来自同一 NAS 的 Portal 临时认证会话，但不生成 RADIUS Accounting-Stop；Type 50/52 只上报 Portal 通知事件，不直接改变 RADIUS Accounting 会话或用量账本。Type 52 的 Portal 计数器可用于展示/辅助对账，不能未经规则确认替代 RADIUS Accounting。
+- **通知应答证据边界**：Type 8 NTF_LOGOUT 的响应名称 ACK_NTF_LOGOUT 已由华为/H3C 官方流程资料确认；公开 H3C 消息映射将其编号列为 0x0d。当前代码发送 16 字节最小 ACK（回显 Version/AuthType/SerialNo/ReqID/UserIP/UserPort，ErrCode=0、AttrNum=0），但该目标设备的 ACK 原始抓包仍待确认。Type 14 是 Portal→NAS 心跳，不是 Type 8 的 ACK；本次样例只实现显式单向发送，不启动未确认的周期定时器。Type 50/52 只上报 Portal 通知事件，不直接改变 RADIUS Accounting 会话或用量账本。Type 52 的 Portal 计数器可用于展示/辅助对账，不能未经规则确认替代 RADIUS Accounting。
 - Type 50/52 是本次用户提供的当前 Portal V2 报文证据；不要与 PROJECT-JAVA 私有 MAC-Trigger 中相同编号的另一套消息语义混淆。
 - 下线：用户主动下线走 Portal REQ_LOGOUT/ACK_LOGOUT；NAS 强制下线发 NTF_LOGOUT；管理员在 ToughRADIUS 踢线走 RADIUS CoA/DM。三种操作不互相伪造对方协议的 ACK 或 Accounting 事实。
 
@@ -206,7 +206,7 @@ POST /api/v1/portal-nases
 
 - 暂不支持 V3（字段布局与安全机制需单独依据设备资料确认，不预设 SHA256 验证字）、H3C iMC 私有方言、IPv6 用户属性 0xf1、USER_SYN 同步。
 - 普通 Portal V2 Challenge/Auth/Logout、Type 14 心跳通知、Type 50/52 MAC 用户通知与 Type 48/49 MAC 绑定查询均按本轮抓包使用 16 字节 Version=1 固定头，TLV 从偏移 16 开始；Portal 整包 MD5 Authenticator 的计算与校验已删除，仅保留 CHAP `ChapPassWord` 的 MD5。普通请求按每请求独立 SerialNo，认证 ReqID 从 ACK_CHALLENGE 返回并由 Auth 流程沿用。
-- Type 8/14/50/52 的通知字段已按当前抓包接入解析与事件分发；通知 ACK 类型/属性/重传语义没有抓包证据，因此不发送猜测 ACK。Type 52 的 Session-Time 单位/基准未确认，保留原始 32 位值；Portal 计数器不替代 RADIUS Accounting。
+- Type 8/50/52 的 NAS→Portal 通知字段已接入解析与事件分发；Type 8 按 H3C 官方流程回 ACK_NTF_LOGOUT(0x0d)，但目标设备 ACK 字段布局待抓包确认。Type 14 为 Portal→NAS 心跳，提供显式单向发送方法；H3C 文档中的 NTF_USER_HEARTBEAT/ACK_NTF_USER_HEARTBEAT 是另一组 Type 15/16 消息，本次没有抓包，不实现。Type 52 的 Session-Time 单位/基准未确认，保留原始 32 位值；Portal 计数器不替代 RADIUS Accounting。
 - Type 48/49 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部结果使用真实账号判定唯一绑定；Type 49 ErrCode=0/1 并回显已确认的上下文 TLV，成功响应用户名属性待抓包确认。**本轮未运行测试、构建或 lint，尚未进行真实设备互通验收**；Type 49 成功响应属性布局和 NAS 放行行为仍需设备抓包确认。
 - Portal 协议会话、自助服务令牌撤销表、MAC 绑定查询并发状态在进程内存，多实例需 sticky 路由或共享缓存。
 - RADIUS 用户密码当前是明文兼容字段，修改密码后仍以明文写回；密码哈希化需要同步改造 RADIUS 认证管线。
