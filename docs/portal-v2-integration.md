@@ -62,7 +62,7 @@ RADIUS 认证/计费服务器指向本项目 1812 / 1813。
 
 - NAS → Portal UDP 50100：`REQ_MACBINDING_INFO`（Type **48 / 0x30**）。抓包头部显示 Version=1、CHAP、SerialNo、ReqID、UserIP；属性包含 `Session-ID`（其值为终端 MAC）、`Bas-IP`、`NAS-ID`。
 - Portal → NAS UDP 2000：`ACK_MACBINDING_INFO`（Type **49 / 0x31**）。**ErrCode=0 表示查询成功；ErrCode=1 表示查询失败或没有有效绑定。无论命中与否都必须返回 Type 49**，不能用“不回复”表示未绑定。
-- MAC 查询只读取 RADIUS 用户数据中的 MAC 绑定字段 `radius_user.mac_addr`，并要求 `bind_mac > 0`，与 RADIUS MAC/VLAN 绑定策略共用同一份权威数据；不以独立 `portal_mac_binding` 表作为认证依据。MAC 比较统一规范化，兼容 `22:f9:24:87:e3:d8`、`22-F9-24-87-E3-D8`、`22f92487e3d8`、Cisco dotted 格式。
+- MAC 查询只读取 RADIUS 用户数据中的 MAC 绑定字段 `radius_user.mac_addr`，并要求 `bind_mac > 0`，与 RADIUS MAC/VLAN 绑定策略共用同一份权威数据；不以独立 `portal_mac_binding` 表作为认证依据。Portal 查询与 RADIUS MacBindChecker 共用 MAC 规范化，兼容 `22:f9:24:87:e3:d8`、`22-F9-24-87-E3-D8`、`22f92487e3d8`、Cisco dotted 格式。
 - Type 48/49 是独立的查询/应答交换：Portal 校验 NAS Secret 与请求 Authenticator，按 MAC 查找唯一且启用的 RADIUS 用户，然后用响应 Authenticator（包含请求 Authenticator）回 Type 49。命中返回 ErrCode=0 和绑定信息；未命中、MAC 无效、没有唯一用户或查询失败返回 ErrCode=1。
 - **Type 48 命中后 Portal 不发送 `REQ_CHALLENGE / REQ_AUTH`**。NAS 根据 Type 49 结果自行决定是否继续认证；后续 RADIUS Access-Request 由 NAS 发往 ToughRADIUS UDP 1812，既有 RADIUS MAC 认证策略负责最终 Access-Accept / Access-Reject。用户名密码登录仍使用独立的 Challenge → Auth 流程。
 - `portal_mac_binding` 仍可作为 Portal Web 成功登录后的终端登记/管理记录，但不参与 Type 48 权威查询。旧的专用 MAC 密码配置不再用于该流程；`mac_auth_enabled=false` 时 Type 49 仍正常返回，只是 ErrCode=1。
