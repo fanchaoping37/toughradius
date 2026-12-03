@@ -55,6 +55,27 @@ func TestMacBindChecker_Check(t *testing.T) {
 			expectError: true,
 		},
 		{
+			name:        "same MAC with compact username format",
+			bindMac:     1,
+			userMac:     "22:AF:F7:A0:47:AE",
+			requestMac:  "22aff7a047ae",
+			expectError: false,
+		},
+		{
+			name:        "same MAC with Cisco dotted format",
+			bindMac:     1,
+			userMac:     "22:f9:24:87:e3:d8",
+			requestMac:  "22f9.2487.e3d8",
+			expectError: false,
+		},
+		{
+			name:        "invalid request MAC fails closed",
+			bindMac:     1,
+			userMac:     "22:AF:F7:A0:47:AE",
+			requestMac:  "not-a-mac",
+			expectError: true,
+		},
+		{
 			name:        "user mac is NA",
 			bindMac:     1,
 			userMac:     "N/A",
