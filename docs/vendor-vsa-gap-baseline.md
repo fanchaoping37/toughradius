@@ -1,163 +1,76 @@
-# TR-F005 / M5.1 Vendor VSA Gap Baseline
+# TR-F005 / M5.1 厂商 VSA 差距基线
 
-This document is the M5.1 inventory for "vendor backlog and dictionary gaps"
-under TR-F005. It is intentionally snapshot-style so the next M5 batch can
-execute without re-discovering the same scope.
-
-> Refreshed after the M5.2 request-parser batch (#449–#454), the M5.3 Aruba
-> response enhancer (#456), and the M5.4 Cisco `cisco-avpair` response enhancer
-> (#543) landed. The first baseline (#433) predated that work and is superseded by
-> the matrix below; see "Delta since the first baseline".
+> 本文是厂商 VSA 专项库存与待办说明，服务于功能编号 `TR-F005`。它不是整个产品的架构基线；当前功能完成状态以 [架构基线](./ARCHITECTURE-BASELINE.md) 和 [中文路线图](./roadmap.zh.md) 为准。
 >
-> A dictionary-pruning pass then removed the zero-reference generated packages
-> (`f5`, `hillstone`, `pfSense`, `unix`) and replaced the `radback` generated
-> dictionary with a hand-maintained minimal one; see "Delta: dictionary
-> pruning". CI now enforces that every package under
-> `internal/radiusd/vendors/` keeps at least one external reference
-> (`scripts/check-vendor-dict-usage.sh`).
+> 本表沿用早期盘点快照 `9882f79e` 的结果，记录 M5.2 请求解析器、M5.3 Aruba 响应增强器、M5.4 Cisco `cisco-avpair` 响应增强器及后续字典清理。若当前源码注册清单与本文不一致，以 `parsers/init.go`、`plugins/init.go` 和当前字典包为准。
 
-## Scope and Method
+## 1. 盘点范围与方法
 
-Inspection sources:
+盘点入口：
 
-- `internal/radiusd/vendors/*`
-- `internal/radiusd/vendors/codes.go`
-- `internal/radiusd/plugins/vendorparsers/parsers/init.go` (parser registration —
-  the source of truth for what is actually active, not just the `*_parser.go`
-  files present)
-- `internal/radiusd/plugins/init.go` (`RegisterResponseEnhancer` registration)
-- `share/dictionary` and `share/dictionary.*`
+- `internal/radiusd/vendors/*`：厂商 VSA 字典包。
+- `internal/radiusd/vendors/codes.go`：Vendor ID 常量。
+- `internal/radiusd/plugins/vendorparsers/parsers/init.go`：请求侧解析器注册清单，**以注册为准**，不能只看文件是否存在。
+- `internal/radiusd/plugins/init.go`：响应增强器注册清单。
+- `share/dictionary` 与 `share/dictionary.*`：FreeRADIUS 字典来源。
 
-Snapshot commands (reproducible):
+## 2. 当前盘点快照
 
-```bash
-git rev-parse --short HEAD                                  # 9882f79e
-ls internal/radiusd/vendors
-grep -E 'Code[A-Z]' internal/radiusd/vendors/codes.go
-grep -E 'Code(Huawei|H3C|ZTE|Radback|Alcatel|Aruba|Juniper)' \
-  internal/radiusd/plugins/vendorparsers/parsers/init.go    # registered parsers
-grep RegisterResponseEnhancer internal/radiusd/plugins/init.go
-grep -c '^\$INCLUDE' share/dictionary                       # 213
-```
+- 生成式厂商字典包：11 个（清理了无引用的 `f5`、`hillstone`、`pfSense`、`unix`）。
+- 已注册请求解析器：`default + huawei + h3c + zte + radback + alcatel + aruba + juniper`。
+- 已注册响应增强器：`default + huawei + h3c + zte + mikrotik + ikuai + aruba + cisco`。
+- `share/dictionary` 包含 213 条 `$INCLUDE dictionary.*`；仓库内仅为实际使用的厂商保留字典包。需要时可从对应字典源重新生成。
+- CI 使用 `scripts/check-vendor-dict-usage.sh` 检查厂商字典包是否至少有一个外部引用，避免无消费者的生成包重新进入仓库。
 
-## Coverage Snapshot (current)
+## 3. 为什么不是每个厂商都需要请求解析器
 
-- Generated vendor dictionary packages: `11` (after the pruning pass removed
-  `f5`, `hillstone`, `pfSense`, `unix`)
-- Registered vendor parsers (`parsers/init.go`): `default + huawei + h3c + zte +
-  radback + alcatel + aruba + juniper` (7 vendors + default)
-- Registered response enhancers (`plugins/init.go`): `default + huawei + h3c +
-  zte + mikrotik + ikuai + aruba + cisco` (7 vendors + default)
-- `share/dictionary` includes `213` `$INCLUDE dictionary.*` entries; the repo
-  ships in-tree packages for `11` of those vendors. Removed dictionaries can be
-  regenerated from `share/dictionary.*` with radius-dict-gen when a parser or
-  enhancer actually needs them.
-- CI gate: `scripts/check-vendor-dict-usage.sh` fails the Lint job if any
-  vendor dictionary package has zero external references.
+`vendorparsers.VendorRequest` 当前只承载 `MacAddr`、`Vlanid1`、`Vlanid2`。只有当厂商在**请求侧**用私有 VSA 编码 MAC / VLAN 时，专用 parser 才有价值；如果设备使用标准 `Calling-Station-Id`，`DefaultParser` 已能处理，增加专用 parser 只是重复逻辑。
 
-## Why a parser is not always worth adding
+响应增强器负责 Access-Accept 中的速率、VLAN、地址池或厂商 `avpair` 属性，是独立的按需工作项，不依赖请求解析器。
 
-`vendorparsers.VendorRequest` carries only `MacAddr`, `Vlanid1`, `Vlanid2`. A
-vendor **parser** therefore adds value only when the vendor encodes MAC/VLAN with
-a vendor-specific **request** VSA; otherwise it merely duplicates `DefaultParser`,
-which already reads the standard `Calling-Station-Id`. The response **enhancer**
-(rate / VLAN / `avpair` reply attributes) is a separate, demand-driven track and
-does not depend on a parser.
+## 4. 厂商覆盖矩阵（盘点快照）
 
-## M5.1 Gap Matrix (current)
+| 厂商包 | Vendor ID | Code 常量 | 请求解析器 | 响应增强器 | 字典来源 |
+|---|---:|---|---|---|---|
+| `alcatel` | 3041 | 有 | 有 | 缺失 | `share/dictionary.alcatel` |
+| `aruba` | 14823 | 有 | 有 | 有 | `share/dictionary.aruba` |
+| `cisco` | 9 | 有 | 缺失 | 有 | `share/dictionary.cisco` |
+| `h3c` | 25506 | 有 | 有 | 有 | `share/dictionary.h3c` |
+| `huawei` | 2011 | 有 | 有 | 有 | `share/dictionary.huawei` |
+| `ikuai` | 10055 | 有 | 缺失 | 有 | 仓库内无独立字典文件 |
+| `juniper` | 2636 | 有 | 有 | 缺失 | `share/dictionary.juniper` |
+| `microsoft` | 311 | 有 | 缺失 | 缺失 | `share/dictionary.microsoft`（EAP MS-CHAPv2 使用） |
+| `mikrotik` | 14988 | 有 | 缺失 | 有 | `share/dictionary.mikrotik` |
+| `radback` | 2352 | 有 | 有 | 缺失 | 手工维护最小字典包（MAC / VLAN 两个访问器） |
+| `zte` | 3902 | 有 | 有 | 有 | `share/dictionary.zte` |
 
-| Vendor Package | Vendor ID | `Code*` Constant | Parser | Enhancer | Dictionary Source |
-| --- | ---: | --- | --- | --- | --- |
-| `alcatel` | 3041 | present | present | missing | `share/dictionary.alcatel` |
-| `aruba` | 14823 | present | present | present | `share/dictionary.aruba` |
-| `cisco` | 9 | present | missing | present | `share/dictionary.cisco` |
-| `h3c` | 25506 | present | present | present | `share/dictionary.h3c` |
-| `huawei` | 2011 | present | present | present | `share/dictionary.huawei` |
-| `ikuai` | 10055 | present | missing | present | no `share/dictionary.ikuai` in tree |
-| `juniper` | 2636 | present | present | missing | `share/dictionary.juniper` |
-| `microsoft` | 311 | present | missing | missing | `share/dictionary.microsoft` (used by EAP MS-CHAPv2) |
-| `mikrotik` | 14988 | present | missing | present | `share/dictionary.mikrotik` |
-| `radback` | 2352 | present | present | missing | hand-maintained minimal package (Mac-Addr 145, Bind-Dot1q-Vlan-Tag-Id 54); no `share/dictionary.radback`/`.redback` in tree |
-| `zte` | 3902 | present | present | present | `share/dictionary.zte` |
+清理移除的字典包：`f5`（3375）、`hillstone`（28557）、`pfSense`（13644）、`unix`（4）。已有的 `Code*` 常量按原代码情况保留；只有新增真实消费者时才重新生成包并接入。
 
-Removed in the pruning pass (regenerate on demand from `share/dictionary.*`):
-`f5` (3375), `hillstone` (28557), `pfSense` (13644), `unix` (4). Their `Code*`
-constants remain in `codes.go` where they already existed.
+## 5. 已交付批次
 
-## Delta since the first baseline (#433)
+- **M5.2 请求侧解析器**：radback（MAC + VLAN，#449）、alcatel（MAC，#450）、aruba（VLAN，#451）、juniper（VoIP VLAN，#453）。
+- **M5.3 Aruba 响应增强器**：注册 `accept-aruba`，并提供样例报文测试（#456）。
+- **M5.4 Cisco 响应增强器**：`CiscoAcceptEnhancer` 输出 `Cisco-AVPair="ip:addr-pool=<pool>"`，从 `GetAddrPool` 读取地址池并追加多值属性；速率仍由 Cisco 设备侧策略承担（#543）。
+- **字典清理**：删除 4 个无外部引用的生成包；将 radback 大型生成文件替换为只保留现有解析器所需访问器的最小实现；新增 CI 引用检查脚本。
 
-The M5.2 / M5.3 batches closed the high-value request-side parser gaps and the
-first response enhancer that the first baseline listed as pending:
+## 6. 后续按需工作
 
-- `radback` request parser — MAC + VLAN (#449)
-- `alcatel` request parser — MAC, plus the `vendors.CodeAlcatel` constant (#450)
-- `aruba` request parser — VLAN, plus the `vendors.CodeAruba` constant (#451)
-- `juniper` request parser — VoIP VLAN (#453)
-- `aruba` Access-Accept response enhancer (#456, M5.3)
-- `cisco` Access-Accept response enhancer — emits `Cisco-AVPair="ip:addr-pool=<pool>"`
-  from `GetAddrPool` (#543, M5.4)
+M5.1–M5.4 的计划批次已交付。剩余工作不应为了矩阵对称而提前实现，按真实部署需求排期：
 
-The first baseline also reported `alcatel` / `aruba` as missing their `Code*`
-constant; both now exist in `codes.go`.
+1. **响应增强器**：alcatel、juniper、radback 当前有请求 parser 但缺响应 enhancer；出现真实设备属性需求后再补。
+2. **Microsoft 字典**：虽然没有独立 parser / enhancer，但 EAP MS-CHAPv2 处理器仍使用，不能按“没有 parser”清理。
+3. **f5 / hillstone / pfSense**：字典包已清理；有明确设备需求时再从 `share/dictionary.*` 生成并同时提交消费者。
+4. **请求 parser**：只有抓包或厂商资料证明请求侧使用私有 MAC / VLAN VSA 时才新增。
+5. **MikroTik / iKuai**：已有响应增强器，若请求侧仍使用标准 `Calling-Station-Id`，不增加只做对称形式的 parser。
 
-## Delta: dictionary pruning
+## 7. 单厂商交付验收
 
-A repository audit found that 4 of the 15 generated dictionary packages had
-zero external references, and that `radback` (15k generated lines, 1,708
-accessors) was consumed through exactly two accessors. The pruning pass:
+新增厂商支持必须包含：
 
-- removed `internal/radiusd/vendors/{f5,hillstone,pfSense,unix}` (zero
-  references outside their own package; roadmap M5.4 lists their enhancers as
-  demand-driven with no scheduled milestone)
-- replaced `radback/generated.go` with a hand-maintained minimal package
-  keeping the exact accessor names and wire behavior used by
-  `radback_parser.go` (`MacAddr_GetString`, `BindDot1qVlanTagID_Get`) and its
-  tests; round-trip tests pin the RFC 2865 §5.26 wire contract
-- added the `scripts/check-vendor-dict-usage.sh` CI gate so a new dictionary
-  cannot merge without a parser/enhancer (or other consumer) wiring it in
+- 对应请求 parser 和 / 或响应 enhancer，并在注册表中接线。
+- 真实属性样例或可追溯的厂商字典依据。
+- 样例驱动的解析 / 响应测试，覆盖缺失属性、错误 Vendor ID、空值和多值情况。
+- `go test ./internal/radiusd/...` 与 golangci-lint（v2.12.2）通过。
+- 更新功能清单、路线图与架构基线中的对应状态。
 
-Regenerating a removed vendor: run radius-dict-gen against the corresponding
-`share/dictionary.*` source and add the package back together with the consumer
-that needs it.
-
-## Remaining gaps / backlog for the next M5 batch
-
-The high-value request-side parsers are now delivered (see Delta above), so the
-remaining TR-F005 work is response-enhancer and hygiene work:
-
-1. **Response enhancers (demand-driven), no parser dependency.** Highest value
-   first:
-   - `cisco` `cisco-avpair` — **delivered as M5.4** (#543): the `accept-cisco`
-     enhancer emits `Cisco-AVPair="ip:addr-pool=<pool>"` from `GetAddrPool`
-     (address pool only; rate stays device-side, Cisco has no portable numeric
-     rate VSA).
-   - `alcatel`, `juniper`, `radback` — already have a request parser but no
-     response enhancer; add when a deployment needs their reply attributes.
-   - `microsoft` — no parser/enhancer, but its dictionary stays: the EAP
-     MS-CHAPv2 handlers consume it.
-   - `f5`, `hillstone`, `pfSense` — packages removed in the pruning pass;
-     regenerate the dictionary and wire the enhancer together when demand
-     surfaces.
-2. **Parsers — high-value request-side MAC/VLAN vendors are done.** Add a new
-   parser only when a vendor dictionary proves a vendor-specific MAC/VLAN
-   **request** encoding (otherwise it duplicates `DefaultParser`).
-3. **Symmetry-only parsers stay deferred.** `mikrotik`, `ikuai` already ship
-   response enhancers; their VLAN VSAs (e.g. `Mikrotik-Wireless-VLANID`) are
-   Access-Accept reply attributes and their request side uses the standard
-   `Calling-Station-Id`, so a dedicated parser would behave identically to
-   `DefaultParser`.
-4. **Hygiene — resolved.** The `unix` package (VendorID 4) was removed in the
-   pruning pass; it never had a `Code*` constant or any consumer. Recreate the
-   constant, package, and consumer together if a `unix` parser or enhancer is
-   ever actually wired.
-5. **Per-vendor acceptance set (unchanged).**
-   - parser + registration in `parsers/init.go`, and/or enhancer + registration
-     in `plugins/init.go`
-   - sample-based parser / enhancer tests with real attribute samples
-   - `go test ./internal/radiusd/...` and `golangci-lint` (v2.12.2) green
-
-## Non-Goals of M5.1
-
-- No runtime behavior changes
-- No new parser/enhancer implementation in this round
-- No expansion beyond TR-F005 scope
+> **边界：** 不为追求“厂商列表齐全”而批量实现没有真实使用场景的 VSA。以可验证设备需求驱动，避免无消费者代码与错误的私有属性推断。
