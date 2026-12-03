@@ -479,7 +479,7 @@ ToughRADIUS 现状：
   NAS 向 RADIUS 1812 发起**独立认证** → MAC-Trigger 服务返回 Type 49；Type 52 通知用于下线关联。
 - Type 48/49（MAC 绑定查询）：48 为 NAS → Server 查询，49 为 Server → NAS 结果响应。
   Type 48 处理顺序要点：按 UDP source IP + 监听 endpoint 解析唯一可信 NAS（**不能仅凭报文内 NAS-ID/BAS-IP**）
-  → 加载固定版本 Vendor/Message/Attribute/ErrorCode Profile 与 MAC-Trigger Secret
+  → 加载固定版本 Vendor/Message/Attribute/ErrorCode Profile；若厂商另有非 Portal 报文用途的凭据配置，单独管理，不用于 Portal 包级 MD5 校验
   → 解码校验版本、方向、Type、长度与属性约束；本协议不校验独立 MD5 Authenticator
   → 计算原始请求 fingerprint 查 Request Journal，已完成请求**直接重放原始 Type 49 报文字节**，不再次执行 Portal 登录副作用
   → Profile 映射 Session-ID / BAS-IP / NAS-ID / MAC / IP，MAC 在边界规范化为小写冒号格式并保留原始值用于审计，
@@ -504,7 +504,7 @@ ToughRADIUS 现状：
   Profile 配置并有正式资料/抓包证据。H3C 不同文档版本可能使用 `REQ_MACBIND` / `ACK_MACBIND` /
   `NTF_MTUSER_LOGON` / `NTF_MTUSER_LOGOUT` 等名称，CMCC/iMC 服务器类型也影响 Profile；
   名称相似不等于 Type、字段或摘要算法相同。
-- 安全与可靠性：Secret 类型固定为 `PORTAL_MAC_TRIGGER`，**不能使用 NAS RADIUS Secret 或 Portal Client Secret**；
+- 安全与可靠性：Portal 报文本身不使用独立 MD5 Authenticator，不能把 `PORTAL_MAC_TRIGGER` Secret 当作整包 MD5 签名密钥；若某厂商扩展另需凭据，必须有单独证据与用途定义，**不能与 NAS RADIUS Secret 或 Portal Client 凭据混用**；
   只按源地址 + 监听 endpoint 找 NAS，未知或歧义来源丢弃；请求 fingerprint 绑定原始报文字节与可信
   NAS/endpoint 语境，不能只用 MAC 作幂等键；Request Journal 保存摘要、Profile/Secret 版本引用、状态、
   响应原始字节与恢复信息，Secret 明文不落库；会触发 Portal 登录/下线的操作必须先持久化意图并定义
@@ -620,7 +620,7 @@ D7 / D8 状态不变。** 状态与验收口径以架构基线第 18/19 节为�
 8. 本文第 8 节偏差表：若某条偏差被修复，更新状态并在架构基线变更记录中同步说明。
 
 启用新 Profile 前必须有厂商资料或可信抓包、设备型号与软件版本、字段定义 / 字节序 / 字符集 / 长度、
-请求响应样本、Authenticator 输入顺序、Secret 来源与类型、错误码映射、重试与幂等语义。
+请求响应样本、字段布局、属性编码、可信 NAS 来源约束与错误码映射、重试与幂等语义。
 证据不完整则保持 `disabled / unverified`。
 
 **本手册不代表代码已通过互通测试。** 用户未授权前，不运行编译、测试、应用启动、数据库迁移、
