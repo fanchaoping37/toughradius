@@ -520,10 +520,10 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 	return nil, ErrRequestTimeout
 }
 
-// SendUserHeartbeat sends the captured Portal-to-NAS heartbeat message (Type 14).
+// SendHeartbeat sends the captured Portal-to-NAS heartbeat message (Type 14).
 // The target profile's response behavior is not established by the supplied
 // capture, so this is a one-way send and does not wait for an ACK.
-func (s *Server) SendUserHeartbeat(nas *NAS, userIP net.IP, reqID uint16, textInfo string) error {
+func (s *Server) SendHeartbeat(nas *NAS, userIP net.IP, reqID uint16, textInfo string) error {
 	if userIP == nil || userIP.To4() == nil {
 		return errors.New("portal: user IP must be IPv4")
 	}
