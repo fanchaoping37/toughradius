@@ -187,7 +187,7 @@ POST /api/v1/portal-nases
 
 ## 8. 报文与算法
 
-- 版本：V2（32 字节头，全大端）；请求验证字 = `MD5(包头(Auth 清零) || 属性 || Secret)`，
+- 现有登录流程版本：V2（32 字节头，全大端）；本次 Type 48 抓包显示 Version=1，解析器已兼容 Version=1/2 并由 Type 49 回显请求版本。由于未提供原始十六进制报文，Version=1 对应的实际头长度仍待确认。请求验证字 = `MD5(包头(Auth 清零) || 属性 || Secret)`，
   响应验证字 = `MD5(包头(Auth 替换为请求 Auth) || 属性 || Secret)`。
 - CHAP 密码 = `MD5(ReqID 低 8 位 || 密码 || 16 字节 Challenge)`，放在属性 0x04。
 - 消息类型：`0x01` REQ_CHALLENGE / `0x02` ACK_CHALLENGE / `0x03` REQ_AUTH /
