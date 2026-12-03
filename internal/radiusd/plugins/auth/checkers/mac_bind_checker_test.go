@@ -10,6 +10,8 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/radiusd/errors"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/plugins/auth"
 	vendorparsers "github.com/talkincode/toughradius/v9/internal/radiusd/plugins/vendorparsers"
+	"layeh.com/radius"
+	"layeh.com/radius/rfc2865"
 )
 
 func TestMacBindChecker_Name(t *testing.T) {
