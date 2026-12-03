@@ -358,6 +358,9 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			if got := reply.GetStringAttr(AttrUserName); got != tt.wantUser {
 				t.Errorf("reply username = %q, want %q", got, tt.wantUser)
 			}
+			if tt.wantUser != "" && reply.MacAddress() != "7C:67:A2:C2:8C:AB" {
+				t.Errorf("reply MAC = %q, want binary MAC 7C:67:A2:C2:8C:AB", reply.MacAddress())
+			}
 
 			// Type 48 only answers the binding lookup. It must never send a
 			// follow-up Challenge/Auth request to the NAS.
