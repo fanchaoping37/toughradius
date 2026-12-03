@@ -323,6 +323,15 @@ func Parse(data []byte) (*Packet, error) {
 // Encode serializes a Portal V2 packet using the 16-byte fixed header and
 // TLV attributes. It does not calculate or append a packet-level authenticator.
 func (p *Packet) Encode() ([]byte, error) {
+	if p.Version != VersionV1 {
+		return nil, fmt.Errorf("portal: unsupported wire version 0x%02x", p.Version)
+	}
+	if p.Reserved != 0 {
+		return nil, fmt.Errorf("portal: reserved header byte must be zero: 0x%02x", p.Reserved)
+	}
+	if p.UserIP.To4() == nil {
+		return nil, errors.New("portal: user IP must be IPv4")
+	}
 	if len(p.Attributes) > 255 {
 		return nil, fmt.Errorf("portal: too many attributes: %d", len(p.Attributes))
 	}
