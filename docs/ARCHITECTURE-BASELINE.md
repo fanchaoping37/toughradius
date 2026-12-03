@@ -735,7 +735,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS 已接线；PWD handler 与 registry 存在但配置枚举和 M12 验收未完成 | PWD 完整配置与真实客户端互通；SIM/AKA 需外部 AuC，FAST/TEAP/OTP 尚未交付 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎与正常路径接线（D3）；账期结算、发票、CSV 导出、信用控制与欠费自动停机 | 账单侧金额核对、并发压测、真实商户回调 |
 | CoA / Disconnect | 已实现，待验收 | RFC 5176、任务持久化、固定 ID 重投、DAS 双来源隔离与属性白名单；上游下线 DM/Stop（D4）；欠费停机 durable outbox；`unknown` 终局语义、租约 fencing、重启重投（托管密钥解析）、审计查询/CSV/JSON 导出 | 多实例并发与真实设备联调；给上游的 Accounting-Stop 未纳入 durable outbox |
-| Portal V2 + 用户 Portal Web | 已实现，待设备联调 | **单一 UDP 50100 收发共用**、Type 48 REQ_MACBINDING_INFO / Type 49 ACK_MACBINDING_INFO（ErrCode 0/1）、auth_ticket、管理桥；托管 `/index` / `/indexv1`~`/indexv99` 登录页与自助服务；**双入口**（NAS 推送取 URL 参数 / 主动访问取 TCP 源地址）、**多 NAS 页面映射**（`portal_nas.login_path` + 页面下拉切换）；binding_token 绑定终端 IP/NAS/入口模式、签名会话令牌、限流；自助查询/下单/充值/改密 API；`portal_mac_binding` Portal 登录记录（非 Type 48 权威源） | V3/H3C、PROJECT-JAVA 私有 MAC-Trigger、NAS Portal Client 需厂商抓包，保持边界外；ACK_MACBINDING_INFO 逐字节属性与 Session-ID TLV 数值类型需原始报文抓包；多实例 sticky、真实设备互通与 NAT 场景需客户验收 |
+| Portal V2 + 用户 Portal Web | 已实现，待设备联调 | **单一 UDP 50100 收发共用**、Type 48 REQ_MACBINDING_INFO / Type 49 ACK_MACBINDING_INFO（ErrCode 0/1）、auth_ticket、管理桥；托管 `/index` / `/indexv1`~`/indexv99` 登录页与自助服务；**双入口**（NAS 推送取 URL 参数 / 主动访问取 TCP 源地址）、**多 NAS 页面映射**（`portal_nas.login_path` + 页面下拉切换）；binding_token 绑定终端 IP/NAS/入口模式、签名会话令牌、限流；自助查询/下单/充值/改密 API；`portal_mac_binding` Portal 登录记录（非 Type 48 权威源） | V3/H3C、PROJECT-JAVA 私有 MAC-Trigger、NAS Portal Client 需厂商抓包，保持边界外；ACK_MACBINDING_INFO 完整响应属性与设备放行行为需原始响应抓包；多实例 sticky、真实设备互通与 NAT 场景需客户验收 |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅协议参考实现，默认关闭 | 不纳入商业化交付面 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 全接入类型统一账号转换转发、出站仅 PAP（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、运营商固定 IP 模板、跨重启上游 Stop 重投 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
@@ -767,7 +767,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 4. **未验收边界**：真实 NAS / 运营商 AAA / 支付商户互通、支付金额核对、压力测试、
    生产数据库迁移演练、外部 KMS/HSM、多实例并发、License 部署、Webhook 接收端、
    安装升级回滚演练、正式等保测评；Portal 登录页与真实设备的 50100↔2000 抓包复核，
-   **ACK_MACBINDING_INFO 逐字节属性、Session-ID TLV 数值类型、Type 48 查询与 NAS 后续 RADIUS 认证端到端、
+   **ACK_MACBINDING_INFO 完整响应属性、Type 48 查询与 NAS 后续 RADIUS 认证端到端、
    双入口在 NAT/反代下的浏览器交互、多实例 sticky 路由**，均由客户下载代码后联调验收。
 5. 管理前端 32 个 Resource 与侧边栏五组菜单一一对应（新增「Portal MAC 绑定」）；商业化写端点均有确认式操作入口；
    `ActionButton` 对 `,string` 金额/ID 以字符串提交、对 bool 字段以 JSON 布尔提交。该核对为源码级，未做浏览器交互测试。
