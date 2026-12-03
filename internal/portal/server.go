@@ -100,7 +100,7 @@ type Session struct {
 
 type pendingRequest struct {
 	expectedType MessageType
-	expectedHost string
+	expectedRemote string
 	result       chan *Packet
 }
 
@@ -288,7 +288,7 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 
 	switch packet.Type {
 	case TypeAckChallenge, TypeAckAuth, TypeAckLogout, TypeAckInfo:
-		s.handleAck(packet, host)
+		s.handleAck(packet, remote)
 	case TypeNtfLogout:
 		s.handleNtfLogout(packet, remote)
 	case TypeStatusNotify:
@@ -301,11 +301,11 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 	}
 }
 
-func (s *Server) handleAck(packet *Packet, host string) {
+func (s *Server) handleAck(packet *Packet, remote net.Addr) {
 	s.mu.RLock()
 	pend, ok := s.pending[packet.SerialNo]
 	s.mu.RUnlock()
-	if !ok || packet.Type != pend.expectedType || host != pend.expectedHost {
+	if !ok || packet.Type != pend.expectedType || remote.String() != pend.expectedRemote {
 		return // late, duplicate, or unrelated response
 	}
 	select {
@@ -425,6 +425,7 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 	if err != nil {
 		return nil, err
 	}
+	target := mustResolveUDP(addr)
 	if s.conn == nil {
 		return nil, errors.New("portal: server is not listening")
 	}
@@ -433,7 +434,7 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 	if expectedType == 0 {
 		return nil, fmt.Errorf("portal: no response type defined for %s", packet.Type)
 	}
-	pend := &pendingRequest{expectedType: expectedType, expectedHost: host, result: make(chan *Packet, 1)}
+	pend := &pendingRequest{expectedType: expectedType, expectedRemote: target.String(), result: make(chan *Packet, 1)}
 	s.mu.Lock()
 	s.pending[packet.SerialNo] = pend
 	s.mu.Unlock()
@@ -444,7 +445,7 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 	}()
 
 	for attempt := 0; attempt <= s.cfg.Retries; attempt++ {
-		if _, err := s.conn.WriteTo(wire, mustResolveUDP(addr)); err != nil {
+		if _, err := s.conn.WriteTo(wire, target); err != nil {
 			return nil, fmt.Errorf("portal: write to NAS: %w", err)
 		}
 		timer := time.NewTimer(s.cfg.Timeout)
