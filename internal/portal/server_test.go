@@ -292,6 +292,39 @@ func TestNtfLogoutRemovesSession(t *testing.T) {
 	if _, ok := s.SessionByIP(userIP.String()); ok {
 		t.Error("session not removed after NTF_LOGOUT")
 	}
+	waitFor(t, func() bool {
+		for _, packet := range nas.packets() {
+			if packet.Type == TypeAckNtfLogout {
+				if packet.SerialNo != ntf.SerialNo || packet.ReqID != ntf.ReqID ||
+					packet.UserIP.String() != userIP.String() || packet.AttrNum != 0 {
+					t.Errorf("ACK_NTF_LOGOUT fields do not echo request: %+v", packet.Header)
+				}
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestSendUserHeartbeatOneWay(t *testing.T) {
+	nas := newFakeNAS(t)
+	s := newTestServer(t, nas)
+	userIP := net.ParseIP("10.220.61.15")
+	if err := s.SendUserHeartbeat(&NAS{Addr: nas.addr()}, userIP, 0x6874, "User request"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		for _, packet := range nas.packets() {
+			if packet.Type == TypeNtfHeartbeat {
+				if packet.ReqID != 0x6874 || packet.UserIP.String() != userIP.String() ||
+					packet.GetStringAttr(AttrTextInfo) != "User request" {
+					t.Errorf("heartbeat fields mismatch: %+v", packet.Header)
+				}
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestRequestTimeout(t *testing.T) {
