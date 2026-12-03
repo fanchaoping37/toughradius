@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"encoding/hex"
 	"net"
 	"sync"
 	"testing"
@@ -287,13 +288,13 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 		{
 			name: "binding found",
 			resolver: func(q MacQuery) MacQueryResult {
-				if q.MAC != "22:F9:24:87:E3:D8" {
-					t.Errorf("resolver MAC = %q", q.MAC)
+				if q.MAC != "7C:67:A2:C2:8C:AB" || q.BASIP != "172.10.3.25" || q.NASID != "SX-QZY-bas" {
+					t.Errorf("resolver query fields = %+v", q)
 				}
-				return MacQueryResult{Matched: true, Username: "22aff7a047ae"}
+				return MacQueryResult{Matched: true, Username: "alice@campus"}
 			},
 			wantCode: ErrSuccess,
-			wantUser: "22aff7a047ae",
+			wantUser: "alice@campus",
 		},
 		{
 			name: "binding not found",
@@ -332,12 +333,7 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			defer client.Close()
 			_ = client.SetReadDeadline(time.Now().Add(time.Second))
 
-			request := NewPacket(TypeReqMacBindingInfo, AuthChap, 0x7eb9, 0, net.ParseIP("10.220.1.21"), 0)
-			request.Version = VersionV1
-			if err := request.AddStringAttr(AttrUserMac, "22:f9:24:87:e3:d8"); err != nil {
-				t.Fatal(err)
-			}
-			wire, err := request.EncodeRequest([]byte(testNASSecret))
+			wire, err := hex.DecodeString("000001300000aba700000a6e001a0000000000030b087c67a2c28cab0a06ac0a0319300c53582d515a592d626173")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -356,8 +352,8 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			if reply.Type != TypeAckMacBindingInfo || reply.Version != VersionV1 || reply.ErrCode != tt.wantCode {
 				t.Fatalf("reply type/code = %s/%d, want ACK_MACBINDING_INFO/%d", reply.Type, reply.ErrCode, tt.wantCode)
 			}
-			if !reply.Verify([]byte(testNASSecret), &request.Authenticator) {
-				t.Fatal("Type 49 response authenticator did not verify against Type 48 request")
+			if !reply.LegacyMacBinding {
+				t.Fatal("Type 49 did not use the captured legacy MAC-binding wire format")
 			}
 			if got := reply.GetStringAttr(AttrUserName); got != tt.wantUser {
 				t.Errorf("reply username = %q, want %q", got, tt.wantUser)
