@@ -242,7 +242,7 @@ func (p *Packet) GetStringAttr(typ byte) string {
 // must verify that separately with the shared secret.
 func Parse(data []byte) (*Packet, error) {
 	// Captured Version 1 MAC-binding packets have a two-byte zero prefix,
-	// followed by the 16-byte Portal header and TLVs at offset 18. This is
+	// followed by the 18-byte Portal header and TLVs at offset 20. This is
 	// distinct from the 32-byte authenticated Portal V2 header.
 	if len(data) >= 18 && data[0] == 0 && data[1] == 0 &&
 		data[2] == VersionV1 &&
@@ -295,14 +295,20 @@ func Parse(data []byte) (*Packet, error) {
 }
 
 // parseLegacyMacBinding decodes the captured Version 1 Type 48/49 wire
-// layout. Its fixed header is 18 bytes: a two-byte prefix followed by the
-// standard 16-byte Portal fields; unlike V2 it carries no 16-byte authenticator.
+// layout. Its fixed header is 20 bytes: a two-byte prefix, Version/Type/AuthType/Reserved,
+// SerialNo/ReqID/UserIP/UserPort, 16-bit ErrCode and 16-bit AttrNum; it has no
+// 16-byte V2 authenticator.
 func parseLegacyMacBinding(data []byte) (*Packet, error) {
-	if len(data) < 18 {
+	if len(data) < 20 {
 		return nil, fmt.Errorf("portal: legacy MAC-binding packet too short: %d", len(data))
 	}
 	if len(data) > MaxPacketLen {
 		return nil, fmt.Errorf("portal: packet too long: %d", len(data))
+	}
+	errCode := binary.BigEndian.Uint16(data[16:18])
+	attrNum := binary.BigEndian.Uint16(data[18:20])
+	if errCode > 0xff || attrNum > 0xff {
+		return nil, fmt.Errorf("portal: legacy MAC-binding header field out of range: err=%d attrs=%d", errCode, attrNum)
 	}
 	p := &Packet{
 		Header: Header{
@@ -314,13 +320,13 @@ func parseLegacyMacBinding(data []byte) (*Packet, error) {
 			ReqID:    binary.BigEndian.Uint16(data[8:10]),
 			UserIP:   net.IPv4(data[10], data[11], data[12], data[13]),
 			UserPort: binary.BigEndian.Uint16(data[14:16]),
-			ErrCode:  data[16],
-			AttrNum:  data[17],
+			ErrCode:  byte(errCode),
+			AttrNum:  byte(attrNum),
 		},
 		LegacyMacBinding: true,
 	}
 	copy(p.LegacyPrefix[:], data[:2])
-	pos := 18
+	pos := 20
 	for i := byte(0); i < p.AttrNum; i++ {
 		if pos+2 > len(data) {
 			return nil, fmt.Errorf("portal: truncated legacy attribute header at %d", pos)
@@ -343,7 +349,7 @@ func parseLegacyMacBinding(data []byte) (*Packet, error) {
 
 // EncodeLegacyMacBindingResponse serializes the captured Type 49 layout. The
 // request capture has no authenticator field, so this response preserves its
-// two-byte prefix and uses the same 18-byte fixed header.
+// two-byte prefix and uses the same 20-byte fixed header.
 func (p *Packet) EncodeLegacyMacBindingResponse(prefix [2]byte) ([]byte, error) {
 	if p.Type != TypeAckMacBindingInfo {
 		return nil, fmt.Errorf("portal: legacy MAC-binding response requires Type 49")
@@ -351,8 +357,8 @@ func (p *Packet) EncodeLegacyMacBindingResponse(prefix [2]byte) ([]byte, error) 
 	if len(p.Attributes) > 255 {
 		return nil, fmt.Errorf("portal: too many attributes: %d", len(p.Attributes))
 	}
-	buf := bytes.NewBuffer(make([]byte, 0, 18+len(p.Attributes)*8))
-	head := make([]byte, 18)
+	buf := bytes.NewBuffer(make([]byte, 0, 20+len(p.Attributes)*8))
+	head := make([]byte, 20)
 	copy(head[:2], prefix[:])
 	head[2] = p.Version
 	head[3] = byte(p.Type)
@@ -364,8 +370,8 @@ func (p *Packet) EncodeLegacyMacBindingResponse(prefix [2]byte) ([]byte, error) 
 		copy(head[10:14], ip)
 	}
 	binary.BigEndian.PutUint16(head[14:16], p.UserPort)
-	head[16] = p.ErrCode
-	head[17] = byte(len(p.Attributes))
+	binary.BigEndian.PutUint16(head[16:18], uint16(p.ErrCode))
+	binary.BigEndian.PutUint16(head[18:20], uint16(len(p.Attributes)))
 	buf.Write(head)
 	for _, a := range p.Attributes {
 		if len(a.Value) > MaxAttrValueLen {
