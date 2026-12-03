@@ -77,8 +77,12 @@ const (
 	TypeAckNtfLogout MessageType = 0x0e // Portal → NAS (optional)
 	TypeUserSyn      MessageType = 0x10
 	TypeAckUserSyn   MessageType = 0x11
-	TypeMacQuery     MessageType = 0x30 // NAS → Portal, MAC cache query (type 48, MAC-trigger / MAC-first)
-	TypeAckMacQuery  MessageType = 0x31 // Portal → NAS, MAC cache query response (type 49)
+	TypeReqMacBindingInfo MessageType = 0x30 // NAS → Portal, MAC binding lookup (type 48)
+	TypeAckMacBindingInfo MessageType = 0x31 // Portal → NAS, MAC binding lookup response (type 49)
+
+	// Deprecated aliases retain source compatibility with earlier MAC_QUERY naming.
+	TypeMacQuery    = TypeReqMacBindingInfo
+	TypeAckMacQuery = TypeAckMacBindingInfo
 	TypeStatusNotify MessageType = 0x81 // NAS → Portal (keepalive)
 	TypeAckStatus    MessageType = 0x82 // Portal → NAS
 )
@@ -111,10 +115,10 @@ func (t MessageType) String() string {
 		return "STATUS_NOTIFY"
 	case TypeAckStatus:
 		return "ACK_STATUS_NOTIFY"
-	case TypeMacQuery:
-		return "MAC_QUERY"
-	case TypeAckMacQuery:
-		return "ACK_MAC_QUERY"
+	case TypeReqMacBindingInfo:
+		return "REQ_MACBINDING_INFO"
+	case TypeAckMacBindingInfo:
+		return "ACK_MACBINDING_INFO"
 	default:
 		return fmt.Sprintf("TYPE_0x%02x", byte(t))
 	}
