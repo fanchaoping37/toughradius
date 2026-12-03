@@ -174,3 +174,23 @@ func TestParseRejectsMalformedPackets(t *testing.T) {
 		})
 	}
 }
+
+
+func TestNormalizeMACAddress(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"22:f9:24:87:e3:d8", "22:F9:24:87:E3:D8"},
+		{"22-F9-24-87-E3-D8", "22:F9:24:87:E3:D8"},
+		{"22f92487e3d8", "22:F9:24:87:E3:D8"},
+		{"22f9.2487.e3d8", "22:F9:24:87:E3:D8"},
+		{"invalid", ""},
+		{"22:f9:24:87:e3", ""},
+	}
+	for _, tt := range tests {
+		if got := NormalizeMACAddress(tt.input); got != tt.want {
+			t.Errorf("NormalizeMACAddress(%q) = %q, want %q", tt.input, got, tt.want)
+		}
+	}
+}
