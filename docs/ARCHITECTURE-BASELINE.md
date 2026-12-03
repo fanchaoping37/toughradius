@@ -4,7 +4,7 @@
 > 更新日期：2026-12-03
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`1d67f12280be98880e3a2405a8661e635b6def04`（Portal V2 完整交互修正：SerialNo 逐请求分配、ReqID 认证关联、Type 8/14/50/52 按抓包解析；通知 ACK 未确认不回包；本轮未运行测试/构建/lint）
+> 基准提交：`3db3a0d387bd0ef04af4050030b3d511b87fd77b`（Portal V2 完整交互修正：SerialNo 逐请求分配、ReqID 认证关联、Type 8/14/50/52 按抓包解析；通知 ACK 未确认不回包；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -795,7 +795,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
-| 2026-12-03 | `1d67f122`（Portal V2 通知与请求关联代码；未测试） | **按用户提供的完整 Portal 交互抓包补齐协议闭环**：普通 Challenge/Auth/Logout 每个请求独立分配 SerialNo，ACK 回显请求编号，Challenge 返回 ReqID 供 Auth/AFF_ACK_AUTH 沿用，Logout 按抓包使用 ReqID=0；Type 14 明确为 NAS→Portal NTF_USER_HEARTBEAT，不再误用作 ACK_NTF_LOGOUT；新增 Type 8/14/50/52 通知解析与事件回调，补齐 Type 50/52 TLV 编号和 32 位计数解析/64 位 Octets 组合；Type 8/14/50/52 无 ACK 抓包，因此不回猜测 ACK；Type 52 不合成 RADIUS Accounting-Stop。同步更新 Portal 对接指南与协议规范。**按用户要求未运行测试、构建或 lint，真实 NAS 互通待验收。** |
+| 2026-12-03 | `3db3a0d`（Portal V2 通知与请求关联代码；未测试） | **按用户提供的完整 Portal 交互抓包补齐协议闭环**：普通 Challenge/Auth/Logout 每个请求独立分配 SerialNo，ACK 回显请求编号，Challenge 返回 ReqID 供 Auth/AFF_ACK_AUTH 沿用，Logout 按抓包使用 ReqID=0；Type 14 明确为 NAS→Portal NTF_USER_HEARTBEAT，不再误用作 ACK_NTF_LOGOUT；新增 Type 8/14/50/52 通知解析与事件回调，补齐 Type 50/52 TLV 编号和 32 位计数解析/64 位 Octets 组合；Type 8/14/50/52 无 ACK 抓包，因此不回猜测 ACK；Type 52 不合成 RADIUS Accounting-Stop。同步更新 Portal 对接指南与协议规范。**按用户要求未运行测试、构建或 lint，真实 NAS 互通待验收。** |
 | 2026-12-03 | `f769e10f`（Portal 源码修正；未测试） | **Portal V2 协议与 NAS 凭据边界修正**：普通 Challenge/Auth/Logout 与 Type 48/49 统一使用 Ver=1 的 16 字节固定头，TLV 从偏移 16 开始；删除 Portal 包级 MD5 Authenticator 字段、编码、验证及旧 20/32 字节解析；仅保留 CHAP `ChapPassWord = MD5(ChapID || Password || Challenge)`；入站 NAS 采用登记源地址 / allow-list 约束，ACK 关联增加精确 NAS endpoint + UserIP + SerialNo + 预期响应 Type；Type 48/49 测试夹具使用用户真实 16 字节抓包，Type 49 响应回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性。Portal NAS 启动注册不再解析 Secret，管理 API 不再接收或返回 Portal Secret，`portal_nas.secret` 仅作为隐藏的历史数据库兼容列保留。同步更新 Portal 协议规范、对接指南、项目指南与 M15 路线图。**未运行测试、构建或真实设备联调；Type 49 成功响应属性布局与通知 ACK 语义仍需设备抓包确认。** |
 | 2026-12-03 | `a925504`（Portal Type 48/49 + RADIUS MAC identity + Web Portal account binding） | **按用户提供的原始 Type 48 十六进制修正协议与账号链路**：① Portal V2 与 Type 48/49 均使用 16 字节固定头，字段包括 Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum，TLV 从偏移 16 开始，不含独立 MD5 Authenticator；② Type 49 始终响应，ErrCode=0/1，按请求头结构回显，完整响应属性仍待原始 Type 49 抓包；③ MAC 绑定查询 `radius_user.mac_addr` + `bind_mac > 0`，返回真实账号 `RadiusUser.Username`，重复绑定 fail-closed；④ Portal Web bootstrap 复用同一查询，将绑定账号写入签名 binding token 并预填锁定用户名，仍由用户输入密码并走 Portal Challenge/Auth；⑤ 普通 RADIUS User-Name 为账号，MAC 认证 User-Name 为小写 MAC 且携带 Calling-Station-Id，认证识别/绑定校验使用统一 MAC 规范化；⑥ 增加原始 Type 48 解析/应答测试、RADIUS MAC 身份测试、Portal Web token 账号绑定测试及 PostgreSQL UDP 集成用例。未执行 gofmt/build/test/lint；Type 49 响应完整布局、设备放行行为和真实设备联调仍待验收。 |
 | 2026-12-03 | `6d6893d`（代码基准不变，文档整理） | **中文文档体系收敛**：README / AGENT / Agent 技能库说明与厂商 VSA 差距基线改为中文；`docs/roadmap.md` 与 `docs/feature-checklist.en.md` 收敛为中文唯一权威文件的兼容入口；项目导读按当前商业版架构重写；FreeRADIUS 早期对比与第三、第四批二开说明标记为历史证据；文档地图补齐权威层级、客户部署手册和归档资料；功能清单收窄 TR-N001–TR-N004，明确商业版计费支付、订户 Portal 与私有化租户管理属于产品范围；纠正 EAP-PWD 状态为“handler / registry 已存在，但配置枚举与 M12 互通验收未完成”。另澄清 Portal 主动访问终端 IP：默认取 TCP 源地址，只有显式启用 `portal.trust_client_ip_hint` 的反向代理 / NAT 部署才允许受信 URL 提示覆盖。**本轮仅文档整理，未执行构建、测试、设备联调或部署验收。** |
