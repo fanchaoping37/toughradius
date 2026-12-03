@@ -66,7 +66,7 @@ dns_redirect:
 
 - 未认证 HTTP 请求 302 到登录页，return 参数用 **HMAC-SHA256 签名**防开放重定向；内置登录页模板完整实现 Challenge → auth_ticket → Auth 流程（与第三批的一次性票据联动）。
 - 白名单网段/主机、API 路径免重定向；授权带 TTL，支持 Revoke。
-- **边界说明**：上游项目铁律"不托管登录页"（`docs-site/src/zh/portal-hotspot-boundary.md`）。本模块默认关闭，需显式 `captive.enabled=true`，属于明确的二开扩展。
+- **边界说明（历史）**：上游项目曾规定“不托管登录页”；该口径已于 2026-12-03 商业版更新为“本系统托管 `/portal`，NAS 只配置 URL 并推送浏览器”，见 `docs-site/src/zh/portal-hotspot-boundary.md` 与架构基线第 10 节。本模块仍为边界外参考实现，默认关闭，托管登录页不依赖它。
 - 认证成功后登录页调用 `/api/v1/captive/authorize` 放行客户端 IP。
 
 **启用**：`captive.enabled=true`、`bind_addr`/`login_path`/`portal_url`/`whitelist_cidr`/`authorized_ttl`。

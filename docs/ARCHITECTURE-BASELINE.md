@@ -1,10 +1,10 @@
 # ToughRADIUS 架构与开发基线
 
 > **当前唯一有效的架构与开发状态文档**
-> 更新日期：2026-12-02
+> 更新日期：2026-12-03
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`01b4795`（客户部署与操作手册 + 两处交付契约修复：Secret 管理页类型下拉对齐后端有效类型、支付回调免 JWT 但保留渠道签名与金额校验；前序 `bcdb5ca` 为商业化前后端闭合：财务/运维写操作 UI、Secret/日志/迁移/计费目录/开放API凭证页面、侧边栏全量可达、开放API凭证可管理化；前序 `23502c2` 为 develop 商业化运维基线——配置发布/回滚、License、Webhook、探针、租户基础、等保框架，`6f6b1df` 为 CoA 租约/审计，`d6c6fa0` 为账务商业化闭环，`b51ea03` 为认证来源快照与 3799 双来源，`8f88b9d`/`f05eec5` 为 D6/D9）
+> 基准提交：`8b62c7b`（托管用户 Portal Web 登录页与自助服务：本系统托管 `/portal`，NAS 只配置 URL 并负责 Portal V2 / RADIUS 交互；新增绑定令牌、自助会话令牌、10 个受保护公开端点与自服务页面；前序 `01b4795` 为客户部署与操作手册 + 两处交付契约修复；前序 `bcdb5ca` 为商业化前后端闭合；前序 `23502c2` 为 develop 商业化运维基线，`6f6b1df` 为 CoA 租约/审计，`d6c6fa0` 为账务商业化闭环，`b51ea03` 为认证来源快照与 3799 双来源，`8f88b9d`/`f05eec5` 为 D6/D9）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -129,10 +129,12 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/app` | 应用装配、迁移、动态配置、缓存刷新、cron、metrics | 已接线 |
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
-| `internal/portal` | 华为/CMCC Portal V2 UDP 协议侧（50100 监听 / NAS 2000）、auth_ticket；**不托管登录页** | 已接线（仅协议侧） |
+| `internal/portal` | 华为/CMCC Portal V2 UDP 协议侧（50100 监听 / NAS 2000）、auth_ticket | 已接线（协议侧） |
+| `internal/portalweb` | 登录页绑定令牌、自助服务会话令牌、重定向参数解析、内存限流 | 已接线（商业化交付面） |
+| `web/portal` | 托管用户 Portal 登录页与自助服务静态页面（嵌入二进制，服务在 `/portal`） | 已接线（商业化交付面） |
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
 | `internal/dhcp` / `dnsintercept` / `dhcpv6` | RFC 2131 / 1035 / 3315 接入网服务 | **边界外**：同上，仅保留为实验室/协议参考代码 |
-| `internal/captive` | HTTP 302 与内置登录页 | **边界外**：Portal Web 登录页 URL 在 NAS 上配置；参考实现默认关闭，不纳入交付面 |
+| `internal/captive` | HTTP 302 与内置表单 | **边界外**：托管登录页不依赖它；默认关闭，默认路径改为 `/captive/login` 避免与 `/portal` 冲突 |
 | `internal/billing` | 计费引擎：整数分/秒/字节、赠品优先、乐观锁、幂等、双分录/退款、会话对账、账期结算/发票/信用控制 | 已接线 |
 | `internal/payment` | 微信 v3 / 支付宝 RSA2 / 一卡通 HMAC 验签网关 | 已接线（`payment.enabled=true` 时强制渠道验签） |
 | `internal/cache` | Redis TTL K/V + 内存实现 | 已接线（支付回调幂等快路径；显式启用 Redis 不可达时失败关闭） |
@@ -174,13 +176,17 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | RadSec | TCP/TLS 2083 | `radiusd.radsec_port` | 启用（证书缺失时安全拒绝） |
 | DynAuth / CoA / DM | UDP 3799 | `radiusd.dynauth_port` | 关闭（`dynauth_enabled=false`） |
 | Portal V2（协议侧） | 本项目监听 UDP **50100** 收 NAS 的 ACK/NTF；**NAS 侧 UDP 2000** 为本项目发送目标 | `portal.bind_port=50100` / `portal.nas_port=2000` / `portal_nas.port=2000` | 关闭 |
-| Web 管理 | HTTP 1816 / HTTPS 1817 | `web.port` / `web.tls_port` | 启用 |
+| Web 管理 + 用户 Portal 页面 | HTTP 1816 `/admin`、`/portal` / HTTPS 1817 | `web.port` / `web.tls_port` | 启用 |
+| Portal Web 自助 API | `/api/v1/portal/web/*`（免管理 JWT，签名绑定 / 会话令牌） | `portal.enabled` / `portal.web_session_hours` | 随 `/portal` 启用 |
 | DHCPv4 / DNS / DHCPv6 / Captive | 67 / 53 / 547 / 80（**由 NAS 承担**） | 各段 `bind_addr`（仅参考实现） | 全部关闭 / **边界外** |
 
 - UDP 总开关 `radiusd.enabled`；关闭时不监听任何 RADIUS 端点。
 - **Portal V2 方向（澄清 5）**：本项目作为 Portal Server 监听 UDP 50100；REQ_CHALLENGE / REQ_AUTH /
   REQ_LOGOUT / ACK 等报文**发往 NAS 的 UDP 2000**（华为/CMCC V2 NAS 端口）。设备侧把 Portal Server
-  指向本项目 50100，并在 NAS 上配置 Portal Web 登录页 URL；RADIUS Access-Request 仍由 NAS 发到本项目 1812。
+  指向本项目 50100，并在 NAS 上配置 Portal Web 登录页 URL（指向本项目 `/portal`）；RADIUS Access-Request 仍由 NAS 发到本项目 1812。
+- **托管登录页（2026-12-03 商业化更新）**：`/portal` 由本系统托管，NAS 只重定向浏览器并配置 URL；
+  登录页调用 `/api/v1/portal/web/*`，用签名 `binding_token` 固定终端 IP / NAS，用 `auth_ticket` 防重放，
+  最终成功或失败来自 NAS ACK_AUTH；成功后签发自助服务会话令牌。
 - **接入网引流（澄清 6）**：DHCP/DHCPv6 地址与 Option（含 Portal URL）、DNS 重定向、Captive 302
   由 NAS 给用户推送，本项目不提供这些 Server；仓库内对应服务为边界外参考实现，全部默认关闭，
   不纳入商业化交付面。
@@ -451,37 +457,47 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 
 ---
 
-## 10. Portal 与内置登录页
+## 10. Portal 协议侧与托管用户 Portal Web
 
-### 10.1 角色边界（冻结）
+### 10.1 角色边界（2026-12-03 商业化更新）
 
-Portal、NAS、RADIUS 是三个独立角色：Portal 经 NAS 触发认证，NAS 再向 RADIUS 发 Access-Request；
-**Portal 不直接作为 NAS 调用 RADIUS**。Portal 认证成功不等于用户上线或计费开始。
+Portal 页面、NAS、RADIUS 是三个独立角色：托管登录页把用户输入封装为 Portal 协议报文发给 NAS，
+NAS 再向 RADIUS 发 Access-Request；**Portal 页面不直接调用 RADIUS，也不自行放行网络**。
+最终认证成功或失败以 NAS 的 ACK_AUTH ErrCode 为准；Portal 认证成功不等于用户上线或计费开始。
 
 **端口与方向（澄清 5，用户确认）**：Portal Web 认证（华为/CMCC V2）报文由本项目**发给 NAS**，
 **NAS 使用 UDP 2000 端口**。本项目 Portal Server 监听 UDP **50100**，用于接收 NAS 的
 ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / 心跳；REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / ACK
 发往 NAS 的 UDP 2000（`portal.nas_port=2000`、`portal_nas.port=2000`）。设备侧把 Portal Server
-指向本项目 50100，并在 NAS 上配置 Portal Web 登录页 URL；RADIUS Access-Request 仍由 NAS 发到本项目 1812。
+指向本项目 50100，并在 NAS 上配置 Portal Web 登录页 URL 指向本项目 `/portal`；RADIUS Access-Request 仍由 NAS 发到本项目 1812。
 详见 `docs/portal-v2-integration.md`。
 
-### 10.2 已实现（`internal/portal`）
+### 10.2 已实现
 
-- 华为/CMCC Portal V2：32 字节头、MD5 验证字、CHAP `MD5(ReqID低8位‖密码‖Challenge)` 与 PAP；
-  Challenge / Auth / Logout / Info / 心跳、SerialNo 会话状态机、ACK 匹配、重传、NTF_LOGOUT。
-- `auth_ticket`：HMAC-SHA256 签名、2 分钟 TTL、绑定用户名/IP/MAC/Challenge、一次性消费、防重放。
-- HTTP bridge：`/api/v1/portal/challenge|auth|logout|session`，供外部登录页调用；`RequireTicket=true`。
-- **内置登录页与 302（第四批 `internal/captive`）——边界外**：Portal Web 登录页 URL 由 **NAS 配置**
-  （澄清 6），本项目 Portal 模块只做 UDP 协议侧、**不托管登录页、不做用户引流**。该参考实现
-  默认关闭且不纳入商业化交付面，本轮不删代码、不接线。
+- **协议侧（`internal/portal`）**：华为/CMCC Portal V2 32 字节头、MD5 验证字、CHAP
+  `MD5(ReqID低8位‖密码‖Challenge)` 与 PAP；Challenge / Auth / Logout / Info / 心跳、SerialNo 会话状态机、
+  ACK 匹配、重传、NTF_LOGOUT。`auth_ticket` HMAC-SHA256 签名、2 分钟 TTL、绑定用户名/IP/MAC/Challenge、一次性消费。
+  管理桥 `/api/v1/portal/challenge|auth|logout|session` 保留给小程序，`RequireTicket=true`。
+- **托管登录页（`web/portal`，`/portal`）**：账号密码输入、CHAP/PAP 选择、NAS 重定向参数展示、
+  最终认证结果、登录成功后自助服务入口；页面静态资源嵌入 Go 二进制，随管理面 1816/1817 提供。
+- **绑定与安全（`internal/portalweb`）**：`binding_token` 把 TCP 源终端 IP 与 NAS 地址签名绑定 10 分钟，
+  `ParseRedirect` 兼容 `wlanuserip/wlanacip/usermac/ssid/url` 等厂商别名并只接受站内相对回跳；
+  `auth_ticket` 防重放；自助服务令牌 HMAC 签名、域分离、默认 12 小时、可撤销；公开端点固定窗口限流。
+- **自助服务 API（`/api/v1/portal/web/*`，免管理 JWT 但受上述令牌保护）**：`bootstrap`、`login`、
+  `session`、`logout`、`account`、`usage`、`plans`、`orders`、`card`、`password`。所有查询只按令牌中的用户名取数，
+  下单金额取 `billing_plan.price_fen`，支付渠道取 `payment.default_channel`，操作写入 `sys_opr_log`。
+- **内置 Captive 表单（`internal/captive`）仍为边界外参考实现**：默认关闭、默认路径 `/captive/login`，
+  托管登录页不依赖它；`captive` 中间件显式放行 `/portal`，避免与 NAS 推送的 URL 冲突。
 
 ### 10.3 待验证 / 未实现
 
 - V3（48 字节头 / SHA256）、H3C 私有方言、MAC-Trigger Type 48/52 业务闭环。
 - 真实设备互通与抓包复核（Portal 逐字节格式无厂商公开权威全文；重点复核 NAS 侧 2000 端口方向）。
-- Portal 会话状态仅在进程内存，多实例需 sticky 路由。
-- **用户引流与登录页托管由 NAS 承担**（DHCP/DNS/DHCPv6 + Captive 302 + NAS 上配置 Portal Web URL），
-  本项目不提供这些 Server；见第 11.1 节。
+- Portal 协议会话状态与自助令牌撤销表仅在进程内存，多实例需 sticky 路由或共享缓存。
+- NAT / 反向代理场景需显式开启 `portal.trust_client_ip_hint=true` 才以重定向参数中的终端 IP 为准。
+- RADIUS 用户密码仍是明文兼容字段；密码哈希化需同步改造 RADIUS 认证管线。
+- **用户引流仍是 NAS 职责**（DHCP/DNS/DHCPv6 + Captive 302 + NAS 上配置 Portal Web URL），
+  本项目只托管页面、不做引流；见第 11.1 节。
 
 ---
 
@@ -494,8 +510,8 @@ ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / 心跳；REQ_CHALLENGE / REQ_AUTH / REQ_
 - NAS 通过 DHCPv4 / DHCPv6 给用户分配地址，并下发 Option 160 / 243（Portal Web URL）、
   Option 82（电路/远端 ID）、Option 103（DHCPv6 Portal URL）；
 - NAS 做未认证用户的 DNS 重定向与 Captive 302，把浏览器带到登录页；
-- **Portal Web 登录页 URL 在 NAS 上配置**（指向外部 Portal Web / 独立 Portal 产品）；
-- 本项目只接收 NAS 发来的 RADIUS（1812/1813）与 Portal V2 协议报文（50100 ↔ NAS 2000），不参与引流。
+- **Portal Web 登录页 URL 在 NAS 上配置**（指向本项目 `/portal`，页面由本项目托管）；
+- 本项目接收 NAS 发来的 RADIUS（1812/1813）与 Portal V2 协议报文（50100 ↔ NAS 2000），并托管 `/portal` 页面，但不参与引流。
 
 | 模块（仓库内） | 依据 | 归属 | 状态 |
 |---|---|---|---|
@@ -670,7 +686,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 真实设备 / 商户 / 运营商 AAA 联调与正式测评仍未完成。
 ---
 
-## 18. 当前状态矩阵（2026-12-02，基准 01b4795）
+## 18. 当前状态矩阵（2026-12-03，基准 8b62c7b）
 
 | 功能域 | 状态 | 已有实现 | 缺失 / 待验证 |
 |---|---|---|---|
@@ -680,7 +696,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS/PWD | SIM/AKA/FAST/TEAP/OTP 需外部 AuC/OTP 服务，保持边界外；真实客户端互通 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎与正常路径接线（D3）；账期结算、发票、CSV 导出、信用控制与欠费自动停机 | 账单侧金额核对、并发压测、真实商户回调 |
 | CoA / Disconnect | 已实现，待验收 | RFC 5176、任务持久化、固定 ID 重投、DAS 双来源隔离与属性白名单；上游下线 DM/Stop（D4）；欠费停机 durable outbox；`unknown` 终局语义、租约 fencing、重启重投（托管密钥解析）、审计查询/CSV/JSON 导出 | 多实例并发与真实设备联调；给上游的 Accounting-Stop 未纳入 durable outbox |
-| Portal V2 | 部分实现 | UDP 协议侧、50100 监听 / NAS 2000 发送方向、auth_ticket、HTTP bridge | V3/H3C、MAC-Trigger、NAS Portal Client 需厂商抓包，保持边界外；多实例状态 |
+| Portal V2 + 用户 Portal Web | 已实现，待设备联调 | UDP 协议侧（50100 ↔ NAS 2000）、auth_ticket、管理桥；托管 `/portal` 登录页与自助服务；binding_token 绑定终端 IP/NAS、签名会话令牌、限流；自助查询/下单/充值/改密 API；NAS 只配置页面 URL | V3/H3C、MAC-Trigger、NAS Portal Client 需厂商抓包，保持边界外；多实例 sticky、真实设备互通与 NAT 场景需客户验收 |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅协议参考实现，默认关闭 | 不纳入商业化交付面 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 全接入类型统一账号转换转发、出站仅 PAP（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、运营商固定 IP 模板、跨重启上游 Stop 重投 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
@@ -689,7 +705,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 | Secret 生命周期 | 已接线，待部署验证 | 五类 Secret、`secret://TYPE/ref`、AES-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM、主密钥注入/备份/吊销流程 |
 | 运维商业化（新增） | 已实现，待部署验收 | `/live`、`/health`（DB Ping）、`/ready`、`/metrics`；`sys_config_release` draft/publish/rollback 事务化 + 校验；License 离线签名验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed；Webhook 出站（HMAC-SHA256 + 投递账本 + 指数退避重试 + 支付事件源）；`sys_schema_migration` 版本记录 + 默认租户回填 | License 密钥注入与轮换、Webhook 接收端联调、多租户数据面强制 scope 接入、安装升级回滚演练 |
 | 租户隔离 | 部分实现 | `sys_tenant`、`radius_user`/`radius_online` 的 `tenant_id` 字段、`TenantScope` helper、租户管理 API | 数据面全部查询点强制 scope 尚未接入；跨租户唯一键语义待评估 |
-| 前端 / 小程序 | 已实现，待设备联调 | react-admin 31 个资源页，商业化写操作全部有确认式 UI（账期/发票/信用/退款/对账/发布回滚/License/Webhook/租户/CoA/凭证）；Secret/日志/迁移/计费目录/开放API凭证页面；侧边栏五组全覆盖；通用 `ActionButton` 参数表单 + 确认 + 通知 + 刷新；小程序登录 | 二开页面设备联调；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
+| 前端 / 小程序 / 用户 Portal | 已实现，待设备联调 | react-admin 31 个资源页，商业化写操作全部有确认式 UI；Secret/日志/迁移/计费目录/开放API凭证页面；侧边栏五组全覆盖；通用 `ActionButton`；小程序登录；独立托管用户 Portal 页面（登录 + 自助服务四标签页） | 二开页面与用户 Portal 设备联调；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
 | 等保材料 | 文档模板 + 证据框架 | `docs/compliance/README.md` 模板 + `EVIDENCE-FRAMEWORK.md` 可填写取证工作表（初始均 `未取证`） | 正式测评报告、制度落地证据、取证工件填写 |
 ---
 
@@ -698,7 +714,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 任何能力只有在**代码、数据库、权限、安全、审计、文档与必要验证**均有证据后才能标记"完成"。
 静态源码、接口契约、数据库表、监听端口或设计文档都不能单独证明业务闭环或生产就绪。
 
-**当前验证状态（2026-12-02，基准 01b4795）**：
+**当前验证状态（2026-12-03，基准 8b62c7b）**：
 
 1. 按用户要求 **未执行测试、压力测试、真实设备联调**；仅做静态校验并全部通过：
    `go build ./...`、`npm run type-check`、`npm run build`（13651 模块，仅 chunk 体积告警）。
@@ -707,21 +723,20 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
    属于该分支已合并工作，其证据随 46 个提交一并进入 develop，但针对本轮新增代码
    尚未重新做全量测试；不得把历史通过记录直接套用到新代码。
 3. 新增单测覆盖点（待后续测试轮执行）：配置发布/回滚事务一致性、License 篡改/过期/撤销 fail-closed、
-   Webhook HMAC 签名与重试退避、租户 scope 隔离、UNKNOWN 终局与租约 CAS。
+   Webhook HMAC 签名与重试退避、租户 scope 隔离、UNKNOWN 终局与租约 CAS、
+   Portal 绑定/会话令牌的签名、过期、撤销与终端 IP 绑定。
 4. **未验收边界**：真实 NAS / 运营商 AAA / 支付商户互通、支付金额核对、压力测试、
    生产数据库迁移演练、外部 KMS/HSM、多实例并发、License 部署、Webhook 接收端、
-   安装升级回滚演练、正式等保测评。按第 1.3 节不得写成"生产就绪"。
-5. 本轮前端补齐经静态核对：31 个 Resource 与侧边栏五组菜单一一对应；商业化写端点均有确认式
-   操作入口；`ActionButton` 对 `,string` 金额/ID 以字符串提交、对 bool 字段以 JSON 布尔提交，
-   与后端入参契约一致。该核对为源码级，未做浏览器交互测试。
-6. 7 条业务冻结语义继续有效；EAP-SIM/AKA/FAST/TEAP 与 MAC-Trigger 按证据门槛保持边界外。
-7. 本轮新增客户部署与操作手册 `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md`（部署、配置、
-   开通、日常操作、开放 API / Webhook、备份升级、排障与边界口径），并修正两处交付契约：
-   ① Secret 管理页类型下拉从 `NAS`/`UPSTREAM` 等无效值改为 `secretvault` 接受的
-   `NAS_RADIUS`/`RADIUS_UPSTREAM`/`PORTAL_NAS`/`PORTAL_MAC_TRIGGER`/`WEB_JWT`/`OPEN_API`；
-   ② 支付回调 `/api/v1/billing/payments/notify` 加入免 JWT 前缀，因为商户无法携带管理 JWT，
-   渠道签名与金额校验仍 fail-closed。仅重跑 `go build ./...` 与 `npm run type-check` 静态校验，
-   未执行测试或商户回调联调。
+   安装升级回滚演练、正式等保测评、Portal 登录页与真实设备的 50100↔2000 抓包复核。
+5. 管理前端 31 个 Resource 与侧边栏五组菜单一一对应；商业化写端点均有确认式操作入口；
+   `ActionButton` 对 `,string` 金额/ID 以字符串提交、对 bool 字段以 JSON 布尔提交。该核对为源码级，未做浏览器交互测试。
+6. 7 条业务冻结语义继续有效；EAP-SIM/AKA/FAST/TEAP、Portal V3/H3C/MAC-Trigger 与 Captive/ DHCP/ DNS 引流按证据门槛或 NAS 职责保持边界外。
+7. 客户手册 `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md` 已同步新增 `/portal` 部署与自检章节；
+   Secret 类型下拉与支付回调免 JWT 两处交付契约修复继续有效。
+8. 用户 Portal Web 已做源码级核对：NAS 只配置页面 URL；登录调用 `/api/v1/portal/web/bootstrap|login`，
+   经 `auth_ticket` + Portal V2 与 NAS 交互，最终成功或失败取自 ACK_AUTH；自助端点全部从签名令牌读取用户名，
+   不信任请求体中的账号；支付下单金额取套餐价格、渠道取配置默认值；`/portal` 与 captive 参考实现路径隔离。
+   未做浏览器交互、真实 NAS 或商户联调。
 ---
 
 
@@ -730,6 +745,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
+| 2026-12-03 | `8b62c7b`（托管用户 Portal Web 登录页与自助服务） | **商业化用户 Portal 落地**：新增独立托管页面 `web/portal/index.html`（`/portal`），由 NAS 配置登录页 URL 并推送浏览器，本系统负责页面与 Portal V2 交互；新增 `internal/portalweb`（绑定令牌、自助会话令牌、重定向参数别名解析、限流）与 `internal/adminapi/portal_web.go` 10 个公开端点（`bootstrap/login/session/logout/account/usage/plans/orders/card/password`），JWT 白名单仅放 `/api/v1/portal/web`，所有端点由签名令牌保护；登录经 Challenge → Auth 把账号密码封装为 Portal V2 报文发往 NAS UDP 2000，最终成功/失败取自 NAS ACK_AUTH；成功后签发自助令牌，用户仅能查看令牌绑定账号的状态、账单、套餐、充值卡与改密；下单金额取套餐价格、渠道取配置默认值；`portal.web_session_hours` 与 `portal.trust_client_ip_hint` 进入配置/环境变量；captive 参考实现默认路径改为 `/captive/login` 并显式放行 `/portal`。**边界更新**：原“本项目不托管登录页”口径废止，DHCP/DNS/DHCPv6/Captive 引流与 V3/H3C/MAC-Trigger 仍保持边界外。**仅做 `go build ./...` / `npm run type-check` / `npm run build` 静态校验，未执行测试、浏览器交互或真实设备联调。** |
 | 2026-12-02 | `01b4795`（客户部署与操作手册 + 交付契约修复） | **新增客户交付文档并修正两处会导致客户操作失败的问题**：① 新增 `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md`，覆盖产品边界、端口/环境规划、源码与容器构建、配置基线、首次初始化、探针自检、业务开通顺序、31 个 Resource 的日常操作、开放 API 签名规范、Webhook 验签、备份升级回滚、安全加固、已知边界与故障排查；② `web/src/resources/commercialOps.tsx` 的 Secret 类型下拉改为后端 `secretvault` 实际接受的六类（`NAS_RADIUS`/`RADIUS_UPSTREAM`/`PORTAL_NAS`/`PORTAL_MAC_TRIGGER`/`WEB_JWT`/`OPEN_API`），原 `NAS`/`UPSTREAM`/`RADSEC`/`PORTAL`/`WEBHOOK` 会被 `Reference()` 拒绝；③ `internal/webserver/server.go` 将 `/api/v1/billing/payments/notify` 加入 `JwtSkipPrefix`——商户回调依赖渠道 HMAC/RSA2 验签、无法携带管理 JWT，签名与金额校验保持 fail-closed。**仅做 `go build ./...` / `npm run type-check` 静态校验，未执行测试、商户回调联调或部署演练。** |
 | 2026-12-02 | `bcdb5ca`（商业化前后端闭合） | **商业化 AAA 系统前后端完成闭合**：新增通用 `ActionButton`（参数表单 + 确认弹窗 + API 调用 + 通知 + 刷新），把后端约 24 个商业化写端点全部接入前端——① 财务：账期生成/结算/CSV 导出、发票开具/作废、信用控制执行/信用策略、退款（Idempotency-Key）、会话/NAS重启/死信三类对账、会话审计导出；② 运维：配置发布/回滚/快照、License 安装/吊销、Webhook CRUD/重试/探针、租户增删改、CoA 任务重试；③ 新建 5 个此前完全缺失的资源页：Secret 生命周期（含审计抽屉）、操作日志、迁移状态（自定义对象端点）、计费目录（套餐/订阅/计费项）、开放 API 凭证；④ 侧边栏 `CustomMenu` 按 RADIUS/网络/计费/运营/系统五组重写，31 个 Resource 全部可达，双语 i18n 键补齐；⑤ 开放 API 凭证可管理化：新增 `sys_openapi_credential`（44 张表）+ `OPEN_API` 密钥类，AppSecret 存 `credential_secret` 托管密钥库，`openAPIAuth` 改为环境变量/DB 双源解析，管理 CRUD + 轮换 + 状态变更。**安全决策**：不实现 `/api/v1/open/sign`（该前缀跳过 JWT，无鉴权实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实 Portal 流程走已有 auth_ticket）。**本轮未执行测试，仅 `go build ./...` / `npm run type-check` / `npm run build` 静态校验通过；设备/商户/运营商联调、压力测试、生产迁移演练、正式等保测评仍未验收。** |
 | 2026-12-02 | `23502c2`（develop 唯一开发分支基线） | **分支迁移 + 商业化运维能力补齐**：`dev-freeradius-compare` 的 46 个提交（D1–D6/D9、账务商业化、CoA 租约/审计）全量快进合并至 `develop`，其后开发只在 develop。新增 6 张表（`sys_tenant` / `sys_config_release` / `sys_license` / `sys_webhook_subscription` / `sys_webhook_delivery` / `sys_schema_migration`）；① 配置发布/回滚（`sys_config_release` draft→publish→rollback，事务化 + schema 校验 + ReloadAll）；② License 离线 HMAC-SHA256 验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed + API（元数据只读）；③ Webhook 出站（`internal/webhook`：HMAC 签名、投递账本、指数退避重试，支付结算成功为首个事件源）；④ 运维诊断（`/live` `/health` DB Ping `/ready` `/metrics` Prometheus 文本）；⑤ `sys_schema_migration` 版本记录 + 默认租户回填 + `TenantScope` helper + `radius_user`/`radius_online` 的 `tenant_id` 字段；⑥ 等保证据框架 `docs/compliance/EVIDENCE-FRAMEWORK.md`（初始 `未取证`）；⑦ 前端运维/租户/License/Webhook 只读资源页；测试夹具改为 `domain.Tables` 消除漂移。**本轮按用户要求未执行测试/联调，仅 `go build ./...` 与 `npm run type-check` 通过；多租户数据面强制 scope、HA/灾备、安装升级回滚、真实设备/商户联调仍未验收；EAP-SIM/AKA 与 MAC-Trigger 按证据门槛保持边界外。** |
