@@ -49,13 +49,14 @@ func TestPortalNASCRUD(t *testing.T) {
 	appCtx := setupTestApp(t, db)
 
 	c, rec := portalCtx(t, db, appCtx, http.MethodPost, "/api/v1/portal-nases",
-		`{"name":"AC-1","addr":"10.0.0.1","port":2000,"secret":"portal-secret"}`)
+		`{"name":"AC-1","addr":"10.0.0.1","port":2000}`)
 	require.NoError(t, CreatePortalNAS(c))
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var created domain.PortalNas
 	decodePortalData(t, rec, &created)
 	assert.Equal(t, "enabled", created.Status)
 	assert.Equal(t, 2000, created.Port)
+	assert.Empty(t, created.Secret, "Portal NAS records must not expose or require a packet secret")
 
 	id := strconv.FormatInt(created.ID, 10)
 	c, rec = portalCtx(t, db, appCtx, http.MethodGet, "/api/v1/portal-nases/"+id, "", id)
