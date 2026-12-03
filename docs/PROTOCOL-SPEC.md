@@ -474,7 +474,7 @@ ToughRADIUS 现状：
 >
 > **不要与 5.1 节的 Portal V2 Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO` 混淆**：
 > 两者 Type 编号都出现 48/49，但本协议是 16 字节头 + Profile 扩展的私有协议，
-> 本项目普通 Portal Challenge/Auth 实现的是 32 字节头格式；Type 48/49 MAC 绑定查询按当前用户抓包采用独立 18 字节 Version=1 头。编号相同不构成任何兼容性证据。
+> 本项目普通 Portal Challenge/Auth 实现的是 32 字节头格式；Type 48/49 MAC 绑定查询按当前用户抓包采用独立 20 字节 Version=1 头。编号相同不构成任何兼容性证据。
 
 - 定位：NAS 发往 MAC 绑定/认证服务的私有 UDP 协议，**不是 RADIUS Access，也不是 Portal Client UDP 2000**。
   NAS 维护 MAC-trigger 条目，流量达到免认证阈值后查询 MAC 与 Portal 账号绑定，命中时由 NAS 发起传统 Portal 认证。
