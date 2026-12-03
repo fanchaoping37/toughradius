@@ -64,7 +64,7 @@ RADIUS 认证/计费服务器指向本项目 1812 / 1813。
 - 本次 Type 48 的 TLV 数值已确认：`0x0b` / 长度 8 为六字节二进制终端 MAC；`0x0a` / 长度 6 为四字节二进制 BAS-IP；`0x30` / 长度 12 为 NAS-ID 字符串。示例 MAC 为 `7C:67:A2:C2:8C:AB`，BAS-IP 为 `172.10.3.25`，NAS-ID 为 `SX-QZY-bas`。
 - Portal → NAS UDP 2000：`ACK_MACBINDING_INFO`（Type **49 / 0x31**）。**ErrCode=0 表示查询成功；ErrCode=1 表示查询失败或没有有效绑定。无论命中与否都必须返回 Type 49**，不能用“不回复”表示未绑定。
 - MAC 查询只读取 RADIUS 用户数据中的 MAC 绑定字段 `radius_user.mac_addr`，并要求 `bind_mac > 0`，与 RADIUS MAC/VLAN 绑定策略共用同一份权威数据；不以独立 `portal_mac_binding` 表作为认证依据。Portal 查询与 RADIUS MacBindChecker 共用 MAC 规范化。
-- Portal MAC 绑定查询命中后返回的是 **RADIUS 用户真实账号 `RadiusUser.Username`**，不是 MAC。该账号用于 Portal Web 登录账号识别/代理认证流程；用户仍按 Web Portal 认证流程提交密码，再由 Portal 发 Challenge/Auth 给 NAS。
+- MAC 绑定查询在服务端内部解析 **RADIUS 用户真实账号 `RadiusUser.Username`**，供 Portal Web bootstrap 写入签名 `binding_token`、预填锁定用户名；用户仍须提交密码，再由 Portal 发 Challenge/Auth 给 NAS。Type 49 线上响应目前只回显失败响应抓包已确认的 MAC/BAS-IP/NAS-ID 上下文 TLV 与 ErrCode；成功响应是否包含用户名 TLV 尚未确认，不能把内部查询结果等同于已确认的线上属性。
 - RADIUS 普通账号认证的 `User-Name` 是用户账号；RADIUS MAC 认证则使用小写 MAC 作为 `User-Name`，并携带 `Calling-Station-Id`。MAC 认证检测和绑定比较统一规范化 User-Name 与 Calling-Station-Id，不能将普通账号认证与 MAC 认证混为一类。
 - **Type 48 命中后 Portal 不因该查询主动发送 `REQ_CHALLENGE / REQ_AUTH`**。Type 48/49 查询与 Web Portal 登录是不同交换；Web Portal 用户登录仍走独立 Challenge → Auth，NAS 后续向 ToughRADIUS UDP 1812 发起 RADIUS Access-Request。
 - `portal_mac_binding` 仍可作为 Portal Web 成功登录后的终端登记/管理记录，但不参与 Type 48 权威查询。旧的专用 MAC 密码配置不再用于该流程。
