@@ -168,3 +168,40 @@ func TestMacBindChecker_Check_InvalidVendorRequest(t *testing.T) {
 	err := checker.Check(ctx, authCtx)
 	require.NoError(t, err)
 }
+
+func TestMacBindChecker_ValidatesMACUsernameAgainstCallingStationID(t *testing.T) {
+	checker := &MacBindChecker{}
+	tests := []struct {
+		name       string
+		callingMAC string
+		wantError  bool
+	}{
+		{name: "lowercase compact username matches calling station", callingMAC: "7C-67-A2-C2-8C-AB"},
+		{name: "mismatched calling station", callingMAC: "7C-67-A2-C2-8C-AC", wantError: true},
+		{name: "missing calling station", callingMAC: "", wantError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			packet := radius.New(radius.CodeAccessRequest, []byte("secret"))
+			if err := rfc2865.UserName_SetString(packet, "7c67a2c28cab"); err != nil {
+				t.Fatal(err)
+			}
+			authCtx := &auth.AuthContext{
+				Request: packet.Request(nil),
+				User: &domain.RadiusUser{
+					Username: "7c67a2c28cab",
+					BindMac:  0,
+				},
+				VendorRequest: &vendorparsers.VendorRequest{MacAddr: tt.callingMAC},
+				IsMacAuth: true,
+			}
+			err := checker.Check(context.Background(), authCtx)
+			if tt.wantError && err == nil {
+				t.Fatal("expected MAC identity mismatch to be rejected")
+			}
+			if !tt.wantError && err != nil {
+				t.Fatalf("valid MAC identity rejected: %v", err)
+			}
+		})
+	}
+}
