@@ -23,6 +23,7 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 		ID:        common.UUIDint64(),
 		Username:  username,
 		MacAddr:   "22-AF-F7-A0-47-AE",
+		BindMac:   1,
 		Status:    common.ENABLED,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
