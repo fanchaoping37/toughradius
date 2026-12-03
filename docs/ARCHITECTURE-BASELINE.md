@@ -497,7 +497,7 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
 
 ### 10.2 Portal V2 协议源码已修正（未测试，待设备验收）
 
-- **协议侧（`internal/portal`）**：Portal V2 Challenge/Auth/Logout 等消息的协议固定头为 16 字节（Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum），TLV 从偏移 16 开始；不包含独立 MD5 Authenticator 字段，也不执行 RADIUS Response Authenticator / Message-Authenticator 校验。CHAP 的 MD5 仅用于 `ChapPassWord` 属性，不是 Portal 报文签名。Type 48/49 MAC 绑定查询同为 16 字节 Version=1 固定头，无 `00 00` 前缀；**当前源码已统一使用 16 字节固定头与偏移 16 的 TLV；旧 20/32 字节头、Portal 整包 MD5 编码/校验均已删除**；NAS 通过登记源地址 / trusted-NAS allow-list 约束，ACK 按精确 NAS 源 endpoint + SerialNo + 预期响应 Type 关联；本轮未运行测试，真实设备互通仍待验收；CHAP
+- **协议侧（`internal/portal`）**：Portal V2 Challenge/Auth/Logout 等消息的协议固定头为 16 字节（Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum），TLV 从偏移 16 开始；不包含独立 MD5 Authenticator 字段，也不执行 RADIUS Response Authenticator / Message-Authenticator 校验。CHAP 的 MD5 仅用于 `ChapPassWord` 属性，不是 Portal 报文签名。Type 48/49 MAC 绑定查询同为 16 字节 Version=1 固定头，无 `00 00` 前缀；**当前源码已统一使用 16 字节固定头与偏移 16 的 TLV；旧 20/32 字节头、Portal 整包 MD5 编码/校验均已删除**；NAS 通过登记源地址 / trusted-NAS allow-list 约束，ACK 按精确 NAS 源 endpoint + UserIP + SerialNo + 预期响应 Type 关联；本轮未运行测试，真实设备互通仍待验收；CHAP
   `MD5(ReqID低8位‖密码‖Challenge)` 与 PAP；Challenge / Auth / Logout / Info / 心跳、
   **REQ_MACBINDING_INFO 0x30 / ACK_MACBINDING_INFO 0x31（type 48/49）**、SerialNo 会话状态机、ACK 匹配、重传、
   NTF_LOGOUT。`auth_ticket` HMAC-SHA256 签名、2 分钟 TTL、绑定用户名/IP/MAC/Challenge、一次性消费。
