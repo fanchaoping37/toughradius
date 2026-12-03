@@ -3,6 +3,7 @@ package portal
 import (
 	"bytes"
 	"crypto/md5" //nolint:gosec // test computes the protocol-mandated MD5
+	"encoding/hex"
 	"net"
 	"testing"
 )
