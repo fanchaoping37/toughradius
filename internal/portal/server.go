@@ -39,16 +39,12 @@ type MacQuery struct {
 	ReqID    uint16
 }
 
-// MacQueryResult is resolved by the application layer. Matched=false makes
-// the NAS redirect the user to the ordinary hosted login page. Username and
-// Password are used only for the optional no-perception auto authentication;
-// they must be a dedicated MAC-first credential configured on the RADIUS
-// side, never a subscriber's plaintext password.
+// MacQueryResult is resolved by the application layer against the RADIUS
+// user's MAC binding data. Matched controls the Type 49 ErrCode; Username is
+// returned as binding information when a unique enabled user is found.
 type MacQueryResult struct {
 	Matched  bool
 	Username string
-	Password string
-	AuthMode string // "chap" (default) or "pap"
 }
 
 // ServerConfig controls the Portal UDP server.
@@ -61,10 +57,10 @@ type ServerConfig struct {
 	SessionTTL  time.Duration                    // session lifetime (default 10m)
 	SecretFor   func(host string) (string, bool) // resolves shared secret by NAS host
 	OnNtfLogout func(userIP, username string)    // called on NAS-initiated forced logout
-	// OnMacQuery resolves a MAC_QUERY (type 48). A nil resolver always
-	// answers "not bound"; the NAS then falls back to the hosted login page.
-	// This keeps MAC-first authentication opt-in and avoids pretending that
-	// device interoperability has been verified.
+	// OnMacQuery resolves a MAC_QUERY (type 48) against the RADIUS user's
+	// configured MAC binding. A nil resolver answers with Type 49 ErrCode=1.
+	// The handler only reports the lookup result; the NAS decides whether to
+	// initiate a separate RADIUS authentication exchange.
 	OnMacQuery func(MacQuery) MacQueryResult
 }
 
@@ -353,72 +349,48 @@ func (s *Server) handleNtfLogout(packet *Packet, secret []byte, remote net.Addr)
 	s.ackNotification(TypeAckNtfLogout, packet, secret, remote)
 }
 
-// handleMacQuery answers a MAC_QUERY (type 0x30 / 48) on the same 50100
-// socket. The reply is ACK_MAC_QUERY (type 0x31 / 49), encoded as a Portal V2
-// response whose authenticator is derived from the request authenticator.
-// When the resolver reports a live MAC binding with a dedicated credential,
-// an ordinary Challenge → Auth exchange is started with no browser
-// interaction; the NAS still performs RADIUS itself.
+// handleMacQuery answers a Type 48 MAC binding lookup with Type 49.
+// This exchange only reports whether a matching RADIUS user binding exists;
+// it never starts Challenge/Auth. The NAS owns any subsequent RADIUS request.
 func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, host string) {
-	_, nasAddr, err := nasHostPort(&NAS{Addr: host}, s.cfg.NASPort)
+	nasAddr, _, err := nasHostPort(&NAS{Addr: host}, s.cfg.NASPort)
 	if err != nil {
-		zap.L().Warn("portal MAC_QUERY from unresolvable NAS dropped", zap.String("remote", host))
+		zap.L().Warn("portal MAC binding query from unresolvable NAS dropped", zap.String("remote", host))
 		return
 	}
-	userIP := packet.UserIP.To4()
-	q := MacQuery{
+	query := MacQuery{
 		NASAddr:  nasAddr,
-		UserIP:   userIP.String(),
+		UserIP:   packet.UserIP.To4().String(),
 		MAC:      packet.MacAddress(),
 		SerialNo: packet.SerialNo,
 		ReqID:    packet.ReqID,
 	}
 	result := MacQueryResult{}
-	if s.cfg.OnMacQuery != nil {
-		result = s.cfg.OnMacQuery(q)
+	if query.MAC != "" && s.cfg.OnMacQuery != nil {
+		result = s.cfg.OnMacQuery(query)
 	}
 
-	resp := NewPacket(TypeAckMacQuery, 0, packet.SerialNo, packet.ReqID, packet.UserIP, ErrSuccess)
+	errCode := ErrReject
+	if result.Matched && result.Username != "" {
+		errCode = ErrSuccess
+	} else {
+		result = MacQueryResult{}
+	}
+	resp := NewPacket(TypeAckMacQuery, packet.AuthType, packet.SerialNo, packet.ReqID, packet.UserIP, errCode)
 	if result.Matched {
-		// ErrCode is meaningless for 0x30/0x31 per Huawei Portal V2; the
-		// presence of UserName / UserMac attributes signals a live binding.
 		_ = resp.AddStringAttr(AttrUserName, result.Username)
-		if q.MAC != "" {
-			_ = resp.AddStringAttr(AttrUserMac, q.MAC)
-		}
+		_ = resp.AddStringAttr(AttrUserMac, query.MAC)
 	}
 	wire, err := resp.EncodeResponse(secret, packet.Authenticator)
 	if err != nil {
-		zap.L().Error("portal ACK_MAC_QUERY encode failed", zap.Error(err))
+		zap.L().Error("portal ACK_MACBINDING_INFO encode failed", zap.Error(err))
 		return
 	}
 	if s.conn != nil {
 		if _, err := s.conn.WriteTo(wire, remote); err != nil {
-			zap.L().Error("portal ACK_MAC_QUERY write failed", zap.Error(err))
+			zap.L().Error("portal ACK_MACBINDING_INFO write failed", zap.Error(err))
 		}
 	}
-
-	if !result.Matched || result.Username == "" || result.Password == "" {
-		return
-	}
-	nas := &NAS{Addr: nasAddr}
-	pap := result.AuthMode == "pap"
-	go func() {
-		if _, err := s.Challenge(nas, result.Username, userIP); err != nil {
-			zap.S().Warnw("portal MAC-first challenge failed",
-				"namespace", "portal", "mac", q.MAC, "error", err)
-			return
-		}
-		code, info, err := s.Authenticate(nas, userIP, result.Username, result.Password, pap)
-		if err != nil {
-			zap.S().Warnw("portal MAC-first auth failed",
-				"namespace", "portal", "mac", q.MAC, "error", err)
-			return
-		}
-		zap.S().Infow("portal MAC-first auth result",
-			"namespace", "portal", "mac", q.MAC, "user_ip", q.UserIP,
-			"err_code", code, "nas_info", info)
-	}()
 }
 
 func (s *Server) ackNotification(typ MessageType, request *Packet, secret []byte, remote net.Addr) {
