@@ -275,3 +275,85 @@ func TestRequestTimeout(t *testing.T) {
 		t.Errorf("expected ErrRequestTimeout, got %v", err)
 	}
 }
+
+
+func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
+	tests := []struct {
+		name     string
+		resolver func(MacQuery) MacQueryResult
+		wantCode byte
+		wantUser string
+	}{
+		{
+			name: "binding found",
+			resolver: func(q MacQuery) MacQueryResult {
+				if q.MAC != "22:F9:24:87:E3:D8" {
+					t.Errorf("resolver MAC = %q", q.MAC)
+				}
+				return MacQueryResult{Matched: true, Username: "22aff7a047ae"}
+			},
+			wantCode: ErrSuccess,
+			wantUser: "22aff7a047ae",
+		},
+		{
+			name: "binding not found",
+			resolver: func(MacQuery) MacQueryResult { return MacQueryResult{} },
+			wantCode: ErrReject,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := NewServer(ServerConfig{
+				BindHost: "127.0.0.1",
+				SecretFor: func(host string) (string, bool) {
+					return testNASSecret, host == "127.0.0.1"
+				},
+				OnMacQuery: tt.resolver,
+			})
+			s.conn = serverConn
+			t.Cleanup(func() { _ = s.Close() })
+			go func() { _ = s.serve(serverConn) }()
+
+			client, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_ = client.SetReadDeadline(time.Now().Add(time.Second))
+
+			request := NewPacket(TypeReqMacBindingInfo, AuthChap, 0x7eb9, 0, net.ParseIP("10.220.1.21"), 0)
+			if err := request.AddStringAttr(AttrUserMac, "22:f9:24:87:e3:d8"); err != nil {
+				t.Fatal(err)
+			}
+			wire, err := request.EncodeRequest([]byte(testNASSecret))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.WriteTo(wire, serverConn.LocalAddr()); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, MaxPacketLen+1)
+			n, _, err := client.ReadFrom(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply, err := Parse(buf[:n])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reply.Type != TypeAckMacBindingInfo || reply.ErrCode != tt.wantCode {
+				t.Fatalf("reply type/code = %s/%d, want ACK_MACBINDING_INFO/%d", reply.Type, reply.ErrCode, tt.wantCode)
+			}
+			if !reply.Verify([]byte(testNASSecret), &request.Authenticator) {
+				t.Fatal("Type 49 response authenticator did not verify against Type 48 request")
+			}
+			if got := reply.GetStringAttr(AttrUserName); got != tt.wantUser {
+				t.Errorf("reply username = %q, want %q", got, tt.wantUser)
+			}
+		})
+	}
+}
