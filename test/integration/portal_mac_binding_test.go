@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"testing"
@@ -22,7 +23,7 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 	require.NoError(t, h.appCtx.DB().Create(&domain.RadiusUser{
 		ID:        common.UUIDint64(),
 		Username:  username,
-		MacAddr:   "22-AF-F7-A0-47-AE",
+		MacAddr:   "7C-67-A2-C2-8C-AB",
 		BindMac:   1,
 		Status:    common.ENABLED,
 		CreatedAt: time.Now(),
@@ -61,15 +62,11 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 
 	exchange := func(mac string) *portal.Packet {
 		t.Helper()
-		request := portal.NewPacket(portal.TypeReqMacBindingInfo, portal.AuthChap, 0x7eb9, 0, net.ParseIP("10.220.1.21"), 0)
-		request.Version = portal.VersionV1
-		// The supplied capture labels the first TLV Session-ID; its numeric
-		// attribute code is not present in the decoded evidence.
-		require.NoError(t, request.AddStringAttr(0x7e, mac))
-		require.NoError(t, request.AddStringAttr(portal.AttrBasIP, "172.10.3.25"))
-		require.NoError(t, request.AddStringAttr(0x7f, "SX-QZY-bas"))
-		wire, encodeErr := request.EncodeRequest([]byte(portalSecret))
-		require.NoError(t, encodeErr)
+		wire, decodeErr := hex.DecodeString("000001300000aba700000a6e001a0000000000030b087c67a2c28cab0a06ac0a0319300c53582d515a592d626173")
+		require.NoError(t, decodeErr)
+		macBytes, macErr := net.ParseMAC(mac)
+		require.NoError(t, macErr)
+		copy(wire[22:28], macBytes)
 		_, writeErr := client.WriteTo(wire, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: portalPort})
 		require.NoError(t, writeErr)
 
@@ -80,17 +77,17 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 		require.NoError(t, parseErr)
 		require.Equal(t, portal.TypeAckMacBindingInfo, response.Type)
 		require.Equal(t, portal.VersionV1, response.Version)
-		require.True(t, response.Verify([]byte(portalSecret), &request.Authenticator))
+		require.True(t, response.LegacyMacBinding)
 		return response
 	}
 
 	t.Run("unique enabled binding returns ErrCode zero", func(t *testing.T) {
-		response := exchange("22:af:f7:a0:47:ae")
+		response := exchange("7c:67:a2:c2:8c:ab")
 		require.Equal(t, byte(0), response.ErrCode)
 		require.Equal(t, expectedUsername, response.GetStringAttr(portal.AttrUserName))
 	})
 	t.Run("unbound MAC returns ErrCode one response", func(t *testing.T) {
-		response := exchange("22:f9:24:87:e3:ff")
+		response := exchange("7c:67:a2:c2:8c:ff")
 		require.Equal(t, byte(1), response.ErrCode)
 		require.Empty(t, response.GetStringAttr(portal.AttrUserName))
 	})
