@@ -2,6 +2,7 @@ package portal
 
 import (
 	"encoding/hex"
+	"net"
 	"testing"
 )
 
@@ -87,7 +88,7 @@ func TestParseCapturedPortalNotifications(t *testing.T) {
 }
 
 func TestParseNotificationRejectsMalformedCounter(t *testing.T) {
-	packet := NewPacket(TypeNtfMacUserLogout, AuthChap, 1, 0, mustIPv4("10.0.0.1"), 0)
+	packet := NewPacket(TypeNtfMacUserLogout, AuthChap, 1, 0, net.ParseIP("10.0.0.1"), 0)
 	if err := packet.AddAttr(AttrAcctInputOctets, []byte{1, 2, 3}); err != nil {
 		t.Fatal(err)
 	}
