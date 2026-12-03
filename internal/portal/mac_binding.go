@@ -24,6 +24,7 @@ func LookupRadiusUserMACBinding(db *gorm.DB, rawMAC string) (MacQueryResult, err
 	var users []domain.RadiusUser
 	err := db.
 		Where("status = ?", "enabled").
+		Where("bind_mac > ?", 0).
 		Where("UPPER(REPLACE(REPLACE(REPLACE(TRIM(mac_addr), ':', ''), '-', ''), '.', '')) = ?", compactMAC).
 		Order("id ASC").
 		Limit(2).
