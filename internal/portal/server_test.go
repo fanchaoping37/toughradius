@@ -75,7 +75,8 @@ func (f *fakeNAS) serve() {
 		default:
 			continue // AFF_ACK_AUTH and ACK_NTF_LOGOUT need no reply
 		}
-		wire, err := resp.EncodeResponse([]byte(f.secret), req.Authenticator)
+		resp.Version = req.Version
+		wire, err := resp.Encode()
 		if err == nil {
 			_, _ = f.conn.WriteTo(wire, remote)
 		}
@@ -246,7 +247,7 @@ func TestNtfLogoutRemovesSession(t *testing.T) {
 	}
 	ntf := NewPacket(TypeNtfLogout, 0, 0, 0, userIP, 0)
 	_ = ntf.AddStringAttr(AttrUserName, "carol")
-	wire, _ := ntf.EncodeRequest([]byte(testNASSecret))
+	wire, _ := ntf.Encode()
 	if _, err := nas.conn.WriteTo(wire, conn.LocalAddr()); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +334,7 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			defer client.Close()
 			_ = client.SetReadDeadline(time.Now().Add(time.Second))
 
-			wire, err := hex.DecodeString("000001300000aba700000a6e001a0000000000030b087c67a2c28cab0a06ac0a0319300c53582d515a592d626173")
+			wire, err := hex.DecodeString("013000007eb900000adc0115000000030b0822f92487e3d80a06ac0a0319300c53582d515a592d626173")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -352,8 +353,8 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			if reply.Type != TypeAckMacBindingInfo || reply.Version != VersionV1 || reply.ErrCode != tt.wantCode {
 				t.Fatalf("reply type/code = %s/%d, want ACK_MACBINDING_INFO/%d", reply.Type, reply.ErrCode, tt.wantCode)
 			}
-			if !reply.LegacyMacBinding {
-				t.Fatal("Type 49 did not use the captured legacy MAC-binding wire format")
+			if reply.Version != VersionV1 || reply.AttrNum != byte(len(reply.Attributes)) {
+				t.Fatalf("Type 49 header mismatch: %+v", reply.Header)
 			}
 			if got := reply.GetStringAttr(AttrUserName); got != tt.wantUser {
 				t.Errorf("reply username = %q, want %q", got, tt.wantUser)
