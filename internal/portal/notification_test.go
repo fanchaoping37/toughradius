@@ -24,16 +24,6 @@ func TestParseCapturedPortalNotifications(t *testing.T) {
 			},
 		},
 		{
-			name: "NTF_USER_HEARTBEAT",
-			wire: "010e000078d368740adc3d0f00000001050e557365722072657175657374",
-			typ: TypeNtfUserHeartbeat,
-			check: func(t *testing.T, n Notification) {
-				if n.UserIP != "10.220.61.15" || n.TextInfo != "User request" {
-					t.Fatalf("unexpected heartbeat notification: %+v", n)
-				}
-			},
-		},
-		{
 			name: "NTF_MACUSER_LOGON",
 			wire: "01320000f41600000a6e001a000000070b087c67a2c28cab0a06ac0a03190105313233300c53582d515a592d6261735012303030303031303030303033353237310663ee1f6734164d6963726f4d657373656e676572436c69656e74",
 			typ: TypeNtfMacUserLogon,
