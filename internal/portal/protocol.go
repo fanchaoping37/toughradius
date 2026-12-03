@@ -244,7 +244,7 @@ func Parse(data []byte) (*Packet, error) {
 	// Captured Version 1 MAC-binding packets have a two-byte zero prefix,
 	// followed by the 18-byte Portal header and TLVs at offset 20. This is
 	// distinct from the 32-byte authenticated Portal V2 header.
-	if len(data) >= 18 && data[0] == 0 && data[1] == 0 &&
+	if len(data) >= 20 && data[0] == 0 && data[1] == 0 &&
 		data[2] == VersionV1 &&
 		(MessageType(data[3]) == TypeReqMacBindingInfo || MessageType(data[3]) == TypeAckMacBindingInfo) {
 		return parseLegacyMacBinding(data)
