@@ -300,7 +300,7 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 			return
 		}
 		s.ackNotification(TypeAckStatus, packet, secret, remote)
-	case TypeMacQuery:
+	case TypeReqMacBindingInfo:
 		// MAC_QUERY is a request-style packet (authenticator computed with a
 		// zeroed field), so Verify is called with a nil requestAuth.
 		if !packet.Verify(secret, nil) {
@@ -353,7 +353,7 @@ func (s *Server) handleNtfLogout(packet *Packet, secret []byte, remote net.Addr)
 // This exchange only reports whether a matching RADIUS user binding exists;
 // it never starts Challenge/Auth. The NAS owns any subsequent RADIUS request.
 func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, host string) {
-	nasAddr, _, err := nasHostPort(&NAS{Addr: host}, s.cfg.NASPort)
+	_, nasAddr, err := nasHostPort(&NAS{Addr: host}, s.cfg.NASPort)
 	if err != nil {
 		zap.L().Warn("portal MAC binding query from unresolvable NAS dropped", zap.String("remote", host))
 		return
