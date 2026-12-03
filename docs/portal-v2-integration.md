@@ -194,16 +194,14 @@ POST /api/v1/portal-nases
   `0x04` ACK_AUTH / `0x05` REQ_LOGOUT / `0x06` ACK_LOGOUT / `0x07` AFF_ACK_AUTH /
   `0x08` NTF_LOGOUT / `0x09` REQ_INFO / `0x0a` ACK_INFO /
   **`0x30` REQ_MACBINDING_INFO（48） / `0x31` ACK_MACBINDING_INFO（49）** / `0x81` STATUS_NOTIFY。
-- MAC_QUERY 属性：`UserMac(0x0b)` 支持 6 字节二进制、`aa:bb:cc:dd:ee:ff`、
-  `aabbccddeeff`、Cisco `aabb.ccdd.eeff` 四种写法，统一归一化为大写冒号形式。
+- Type 48 的 Session-ID 值为终端 MAC；当前捕获解码未提供 TLV 数值类型，解析器按抓包顺序兼容首属性，同时兼容既有 `UserMac(0x0b)`；MAC 支持二进制、冒号、短横线、紧凑与 Cisco dotted 格式，统一归一化为大写冒号形式。
 - 下线：用户主动下线走 Portal REQ_LOGOUT；NAS 强制下线发 NTF_LOGOUT（本模块回
   `0x0e` ACK_NTF_LOGOUT 并清理会话）；管理员在 ToughRADIUS 踢线走 RADIUS CoA/DM。
 
 ## 9. 已知限制与验收边界
 
 - 暂不支持 V3（48 字节头 / SHA256 验证字）、H3C iMC 私有方言、IPv6 用户属性 0xf1、USER_SYN 同步。
-- MAC 优先认证已实现「type 48 接收 + 应答 + 可选无感知 Challenge/Auth」，但
-  **RADIUS 侧 MAC 凭据策略、ACK_MAC_QUERY 逐字节语义、设备是否放行**必须真实设备抓包验证；默认关闭。
+- Type 48/49 MAC 绑定信息查询已实现：读取 `radius_user.mac_addr`，Type 49 ErrCode=0/1；不触发 Portal Challenge/Auth。**Session-ID / Bas-IP / NAS-ID TLV 数值类型、Type 49 完整属性与设备放行行为**仍需真实抓包验证；默认关闭。
 - NTF_LOGOUT / STATUS_NOTIFY 的应答当前使用请求式验证字，需随设备抓包一并复核。
 - Portal 协议会话、自助服务令牌撤销表、MAC 绑定查询并发状态在进程内存，多实例需 sticky 路由或共享缓存。
 - RADIUS 用户密码当前是明文兼容字段，修改密码后仍以明文写回；密码哈希化需要同步改造 RADIUS 认证管线。
