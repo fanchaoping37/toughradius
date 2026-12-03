@@ -376,7 +376,8 @@ func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, 
 	} else {
 		result = MacQueryResult{}
 	}
-	resp := NewPacket(TypeAckMacQuery, packet.AuthType, packet.SerialNo, packet.ReqID, packet.UserIP, errCode)
+	resp := NewPacket(TypeAckMacBindingInfo, packet.AuthType, packet.SerialNo, packet.ReqID, packet.UserIP, errCode)
+	resp.Version = packet.Version
 	if result.Matched {
 		_ = resp.AddStringAttr(AttrUserName, result.Username)
 		_ = resp.AddStringAttr(AttrUserMac, query.MAC)
