@@ -209,14 +209,8 @@ func main() {
 			log.Printf("load portal NAS devices failed: %v", err)
 		}
 		for _, nas := range portalNases {
-			secret, err := secretvault.ResolveConfigured(context.Background(), vault, nas.Secret, domain.SecretTypePortalNAS)
-			if err != nil {
-				log.Printf("resolve portal NAS %s secret failed: %v", nas.Name, err)
-				continue
-			}
 			if err := portalServer.RegisterNAS(&portal.NAS{
-				Addr:   net.JoinHostPort(nas.Addr, strconv.Itoa(nas.Port)),
-				Secret: secret,
+				Addr: net.JoinHostPort(nas.Addr, strconv.Itoa(nas.Port)),
 			}); err != nil {
 				log.Printf("register portal NAS %s failed: %v", nas.Name, err)
 			}
