@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"bytes"
 	"encoding/hex"
 	"net"
 	"sync"
@@ -284,7 +285,6 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 		name     string
 		resolver func(MacQuery) MacQueryResult
 		wantCode byte
-		wantUser string
 	}{
 		{
 			name: "binding found",
@@ -295,7 +295,6 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 				return MacQueryResult{Matched: true, Username: "alice@campus"}
 			},
 			wantCode: ErrSuccess,
-			wantUser: "alice@campus",
 		},
 		{
 			name: "binding not found",
@@ -356,11 +355,20 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			if reply.Version != VersionV1 || reply.AttrNum != byte(len(reply.Attributes)) {
 				t.Fatalf("Type 49 header mismatch: %+v", reply.Header)
 			}
-			if got := reply.GetStringAttr(AttrUserName); got != tt.wantUser {
-				t.Errorf("reply username = %q, want %q", got, tt.wantUser)
+			if reply.AttrNum != 3 {
+				t.Fatalf("Type 49 AttrNum = %d, want echoed MAC/BAS-IP/NAS-ID context", reply.AttrNum)
 			}
-			if tt.wantUser != "" && reply.MacAddress() != "7C:67:A2:C2:8C:AB" {
-				t.Errorf("reply MAC = %q, want binary MAC 7C:67:A2:C2:8C:AB", reply.MacAddress())
+			if reply.MacAddress() != "22:F9:24:87:E3:D8" {
+				t.Errorf("reply MAC = %q, want echoed 22:F9:24:87:E3:D8", reply.MacAddress())
+			}
+			if got := reply.GetAttr(AttrBasIP); !bytes.Equal(got, []byte{172, 10, 3, 25}) {
+				t.Errorf("reply BAS-IP = %v", got)
+			}
+			if got := reply.GetStringAttr(AttrNASID); got != "SX-QZY-bas" {
+				t.Errorf("reply NAS-ID = %q", got)
+			}
+			if got := reply.GetStringAttr(AttrUserName); got != "" {
+				t.Errorf("unverified Type 49 username attribute must not be emitted, got %q", got)
 			}
 
 			// Type 48 only answers the binding lookup. It must never send a
