@@ -302,6 +302,7 @@
         $('username').readOnly = true;
         $('username').title = '当前终端 MAC 已绑定此账号';
       } else {
+        if ($('username').readOnly) $('username').value = '';
         $('username').readOnly = false;
         $('username').title = '';
       }
