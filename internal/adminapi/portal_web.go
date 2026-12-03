@@ -318,8 +318,8 @@ func PortalWebLogin(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法生成会话令牌", nil)
 	}
-	// A successful interactive login seeds the MAC-first cache so a later
-	// MAC_QUERY (type 48) can answer "bound" without asking for a password.
+	// Keep a Portal Web terminal-registration record for the administration view.
+	// Type 48 binding lookup reads RadiusUser.MacAddr and never this table.
 	upsertPortalMacBinding(c, binding, payload.Username)
 	portalWebAudit(c, payload.Username, "portal_web:login", "status=accepted nas="+binding.NASAddr+" ip="+binding.UserIP)
 	return ok(c, map[string]interface{}{
