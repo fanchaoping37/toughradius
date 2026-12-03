@@ -385,10 +385,10 @@ func ChapID(reqID uint16) byte {
 	return byte(reqID & 0xff)
 }
 
-// MacAddress extracts the terminal MAC from AttrUserMac (0x0b). Vendors put
-// either 6 raw bytes or an ASCII "aa:bb:cc:dd:ee:ff" / "aabbccddeeff" string
-// in this attribute, so both forms are normalized to upper-case colon form.
-// An empty string means the packet carried no usable MAC.
+// MacAddress extracts the terminal MAC from AttrUserMac (0x0b).
+// Six-byte binary values and common textual formats are normalized to
+// upper-case colon notation. An empty string means the attribute is absent
+// or does not contain a valid MAC address.
 func (p *Packet) MacAddress() string {
 	raw, ok := p.GetAttr(AttrUserMac)
 	if !ok || len(raw) == 0 {
@@ -398,26 +398,25 @@ func (p *Packet) MacAddress() string {
 		return fmt.Sprintf("%02X:%02X:%02X:%02X:%02X:%02X",
 			raw[0], raw[1], raw[2], raw[3], raw[4], raw[5])
 	}
-	s := strings.TrimSpace(string(raw))
-	s = strings.ReplaceAll(s, "-", ":")
-	if strings.Contains(s, ":") {
-		parts := strings.Split(s, ":")
-		if len(parts) == 6 {
-			valid := true
-			for _, part := range parts {
-				if len(part) != 2 {
-					valid = false
-					break
-				}
-			}
-			if valid {
-				return strings.ToUpper(s)
-			}
+	return NormalizeMACAddress(string(raw))
+}
+
+// NormalizeMACAddress returns a MAC address in upper-case colon notation.
+// It accepts colon-separated, hyphen-separated, Cisco dotted, and compact
+// hexadecimal forms. Invalid input returns an empty string.
+func NormalizeMACAddress(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, ":", "")
+	s = strings.ReplaceAll(s, "-", "")
+	s = strings.ReplaceAll(s, ".", "")
+	if len(s) != 12 {
+		return ""
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'A' && r <= 'F')) {
+			return ""
 		}
 	}
-	if len(s) == 12 {
-		return strings.ToUpper(fmt.Sprintf("%s:%s:%s:%s:%s:%s",
-			s[0:2], s[2:4], s[4:6], s[6:8], s[8:10], s[10:12]))
-	}
-	return ""
+	return s[0:2] + ":" + s[2:4] + ":" + s[4:6] + ":" +
+		s[6:8] + ":" + s[8:10] + ":" + s[10:12]
 }
