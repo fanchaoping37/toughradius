@@ -165,9 +165,9 @@ func resolvePortalWebNAS(c echo.Context, params *portalweb.RedirectParams) (stri
 	return "", options, errors.New("存在多个 Portal 设备且无法确定目标，请在页面选择接入设备")
 }
 
-// upsertPortalMacBinding records a successful Portal login so a subsequent
-// MAC_QUERY (type 48) can answer "bound" within the configured validity
-// period. It only stores the account name, never the subscriber password.
+// upsertPortalMacBinding records recent Portal Web login context for the
+// Portal MAC administration view. Type 48 lookups do not read this table;
+// RadiusUser.MacAddr remains the single authoritative binding source.
 func upsertPortalMacBinding(c echo.Context, b *portalweb.Binding, username string) {
 	cfg := GetAppContext(c).Config()
 	if !cfg.Portal.MacAuthEnabled || b == nil || b.MAC == "" {
