@@ -188,6 +188,11 @@ func TestMacBindChecker_ValidatesMACUsernameAgainstCallingStationID(t *testing.T
 			if err := rfc2865.UserName_SetString(packet, "7c67a2c28cab"); err != nil {
 				t.Fatal(err)
 			}
+			if tt.callingMAC != "" {
+				if err := rfc2865.CallingStationID_SetString(packet, tt.callingMAC); err != nil {
+					t.Fatal(err)
+				}
+			}
 			authCtx := &auth.AuthContext{
 				Request: &radius.Request{Packet: packet},
 				User: &domain.RadiusUser{
