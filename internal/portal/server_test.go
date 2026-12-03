@@ -74,7 +74,7 @@ func (f *fakeNAS) serve() {
 		case TypeReqInfo:
 			resp = NewPacket(TypeAckInfo, 0, req.SerialNo, req.ReqID, req.UserIP, 0)
 		default:
-			continue // AFF_ACK_AUTH and ACK_NTF_LOGOUT need no reply
+			continue // AFF_ACK_AUTH and unacknowledged NAS notifications need no reply
 		}
 		resp.Version = req.Version
 		wire, err := resp.Encode()
@@ -163,6 +163,38 @@ func TestChallengeAuthLogoutFlow(t *testing.T) {
 	}
 	if _, ok := s.SessionByIP(userIP.String()); ok {
 		t.Error("session should be removed after logout")
+	}
+
+	// SerialNo is per request; ReqID is the challenge-issued auth correlation.
+	var challengeReq, authReq, affAck, logoutReq *Packet
+	for _, packet := range nas.packets() {
+		switch packet.Type {
+		case TypeReqChallenge:
+			challengeReq = packet
+		case TypeReqAuth:
+			authReq = packet
+		case TypeAffAckAuth:
+			affAck = packet
+		case TypeReqLogout:
+			logoutReq = packet
+		}
+	}
+	if challengeReq == nil || authReq == nil || affAck == nil || logoutReq == nil {
+		t.Fatal("incomplete Challenge/Auth/AFF_ACK_AUTH/Logout exchange")
+	}
+	if challengeReq.SerialNo == authReq.SerialNo || authReq.SerialNo == logoutReq.SerialNo {
+		t.Errorf("SerialNo must be unique per request: challenge=%d auth=%d logout=%d",
+			challengeReq.SerialNo, authReq.SerialNo, logoutReq.SerialNo)
+	}
+	if authReq.ReqID != session.ReqID || affAck.ReqID != session.ReqID {
+		t.Errorf("Auth/AFF_ACK_AUTH ReqID must reuse challenge ReqID %d: auth=%d aff=%d",
+			session.ReqID, authReq.ReqID, affAck.ReqID)
+	}
+	if affAck.SerialNo != authReq.SerialNo {
+		t.Errorf("AFF_ACK_AUTH SerialNo=%d, want Auth SerialNo=%d", affAck.SerialNo, authReq.SerialNo)
+	}
+	if logoutReq.ReqID != 0 {
+		t.Errorf("REQ_LOGOUT ReqID=%d, want 0 per captured exchange", logoutReq.ReqID)
 	}
 
 	// Verify CHAP password on the wire is MD5(low ReqID || password || challenge).
