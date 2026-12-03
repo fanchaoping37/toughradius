@@ -81,4 +81,4 @@
 | TR-N003 | 通用可视化监控平台 | 当前 Dashboard 只服务 RADIUS 运维视图，不替代 Prometheus、Grafana 等通用监控系统。 |
 | TR-N004 | 公有云多租户 SaaS 运营平台 | 非目标是由项目方托管的公有云 SaaS 平台、租户订阅计费和云资源自动编排。私有化部署中的租户管理与数据隔离属于商业版方向，但当前数据面全量 tenant scope 尚未完成，必须按架构基线标记为部分实现，不得宣称已实现完整多租户隔离。 |
 | TR-N005 | 重写协议栈或替换管理框架 | 除非有明确缺陷和迁移方案，否则不以重写为开发方向。 |
-| TR-N006 | 独立 Captive Portal / 访客门户「产品」 | **商业版已托管**用户 Portal 登录页（`/index` / `/indexvN`）、自助服务、Portal V2 协议侧与标准 MAC_QUERY，见 `docs/portal-v2-integration.md`；本非目标仅收窄为「不做一套独立售卖的访客门户产品」——访客自助开户、券码/广告投放、短信/微信/二维码 onboarding、通用 CRM，以及代替 NAS 的多厂商 Portal Server 状态机与引流（DHCP/DNS/Captive 302）仍不属于本系统。 |
+| TR-N006 | 独立 Captive Portal / 访客门户「产品」 | **商业版已托管**用户 Portal 登录页（`/index` / `/indexvN`）、自助服务、Portal 协议侧 Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO` MAC 绑定查询，见 `docs/portal-v2-integration.md`；本非目标仅收窄为「不做一套独立售卖的访客门户产品」——访客自助开户、券码/广告投放、短信/微信/二维码 onboarding、通用 CRM，以及代替 NAS 的多厂商 Portal Server 状态机与引流（DHCP/DNS/Captive 302）仍不属于本系统。 |
