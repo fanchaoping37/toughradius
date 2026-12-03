@@ -144,6 +144,7 @@ const (
 	AttrPort          byte = 0x08
 	AttrBasIP         byte = 0x0a
 	AttrUserMac       byte = 0x0b
+	AttrNASID         byte = 0x30
 	AttrUserPrivateIP byte = 0x0d
 	AttrWebAuthenInfo byte = 0x40
 	AttrUserIPv6      byte = 0xf1
@@ -161,7 +162,9 @@ const (
 	ErrUserNotFound    byte = 0xfd
 )
 
-// Header is the fixed 32-byte V2 packet header.
+// Header contains the common Portal fields. Standard Portal V2 messages use a
+// 32-byte header; the captured Version 1 MAC-binding exchange uses its own
+// 18-byte header and is marked on Packet.LegacyMacBinding.
 type Header struct {
 	Version       byte
 	Type          MessageType
@@ -185,7 +188,9 @@ type AVP struct {
 // Packet is a complete Portal V2 message.
 type Packet struct {
 	Header
-	Attributes []AVP
+	Attributes       []AVP
+	LegacyMacBinding bool
+	LegacyPrefix     [2]byte
 }
 
 // NewPacket builds a request/response packet with a zeroed authenticator.
@@ -236,6 +241,14 @@ func (p *Packet) GetStringAttr(typ byte) string {
 // attribute count and TLV boundaries, but not the authenticator — callers
 // must verify that separately with the shared secret.
 func Parse(data []byte) (*Packet, error) {
+	// Captured Version 1 MAC-binding packets have a two-byte zero prefix,
+	// followed by the 16-byte Portal header and TLVs at offset 18. This is
+	// distinct from the 32-byte authenticated Portal V2 header.
+	if len(data) >= 18 && data[0] == 0 && data[1] == 0 &&
+		data[2] == VersionV1 &&
+		(MessageType(data[3]) == TypeReqMacBindingInfo || MessageType(data[3]) == TypeAckMacBindingInfo) {
+		return parseLegacyMacBinding(data)
+	}
 	if len(data) < HeaderLenV2 {
 		return nil, fmt.Errorf("portal: packet too short: %d", len(data))
 	}
@@ -279,6 +292,93 @@ func Parse(data []byte) (*Packet, error) {
 		return nil, fmt.Errorf("portal: trailing bytes after attributes: %d", len(data)-pos)
 	}
 	return p, nil
+}
+
+// parseLegacyMacBinding decodes the captured Version 1 Type 48/49 wire
+// layout. Its fixed header is 18 bytes: a two-byte prefix followed by the
+// standard 16-byte Portal fields; unlike V2 it carries no 16-byte authenticator.
+func parseLegacyMacBinding(data []byte) (*Packet, error) {
+	if len(data) < 18 {
+		return nil, fmt.Errorf("portal: legacy MAC-binding packet too short: %d", len(data))
+	}
+	if len(data) > MaxPacketLen {
+		return nil, fmt.Errorf("portal: packet too long: %d", len(data))
+	}
+	p := &Packet{
+		Header: Header{
+			Version:  data[2],
+			Type:     MessageType(data[3]),
+			AuthType: data[4],
+			Reserved: data[5],
+			SerialNo: binary.BigEndian.Uint16(data[6:8]),
+			ReqID:    binary.BigEndian.Uint16(data[8:10]),
+			UserIP:   net.IPv4(data[10], data[11], data[12], data[13]),
+			UserPort: binary.BigEndian.Uint16(data[14:16]),
+			ErrCode:  data[16],
+			AttrNum:  data[17],
+		},
+		LegacyMacBinding: true,
+	}
+	copy(p.LegacyPrefix[:], data[:2])
+	pos := 18
+	for i := byte(0); i < p.AttrNum; i++ {
+		if pos+2 > len(data) {
+			return nil, fmt.Errorf("portal: truncated legacy attribute header at %d", pos)
+		}
+		attrLen := int(data[pos+1])
+		if attrLen < 2 || pos+attrLen > len(data) {
+			return nil, fmt.Errorf("portal: invalid legacy attribute length %d at %d", attrLen, pos)
+		}
+		p.Attributes = append(p.Attributes, AVP{
+			Type: data[pos],
+			Value: append([]byte(nil), data[pos+2:pos+attrLen]...),
+		})
+		pos += attrLen
+	}
+	if pos != len(data) {
+		return nil, fmt.Errorf("portal: trailing bytes after legacy attributes: %d", len(data)-pos)
+	}
+	return p, nil
+}
+
+// EncodeLegacyMacBindingResponse serializes the captured Type 49 layout. The
+// request capture has no authenticator field, so this response preserves its
+// two-byte prefix and uses the same 18-byte fixed header.
+func (p *Packet) EncodeLegacyMacBindingResponse(prefix [2]byte) ([]byte, error) {
+	if p.Type != TypeAckMacBindingInfo {
+		return nil, fmt.Errorf("portal: legacy MAC-binding response requires Type 49")
+	}
+	if len(p.Attributes) > 255 {
+		return nil, fmt.Errorf("portal: too many attributes: %d", len(p.Attributes))
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, 18+len(p.Attributes)*8))
+	head := make([]byte, 18)
+	copy(head[:2], prefix[:])
+	head[2] = p.Version
+	head[3] = byte(p.Type)
+	head[4] = p.AuthType
+	head[5] = p.Reserved
+	binary.BigEndian.PutUint16(head[6:8], p.SerialNo)
+	binary.BigEndian.PutUint16(head[8:10], p.ReqID)
+	if ip := p.UserIP.To4(); ip != nil {
+		copy(head[10:14], ip)
+	}
+	binary.BigEndian.PutUint16(head[14:16], p.UserPort)
+	head[16] = p.ErrCode
+	head[17] = byte(len(p.Attributes))
+	buf.Write(head)
+	for _, a := range p.Attributes {
+		if len(a.Value) > MaxAttrValueLen {
+			return nil, fmt.Errorf("portal: attribute 0x%02x value too long: %d", a.Type, len(a.Value))
+		}
+		buf.WriteByte(a.Type)
+		buf.WriteByte(byte(len(a.Value) + 2))
+		buf.Write(a.Value)
+	}
+	if buf.Len() > MaxPacketLen {
+		return nil, fmt.Errorf("portal: encoded packet too long: %d", buf.Len())
+	}
+	return buf.Bytes(), nil
 }
 
 // encodeWithAuth serializes the packet using the supplied authenticator
@@ -397,14 +497,6 @@ func ChapID(reqID uint16) byte {
 // or does not contain a valid MAC address.
 func (p *Packet) MacAddress() string {
 	raw, ok := p.GetAttr(AttrUserMac)
-	if !ok && p.Type == TypeReqMacBindingInfo && len(p.Attributes) > 0 {
-		// The supplied Type 48 capture labels its first attribute Session-ID
-		// and carries the terminal MAC there. Its numeric TLV type was not
-		// included in the decoded capture, so preserve that captured ordering
-		// as a fallback while preferring the established User-Mac attribute.
-		raw = p.Attributes[0].Value
-		ok = true
-	}
 	if !ok || len(raw) == 0 {
 		return ""
 	}
