@@ -41,10 +41,10 @@ const (
 	TypeReqInfo           MessageType = 0x09 // Portal → NAS
 	TypeAckInfo           MessageType = 0x0a // NAS → Portal
 	TypeAckNtfLogout     MessageType = 0x0d // Portal → NAS, forced-logout notification ACK (H3C profile)
-	TypeNtfHeartbeat     MessageType = 0x0e // Portal → NAS, heartbeat (capture decoder label: NTF_USER_HEARTBEA)
-	TypeUserSyn          MessageType = 0x10
-	TypeAckUserSyn       MessageType = 0x11
-	TypeNtfMacUserLogon  MessageType = 0x32 // NAS → Portal, observed MAC user logon notification (type 50)
+	TypeNtfHeartbeat            MessageType = 0x0e // Portal → NAS, heartbeat (capture decoder label: NTF_USER_HEARTBEA)
+	TypeNtfUserHeartbeatH3C     MessageType = 0x0f // H3C profile only; not present in supplied captures
+	TypeAckNtfUserHeartbeatH3C MessageType = 0x10 // H3C profile only; not present in supplied captures
+	TypeNtfMacUserLogon         MessageType = 0x32 // NAS → Portal, observed MAC user logon notification (type 50)
 	TypeNtfMacUserLogout MessageType = 0x34 // NAS → Portal, observed MAC user logout notification (type 52)
 	TypeReqMacBindingInfo MessageType = 0x30 // NAS → Portal, MAC binding lookup (type 48)
 	TypeAckMacBindingInfo MessageType = 0x31 // Portal → NAS, MAC binding lookup response (type 49)
@@ -80,6 +80,10 @@ func (t MessageType) String() string {
 		return "ACK_NTF_LOGOUT"
 	case TypeNtfHeartbeat:
 		return "NTF_HEARTBEAT"
+	case TypeNtfUserHeartbeatH3C:
+		return "NTF_USER_HEARTBEAT"
+	case TypeAckNtfUserHeartbeatH3C:
+		return "ACK_NTF_USER_HEARTBEAT"
 	case TypeNtfMacUserLogon:
 		return "NTF_MACUSER_LOGON"
 	case TypeNtfMacUserLogout:
