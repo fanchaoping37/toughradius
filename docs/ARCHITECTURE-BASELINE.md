@@ -4,7 +4,7 @@
 > 更新日期：2026-12-03
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`2faaa2ce8b44824f4fbdcb4250f70301f835f938`（Portal V2 完整交互修正：SerialNo 逐请求分配、ReqID 认证关联、Type 8/14/50/52 按抓包解析；通知 ACK 未确认不回包；本轮未运行测试/构建/lint）
+> 基准提交：`2faaa2ce8b44824f4fbdcb4250f70301f835f938`（Portal V2 完整交互修正：SerialNo 逐请求分配、ReqID 认证关联、Type 8/50/52 NAS→Portal 通知解析、Type 8 回复 ACK_NTF_LOGOUT(13) 最小头部；Type 14 Portal→NAS 心跳单向发送；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -735,7 +735,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS 已接线；PWD handler 与 registry 存在但配置枚举和 M12 验收未完成 | PWD 完整配置与真实客户端互通；SIM/AKA 需外部 AuC，FAST/TEAP/OTP 尚未交付 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎与正常路径接线（D3）；账期结算、发票、CSV 导出、信用控制与欠费自动停机 | 账单侧金额核对、并发压测、真实商户回调 |
 | CoA / Disconnect | 已实现，待验收 | RFC 5176、任务持久化、固定 ID 重投、DAS 双来源隔离与属性白名单；上游下线 DM/Stop（D4）；欠费停机 durable outbox；`unknown` 终局语义、租约 fencing、重启重投（托管密钥解析）、审计查询/CSV/JSON 导出 | 多实例并发与真实设备联调；给上游的 Accounting-Stop 未纳入 durable outbox |
-| Portal V2 + 用户 Portal Web | 已实现（源码），待设备联调 | **单一 UDP 50100 收发共用**；Challenge/Auth/Logout 按抓包使用逐请求 SerialNo 与认证 ReqID；成功后 AFF_ACK_AUTH；Type 8 NTF_LOGOUT + Type 13 ACK_NTF_LOGOUT、Type 14 Portal→NAS 心跳发送、Type 50 NTF_MACUSER_LOGON、Type 52 NTF_MACUSER_LOGOUT 的抓包字段解析与事件分发；Type 48/49 MAC 绑定查询（ErrCode 0/1）；auth_ticket、管理桥；托管登录页与自助服务 | Type 8/14/50/52 通知 ACK 格式/重传规则无抓包证据，当前不回猜测 ACK；Type 49 成功响应属性与设备放行行为待抓包；时间字段语义、Portal 计数器与 RADIUS Accounting 的业务关系待确认；V3/H3C/私有 MAC-Trigger/NAS Portal Client 保持边界外；多实例 sticky 与真实设备验收待完成 |
+| Portal V2 + 用户 Portal Web | 已实现（源码），待设备联调 | **单一 UDP 50100 收发共用**；Challenge/Auth/Logout 按抓包使用逐请求 SerialNo 与认证 ReqID；成功后 AFF_ACK_AUTH；Type 8 NTF_LOGOUT + Type 13 ACK_NTF_LOGOUT、Type 14 Portal→NAS 心跳发送、Type 50 NTF_MACUSER_LOGON、Type 52 NTF_MACUSER_LOGOUT 的抓包字段解析与事件分发；Type 48/49 MAC 绑定查询（ErrCode 0/1）；auth_ticket、管理桥；托管登录页与自助服务 | Type 8 ACK_NTF_LOGOUT 的消息名称/Type 有资料依据但目标设备字段布局待抓包；Type 14 为 Portal→NAS 心跳；Type 50/52 无 ACK 抓包，不猜测应答；Type 49 成功响应属性与设备放行行为待抓包；时间字段语义、Portal 计数器与 RADIUS Accounting 的业务关系待确认；V3/H3C/私有 MAC-Trigger/NAS Portal Client 保持边界外；多实例 sticky 与真实设备验收待完成 |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅协议参考实现，默认关闭 | 不纳入商业化交付面 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 全接入类型统一账号转换转发、出站仅 PAP（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、运营商固定 IP 模板、跨重启上游 Stop 重投 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
