@@ -219,7 +219,7 @@ CoA / Disconnect 用 RFC 5176 对应规则。响应必须以原始请求上下�
 安全要求：
 
 - Secret 由可信 NAS source identity 解析；**不能只用报文内 NAS-IP-Address / NAS-Identifier 选择 Secret**。
-- NAS RADIUS Secret、上游 RADIUS Secret、Portal NAS Secret、MAC-Trigger Secret、Web JWT Secret 各自独立。
+- NAS RADIUS Secret、上游 RADIUS Secret 与 Web JWT Secret 各自独立；`portal_nas.secret` 是历史兼容字段，不参与 Portal V2 报文认证，也不得拿 RADIUS Secret 代替。其他厂商私有协议凭据仅在对应协议证据明确时单独配置。
   ToughRADIUS 现状（D9 已接线）：五类类型已建模，支持 `secret://TYPE/ref` 托管引用；
   `internal/secretvault` 以 AES-256-GCM 和类型/引用/版本 AAD 保护密文完整性，
   `credential_secret` / `credential_secret_audit` 记录版本与轮换审计；
