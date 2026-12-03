@@ -40,17 +40,17 @@ const (
 	TypeNtfLogout         MessageType = 0x08 // NAS → Portal (forced logout)
 	TypeReqInfo           MessageType = 0x09 // Portal → NAS
 	TypeAckInfo           MessageType = 0x0a // NAS → Portal
-	TypeAckNtfLogout      MessageType = 0x0e // Portal → NAS (optional)
-	TypeUserSyn           MessageType = 0x10
-	TypeAckUserSyn        MessageType = 0x11
+	TypeNtfUserHeartbeat MessageType = 0x0e // NAS → Portal, observed user heartbeat notification
+	TypeUserSyn          MessageType = 0x10
+	TypeAckUserSyn       MessageType = 0x11
+	TypeNtfMacUserLogon  MessageType = 0x32 // NAS → Portal, observed MAC user logon notification (type 50)
+	TypeNtfMacUserLogout MessageType = 0x34 // NAS → Portal, observed MAC user logout notification (type 52)
 	TypeReqMacBindingInfo MessageType = 0x30 // NAS → Portal, MAC binding lookup (type 48)
 	TypeAckMacBindingInfo MessageType = 0x31 // Portal → NAS, MAC binding lookup response (type 49)
 
 	// Deprecated aliases retain source compatibility with earlier MAC_QUERY naming.
-	TypeMacQuery     = TypeReqMacBindingInfo
-	TypeAckMacQuery  = TypeAckMacBindingInfo
-	TypeStatusNotify MessageType = 0x81 // NAS → Portal (keepalive)
-	TypeAckStatus    MessageType = 0x82 // Portal → NAS
+	TypeMacQuery    = TypeReqMacBindingInfo
+	TypeAckMacQuery = TypeAckMacBindingInfo
 )
 
 func (t MessageType) String() string {
@@ -75,12 +75,12 @@ func (t MessageType) String() string {
 		return "REQ_INFO"
 	case TypeAckInfo:
 		return "ACK_INFO"
-	case TypeAckNtfLogout:
-		return "ACK_NTF_LOGOUT"
-	case TypeStatusNotify:
-		return "STATUS_NOTIFY"
-	case TypeAckStatus:
-		return "ACK_STATUS_NOTIFY"
+	case TypeNtfUserHeartbeat:
+		return "NTF_USER_HEARTBEAT"
+	case TypeNtfMacUserLogon:
+		return "NTF_MACUSER_LOGON"
+	case TypeNtfMacUserLogout:
+		return "NTF_MACUSER_LOGOUT"
 	case TypeReqMacBindingInfo:
 		return "REQ_MACBINDING_INFO"
 	case TypeAckMacBindingInfo:
@@ -109,9 +109,20 @@ const (
 	AttrBasIP         byte = 0x0a
 	AttrUserMac       byte = 0x0b
 	AttrNASID         byte = 0x30
-	AttrUserPrivateIP byte = 0x0d
-	AttrWebAuthenInfo byte = 0x40
-	AttrUserIPv6      byte = 0xf1
+	AttrUserPrivateIP       byte = 0x0d
+	AttrSessionStartTime    byte = 0x31
+	AttrSessionStopTime     byte = 0x32
+	AttrSessionTime         byte = 0x33
+	AttrHTTPUserAgent       byte = 0x34
+	AttrAcctInputOctets     byte = 0x35
+	AttrAcctOutputOctets    byte = 0x36
+	AttrAcctInputPackets    byte = 0x37
+	AttrAcctOutputPackets   byte = 0x38
+	AttrAcctInputGigawords  byte = 0x39
+	AttrAcctOutputGigawords byte = 0x3a
+	AttrWebAuthenInfo       byte = 0x40
+	AttrNASPortID           byte = 0x50
+	AttrUserIPv6            byte = 0xf1
 )
 
 // ErrCode values. Interpretation depends on the message type.
