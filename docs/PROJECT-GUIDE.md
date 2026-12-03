@@ -177,7 +177,7 @@ sequenceDiagram
 ### 4.5 Portal Web 与 Portal V2
 
 - NAS 将浏览器重定向到本系统托管的用户登录页面；页面通过签名绑定令牌固定终端与目标 NAS。
-- NAS 推送入口从经过白名单校验的 URL 参数识别 NAS 与终端信息；主动访问入口从页面路径识别目标 NAS，终端 IP 取请求源地址。
+- NAS 推送入口从经过白名单校验的 URL 参数识别 NAS 与终端信息；主动访问入口从页面路径识别目标 NAS，终端 IP 默认取 TCP 请求源地址；仅在反向代理 / NAT 部署显式启用 `portal.trust_client_ip_hint` 时才允许受信 URL 提示覆盖。
 - Portal 服务使用单一 UDP 50100 socket 与 NAS UDP 2000 交互；Challenge / Auth 结果来自 NAS 的 ACK 报文。
 - NAS 自行向 RADIUS 1812 发起 Access-Request；Portal 服务不代替 NAS 发 RADIUS，也不直接放行网络。
 - 登录成功后用户可使用独立签名会话令牌访问自助服务；用户身份从令牌读取，不信任请求体中的账号。
