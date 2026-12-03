@@ -193,7 +193,7 @@ POST /api/v1/portal-nases
 - 消息类型：`0x01` REQ_CHALLENGE / `0x02` ACK_CHALLENGE / `0x03` REQ_AUTH /
   `0x04` ACK_AUTH / `0x05` REQ_LOGOUT / `0x06` ACK_LOGOUT / `0x07` AFF_ACK_AUTH /
   `0x08` NTF_LOGOUT / `0x09` REQ_INFO / `0x0a` ACK_INFO /
-  **`0x30` MAC_QUERY（48） / `0x31` ACK_MAC_QUERY（49）** / `0x81` STATUS_NOTIFY。
+  **`0x30` REQ_MACBINDING_INFO（48） / `0x31` ACK_MACBINDING_INFO（49）** / `0x81` STATUS_NOTIFY。
 - MAC_QUERY 属性：`UserMac(0x0b)` 支持 6 字节二进制、`aa:bb:cc:dd:ee:ff`、
   `aabbccddeeff`、Cisco `aabb.ccdd.eeff` 四种写法，统一归一化为大写冒号形式。
 - 下线：用户主动下线走 Portal REQ_LOGOUT；NAS 强制下线发 NTF_LOGOUT（本模块回
@@ -205,7 +205,7 @@ POST /api/v1/portal-nases
 - MAC 优先认证已实现「type 48 接收 + 应答 + 可选无感知 Challenge/Auth」，但
   **RADIUS 侧 MAC 凭据策略、ACK_MAC_QUERY 逐字节语义、设备是否放行**必须真实设备抓包验证；默认关闭。
 - NTF_LOGOUT / STATUS_NOTIFY 的应答当前使用请求式验证字，需随设备抓包一并复核。
-- Portal 协议会话、自助服务令牌撤销表、MAC_QUERY 并发状态在进程内存，多实例需 sticky 路由或共享缓存。
+- Portal 协议会话、自助服务令牌撤销表、MAC 绑定查询并发状态在进程内存，多实例需 sticky 路由或共享缓存。
 - RADIUS 用户密码当前是明文兼容字段，修改密码后仍以明文写回；密码哈希化需要同步改造 RADIUS 认证管线。
 - 按项目要求本轮未执行测试套件、浏览器交互或真实设备联调，仅做
   `go build ./...`、`npm run type-check`、`npm run build` 静态校验。
