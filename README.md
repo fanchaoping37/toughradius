@@ -73,11 +73,11 @@ git clone https://github.com/fanchaoping37/toughradius.git
 cd toughradius
 
 cd web
-npm install
+npm ci
 npm run build
 cd ..
 
-go build -o toughradius main.go
+go build -o toughradius .
 ```
 
 ### 初始化与启动
