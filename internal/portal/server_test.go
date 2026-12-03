@@ -326,6 +326,7 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			_ = client.SetReadDeadline(time.Now().Add(time.Second))
 
 			request := NewPacket(TypeReqMacBindingInfo, AuthChap, 0x7eb9, 0, net.ParseIP("10.220.1.21"), 0)
+			request.Version = VersionV1
 			if err := request.AddStringAttr(AttrUserMac, "22:f9:24:87:e3:d8"); err != nil {
 				t.Fatal(err)
 			}
@@ -345,7 +346,7 @@ func TestMacBindingInfoReplyUsesErrCodeAndDoesNotStartAuth(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if reply.Type != TypeAckMacBindingInfo || reply.ErrCode != tt.wantCode {
+			if reply.Type != TypeAckMacBindingInfo || reply.Version != VersionV1 || reply.ErrCode != tt.wantCode {
 				t.Fatalf("reply type/code = %s/%d, want ACK_MACBINDING_INFO/%d", reply.Type, reply.ErrCode, tt.wantCode)
 			}
 			if !reply.Verify([]byte(testNASSecret), &request.Authenticator) {
