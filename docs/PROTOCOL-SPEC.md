@@ -424,10 +424,10 @@ ToughRADIUS 现状：
 完整报文算法、启用配置与 API 见 `docs/portal-v2-integration.md`。Portal 是 NAS 厂商协议，不属于 RADIUS / FreeRADIUS 标准协议。
 
 - **登录链路**：终端 → NAS（302 到本项目托管登录页）→ Portal `REQ_CHALLENGE / REQ_AUTH` → NAS → RADIUS 1812 → ToughRADIUS → NAS `ACK_AUTH` → 登录页显示最终结果。RADIUS Access-Request **由 NAS 发出**，本模块不代发。
-- **端口设计**：单一 UDP 50100 socket 收发共用；接收 NAS 的 Challenge/Auth ACK、通知与 Type 48 查询，同时作为 Portal 发往 NAS UDP 2000 的本地源端口。两种业务靠 Type / SerialNo / ReqID 区分；Type 48/49 使用抓包确认的独立 18 字节 Version=1 头，普通 Challenge/Auth 保持既有 V2 格式，不拆监听端口。
-- **本次确认的 Type 48 原始报文（CAPTURE）**：报文开头为 `00 00 01 30`；按偏移解析，前两字节 `00 00` 为当前实现保留的固定前缀，偏移 2 为 Version=1，偏移 3 为 Type=0x30，偏移 4/5 为 CHAP/Reserved，偏移 6-7 为 SerialNo，8-9 为 ReqID，10-13 为 UserIP，14-15 为 UserPort，16 为 ErrCode，17 为 AttrNum，TLV 从偏移 18 开始。该 Type 48 变体没有 V2 头中的 16 字节 Authenticator。
+- **端口设计**：单一 UDP 50100 socket 收发共用；接收 NAS 的 Challenge/Auth ACK、通知与 Type 48 查询，同时作为 Portal 发往 NAS UDP 2000 的本地源端口。两种业务靠 Type / SerialNo / ReqID 区分；Type 48/49 使用抓包确认的独立 20 字节 Version=1 头，普通 Challenge/Auth 保持既有 V2 格式，不拆监听端口。
+- **本次确认的 Type 48 原始报文（CAPTURE）**：报文开头为 `00 00 01 30`；按偏移解析，前两字节 `00 00` 为当前实现保留的固定前缀，偏移 2 为 Version=1，偏移 3 为 Type=0x30，偏移 4/5 为 CHAP/Reserved，偏移 6-7 为 SerialNo，8-9 为 ReqID，10-13 为 UserIP，14-15 为 UserPort，16-17 为 16-bit ErrCode，18-19 为 16-bit AttrNum，TLV 从偏移 20 开始。该 Type 48 变体没有 V2 头中的 16 字节 Authenticator。
 - **Type 48 TLV 数值已确认**：`0x0b` 长度 8 为六字节二进制 MAC；`0x0a` 长度 6 为四字节二进制 BAS-IP；`0x30` 长度 12 为 NAS-ID 字符串。用户给出的样例解析为 MAC `7C:67:A2:C2:8C:AB`、BAS-IP `172.10.3.25`、NAS-ID `SX-QZY-bas`。
-- **Type 49 ErrCode**：`ErrCode=0` 表示 MAC 绑定查询成功；`ErrCode=1` 表示查询失败 / 没有有效绑定。无论命中与否都必须回复 Type 49；未命中不能静默丢弃请求。Type 49 原始响应抓包尚未提供，当前按 Type 48 的 18 字节头布局回显关联字段与固定前缀；完整响应属性布局仍待设备证据确认。
+- **Type 49 ErrCode**：`ErrCode=0` 表示 MAC 绑定查询成功；`ErrCode=1` 表示查询失败 / 没有有效绑定。无论命中与否都必须回复 Type 49；未命中不能静默丢弃请求。Type 49 原始响应抓包尚未提供，当前按 Type 48 的 20 字节头布局回显关联字段与固定前缀；完整响应属性布局仍待设备证据确认。
 - **唯一数据源**：查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。查询命中返回真实账号 `RadiusUser.Username`，不是 MAC；重复绑定 fail-closed。
 - **认证身份边界**：Portal Web 登录使用 MAC 绑定解析出的用户账号作为账号识别/代理认证上下文，Web 密码认证仍走独立 Portal Challenge/Auth。RADIUS 普通账号认证的 User-Name 是账号；RADIUS MAC 认证的 User-Name 是小写 MAC，且同时携带 Calling-Station-Id。RADIUS MAC 认证检测必须规范化比较这两个 MAC 字段。
 - **业务边界**：Type 48/49 查询本身不触发 Portal Challenge/Auth；NAS 根据 Type 49 结果决定后续行为。Portal Web 登录由浏览器提交账号密码，Portal 发 Challenge/Auth 给 NAS，NAS 再向 RADIUS 发 Access-Request。
