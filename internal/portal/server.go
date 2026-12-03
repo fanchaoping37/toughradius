@@ -88,8 +88,9 @@ func (c *ServerConfig) normalize() {
 	}
 }
 
-// Session tracks one Portal authentication attempt (SerialNo is stable
-// across Challenge → Auth → Logout for the same user/IP).
+// Session tracks one Portal authentication attempt. SerialNo identifies
+// the Challenge request for auth_ticket correlation; each later request gets
+// its own SerialNo, while ReqID carries the NAS-issued auth correlation value.
 type Session struct {
 	SerialNo  uint16
 	UserIP    net.IP
