@@ -152,7 +152,7 @@ portal:
 SESSION_TTL / WEB_SESSION_HOURS / WEB_TRUST_CLIENT_IP_HINT / WEB_TRUST_REDIRECT_USER_IP /
 WEB_DEFAULT_PROFILE / MAC_AUTH_ENABLED / MAC_BINDING_TTL_HOURS`。
 
-在 `portal_nas` 表登记设备（管理 API `/api/v1/portal-nases`）：
+在 `portal_nas` 表登记设备（管理 API `/api/v1/portal-nases`）。Portal V2 不使用独立共享密钥；历史 `secret` 字段为可选兼容字段，不需要配置，也不会用于报文签名或校验。NAS 必须通过已登记源地址 / 网络 ACL 限制可信来源：
 
 ```json
 POST /api/v1/portal-nases
