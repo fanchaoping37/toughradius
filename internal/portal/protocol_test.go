@@ -157,7 +157,7 @@ func TestParseRejectsMalformedPackets(t *testing.T) {
 		data []byte
 	}{
 		{"short", wire[:10]},
-		{"wrong version", append([]byte{0x01}, wire[1:]...)},
+		{"wrong version", append([]byte{0x03}, wire[1:]...)},
 		{"truncated attribute header", wire[:HeaderLenV2+1]},
 		{"bad attribute length", func() []byte {
 			b := append([]byte(nil), wire...)
@@ -192,5 +192,31 @@ func TestNormalizeMACAddress(t *testing.T) {
 		if got := NormalizeMACAddress(tt.input); got != tt.want {
 			t.Errorf("NormalizeMACAddress(%q) = %q, want %q", tt.input, got, tt.want)
 		}
+	}
+}
+
+
+func TestParseCapturedVersionOneMacBindingInfo(t *testing.T) {
+	p := NewPacket(TypeReqMacBindingInfo, AuthChap, 0x7eb9, 0, net.ParseIP("10.220.1.21"), 0)
+	p.Version = VersionV1
+	if err := p.AddStringAttr(0x7e, "22:f9:24:87:e3:d8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.AddStringAttr(AttrBasIP, "172.10.3.25"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.AddStringAttr(0x7f, "SX-QZY-bas"); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := p.EncodeRequest(testSecret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Version != VersionV1 || parsed.MacAddress() != "22:F9:24:87:E3:D8" {
+		t.Fatalf("captured Type 48 decode = version %d, MAC %q", parsed.Version, parsed.MacAddress())
 	}
 }
