@@ -2,7 +2,7 @@
 
 英文版本：[docs/feature-checklist.en.md](feature-checklist.en.md)
 
-开发路线图与里程碑：[docs/roadmap.md](roadmap.md)（中文详版：[docs/roadmap.zh.md](roadmap.zh.md)）
+开发路线图与里程碑：[docs/roadmap.zh.md](roadmap.zh.md)
 
 本文档是 ToughRADIUS 的功能范围基线。后续需求、Issue、PR 和代码改动必须先对齐本清单中的功能编号；无法映射到现有编号的需求，必须先更新本清单并说明范围变化，再进入实现。
 
@@ -56,7 +56,7 @@
 
 ## 优先扩展功能方向
 
-以下为优先级扩展方向及其交付状态（权威里程碑见 [`docs/roadmap.md`](roadmap.md)）。已交付方向的能力边界已并入上方功能清单表，此处保留以追溯范围与开发边界；未交付方向在实现前仍需拆分 MVP、补充测试，并在 Issue / PR 中引用对应功能编号。
+以下为优先级扩展方向及其交付状态（权威里程碑见 [`docs/roadmap.zh.md`](roadmap.zh.md)）。已交付方向的能力边界已并入上方功能清单表，此处保留以追溯范围与开发边界；未交付方向在实现前仍需拆分 MVP、补充测试，并在 Issue / PR 中引用对应功能编号。
 
 | 优先级 | 关联编号 | 扩展方向 | 状态 | 目标范围 | 开发边界 |
 | --- | --- | --- | --- | --- | --- |
