@@ -142,14 +142,13 @@ portal:
   trust_client_ip_hint: false      # 主动访问 + NAT/反代才开启
   trust_redirect_user_ip: true     # NAS 推送时以 URL 的 wlanuserip 为准
   default_profile: ""              # /index 的默认 login_path，留空则页面选择
-  mac_auth_enabled: false          # MAC 优先认证（type 48），需 RADIUS 侧配套
-  mac_binding_ttl_hours: 2
-  mac_auth_password: ""            # 专用 MAC 凭据，支持 secret://PORTAL_MAC_TRIGGER/<ref>
+  mac_auth_enabled: false          # Type 48 MAC 绑定查询开关，查询 radius_user.mac_addr
+  mac_binding_ttl_hours: 2         # 仅用于 Portal Web 终端登记记录，不影响 RADIUS MAC 绑定
 ```
 
 环境变量：`TOUGHRADIUS_PORTAL_ENABLED / BIND_HOST / BIND_PORT / NAS_PORT / TIMEOUT / RETRY /
 SESSION_TTL / WEB_SESSION_HOURS / WEB_TRUST_CLIENT_IP_HINT / WEB_TRUST_REDIRECT_USER_IP /
-WEB_DEFAULT_PROFILE / MAC_AUTH_ENABLED / MAC_BINDING_TTL_HOURS / MAC_AUTH_PASSWORD`。
+WEB_DEFAULT_PROFILE / MAC_AUTH_ENABLED / MAC_BINDING_TTL_HOURS`。
 
 在 `portal_nas` 表登记设备（管理 API `/api/v1/portal-nases`）：
 
