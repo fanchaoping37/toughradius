@@ -25,7 +25,7 @@ var (
 // NAS is a Portal-capable access device.
 type NAS struct {
 	Addr   string // "host:port"; port defaults to 2000 when omitted
-	Secret string // Portal shared secret
+	Secret string // legacy configuration field; Portal V2 does not use a packet shared secret
 }
 
 // MacQuery describes a REQ_MACBINDING_INFO (type 0x30 / 48) received from a NAS.
@@ -57,7 +57,7 @@ type ServerConfig struct {
 	Timeout     time.Duration                    // response wait per attempt (default 5s)
 	Retries     int                              // retransmissions after the first try (default 2)
 	SessionTTL  time.Duration                    // session lifetime (default 10m)
-	SecretFor   func(host string) (string, bool) // resolves shared secret by NAS host
+	SecretFor   func(host string) (string, bool) // legacy callback; bool acts as a trusted-NAS allow-list
 	OnNtfLogout func(userIP, username string)    // called on NAS-initiated forced logout
 	// OnMacQuery resolves REQ_MACBINDING_INFO (type 48) against the RADIUS user's
 	// configured MAC binding. A nil resolver answers with Type 49 ErrCode=1.
@@ -99,8 +99,8 @@ type Session struct {
 }
 
 type pendingRequest struct {
-	auth   [16]byte
-	result chan *Packet
+	expectedType MessageType
+	result       chan *Packet
 }
 
 // Server implements the Portal V2 protocol side. It sends requests to NAS
@@ -211,8 +211,8 @@ func (s *Server) UnregisterNAS(addr string) {
 }
 
 // ResolveNAS looks up a registered NAS by address (with or without port).
-// Unregistered addresses are accepted when SecretFor resolves them, which
-// keeps backward compatibility with config-file-only deployments.
+// Unregistered addresses are accepted only when the legacy SecretFor callback
+// explicitly allows the host; its returned secret is not used by Portal packets.
 func (s *Server) ResolveNAS(addr string) (*NAS, error) {
 	host, _, err := nasHostPort(&NAS{Addr: addr}, s.cfg.NASPort)
 	if err != nil {
@@ -224,28 +224,27 @@ func (s *Server) ResolveNAS(addr string) (*NAS, error) {
 	if nas != nil {
 		return &NAS{Addr: nas.Addr, Secret: nas.Secret}, nil
 	}
-	if secret, ok := s.secretFor(host); ok {
-		return &NAS{Addr: addr, Secret: string(secret)}, nil
+	if s.trustedNAS(host) {
+		return &NAS{Addr: addr}, nil
 	}
 	return nil, ErrNASNotFound
 }
 
-// secretFor resolves the shared secret for a NAS host. Unknown hosts are
-// rejected — answering with a wrong secret would leak protocol existence.
-func (s *Server) secretFor(host string) ([]byte, bool) {
+// trustedNAS authorizes Portal traffic by registered NAS source address.
+// Portal V2 has no packet-level Authenticator; this is an address allow-list,
+// not cryptographic packet authentication.
+func (s *Server) trustedNAS(host string) bool {
 	s.mu.RLock()
 	nas := s.nasByHost[host]
 	s.mu.RUnlock()
-	if nas != nil && nas.Secret != "" {
-		return []byte(nas.Secret), true
+	if nas != nil {
+		return true
 	}
 	if s.cfg.SecretFor != nil {
-		secret, ok := s.cfg.SecretFor(host)
-		if ok && secret != "" {
-			return []byte(secret), true
-		}
+		_, ok := s.cfg.SecretFor(host)
+		return ok
 	}
-	return nil, false
+	return false
 }
 
 func nasHostPort(nas *NAS, defaultPort int) (string, string, error) {
@@ -280,54 +279,33 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 	if err != nil {
 		host = remote.String()
 	}
-	secret, ok := s.secretFor(host)
-	if !ok {
-		zap.L().Warn("portal packet from unknown NAS dropped",
+	if !s.trustedNAS(host) {
+		zap.L().Warn("portal packet from unregistered NAS dropped",
 			zap.String("namespace", "portal"), zap.String("remote", host))
 		return
 	}
 
 	switch packet.Type {
 	case TypeAckChallenge, TypeAckAuth, TypeAckLogout, TypeAckInfo:
-		s.handleAck(packet, secret)
+		s.handleAck(packet)
 	case TypeNtfLogout:
-		if !packet.Verify(secret, nil) {
-			zap.L().Warn("portal NTF_LOGOUT invalid authenticator", zap.String("remote", host))
-			return
-		}
-		s.handleNtfLogout(packet, secret, remote)
+		s.handleNtfLogout(packet, remote)
 	case TypeStatusNotify:
-		if !packet.Verify(secret, nil) {
-			zap.L().Warn("portal STATUS_NOTIFY invalid authenticator", zap.String("remote", host))
-			return
-		}
-		s.ackNotification(TypeAckStatus, packet, secret, remote)
+		s.ackNotification(TypeAckStatus, packet, remote)
 	case TypeReqMacBindingInfo:
-		// Captured Version 1 MAC-binding packets use the 20-byte legacy
-		// header and contain no authenticator. Other supported wire forms
-		// retain the existing request-authenticator validation.
-		if !packet.LegacyMacBinding && !packet.Verify(secret, nil) {
-			zap.L().Warn("portal REQ_MACBINDING_INFO invalid authenticator", zap.String("remote", host))
-			return
-		}
-		s.handleMacQuery(packet, secret, remote, host)
+		s.handleMacQuery(packet, remote, host)
 	default:
 		zap.L().Warn("portal unsupported message dropped",
 			zap.String("type", packet.Type.String()), zap.String("remote", host))
 	}
 }
 
-func (s *Server) handleAck(packet *Packet, secret []byte) {
+func (s *Server) handleAck(packet *Packet) {
 	s.mu.RLock()
 	pend, ok := s.pending[packet.SerialNo]
 	s.mu.RUnlock()
-	if !ok {
-		return // late or duplicate response
-	}
-	if !packet.Verify(secret, &pend.auth) {
-		zap.L().Warn("portal ACK invalid authenticator",
-			zap.Uint16("serial", packet.SerialNo), zap.String("type", packet.Type.String()))
-		return
+	if !ok || packet.Type != pend.expectedType {
+		return // late, duplicate, or unrelated response
 	}
 	select {
 	case pend.result <- packet:
@@ -335,7 +313,7 @@ func (s *Server) handleAck(packet *Packet, secret []byte) {
 	}
 }
 
-func (s *Server) handleNtfLogout(packet *Packet, secret []byte, remote net.Addr) {
+func (s *Server) handleNtfLogout(packet *Packet, remote net.Addr) {
 	userIP := packet.UserIP.String()
 	username := packet.GetStringAttr(AttrUserName)
 	zap.S().Infow("portal forced logout notification",
@@ -349,7 +327,7 @@ func (s *Server) handleNtfLogout(packet *Packet, secret []byte, remote net.Addr)
 	if s.cfg.OnNtfLogout != nil {
 		s.cfg.OnNtfLogout(userIP, username)
 	}
-	s.ackNotification(TypeAckNtfLogout, packet, secret, remote)
+	s.ackNotification(TypeAckNtfLogout, packet, remote)
 }
 
 func portalAttrIPv4(packet *Packet, attrType byte) string {
@@ -363,7 +341,7 @@ func portalAttrIPv4(packet *Packet, attrType byte) string {
 // handleMacQuery answers REQ_MACBINDING_INFO (Type 48) with ACK_MACBINDING_INFO (Type 49).
 // This exchange only reports whether a matching RADIUS user binding exists;
 // it never starts Challenge/Auth. The NAS owns any subsequent RADIUS request.
-func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, host string) {
+func (s *Server) handleMacQuery(packet *Packet, remote net.Addr, host string) {
 	_, nasAddr, err := nasHostPort(&NAS{Addr: host}, s.cfg.NASPort)
 	if err != nil {
 		zap.L().Warn("portal MAC binding query from unresolvable NAS dropped", zap.String("remote", host))
@@ -399,12 +377,7 @@ func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, 
 			_ = resp.AddAttr(AttrUserMac, macBytes)
 		}
 	}
-	var wire []byte
-	if packet.LegacyMacBinding {
-		wire, err = resp.EncodeLegacyMacBindingResponse(packet.LegacyPrefix)
-	} else {
-		wire, err = resp.EncodeResponse(secret, packet.Authenticator)
-	}
+	wire, err := resp.Encode()
 	if err != nil {
 		zap.L().Error("portal ACK_MACBINDING_INFO encode failed", zap.Error(err))
 		return
@@ -416,9 +389,9 @@ func (s *Server) handleMacQuery(packet *Packet, secret []byte, remote net.Addr, 
 	}
 }
 
-func (s *Server) ackNotification(typ MessageType, request *Packet, secret []byte, remote net.Addr) {
+func (s *Server) ackNotification(typ MessageType, request *Packet, remote net.Addr) {
 	resp := NewPacket(typ, 0, request.SerialNo, request.ReqID, request.UserIP, ErrSuccess)
-	wire, err := resp.EncodeRequest(secret)
+	wire, err := resp.Encode()
 	if err != nil {
 		zap.L().Error("portal notification ACK encode failed", zap.Error(err))
 		return
@@ -430,19 +403,17 @@ func (s *Server) ackNotification(typ MessageType, request *Packet, secret []byte
 	}
 }
 
-// sendAndWait sends a request, retransmitting the identical wire bytes on
-// timeout, and returns the first valid ACK. Request Authenticator stays
-// constant across retransmissions as required by the protocol.
+// sendAndWait sends a request, retransmitting identical Portal wire bytes on
+// timeout, and returns the first response matching the expected message type.
 func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 	host, addr, err := nasHostPort(nas, s.cfg.NASPort)
 	if err != nil {
 		return nil, err
 	}
-	secret, ok := s.secretFor(host)
-	if !ok {
+	if !s.trustedNAS(host) {
 		return nil, ErrNASNotFound
 	}
-	wire, err := packet.EncodeRequest(secret)
+	wire, err := packet.Encode()
 	if err != nil {
 		return nil, err
 	}
@@ -450,7 +421,11 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 		return nil, errors.New("portal: server is not listening")
 	}
 
-	pend := &pendingRequest{auth: packet.Authenticator, result: make(chan *Packet, 1)}
+	expectedType := responseType(packet.Type)
+	if expectedType == 0 {
+		return nil, fmt.Errorf("portal: no response type defined for %s", packet.Type)
+	}
+	pend := &pendingRequest{expectedType: expectedType, result: make(chan *Packet, 1)}
 	s.mu.Lock()
 	s.pending[packet.SerialNo] = pend
 	s.mu.Unlock()
@@ -481,6 +456,22 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 		}
 	}
 	return nil, ErrRequestTimeout
+}
+
+// responseType returns the response expected for a request message.
+func responseType(typ MessageType) MessageType {
+	switch typ {
+	case TypeReqChallenge:
+		return TypeAckChallenge
+	case TypeReqAuth:
+		return TypeAckAuth
+	case TypeReqLogout:
+		return TypeAckLogout
+	case TypeReqInfo:
+		return TypeAckInfo
+	default:
+		return 0
+	}
 }
 
 // mustResolveUDP converts a "host:port" string to a UDP address.
@@ -566,10 +557,10 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 	info := resp.GetStringAttr(AttrTextInfo)
 	errCode := resp.ErrCode
 	if errCode == ErrSuccess || errCode == ErrLinkEstablished {
-		// AFF_ACK_AUTH has no response; it uses request-style authenticator.
+		// AFF_ACK_AUTH has no response; it is a plain Portal V2 notification.
 		aff := NewPacket(TypeAffAckAuth, authType, session.SerialNo, resp.ReqID, userIP, ErrSuccess)
-		if secret, ok := s.secretFor(nasHost(nas, s.cfg.NASPort)); ok {
-			if wire, err := aff.EncodeRequest(secret); err == nil && s.conn != nil {
+		if s.trustedNAS(nasHost(nas, s.cfg.NASPort)) {
+			if wire, err := aff.Encode(); err == nil && s.conn != nil {
 				if _, err := s.conn.WriteTo(wire, mustResolveUDP(nasAddr(nas, s.cfg.NASPort))); err != nil {
 					zap.L().Warn("portal AFF_ACK_AUTH write failed", zap.Error(err))
 				}
