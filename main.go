@@ -182,6 +182,10 @@ func main() {
 			Timeout:    time.Duration(portalCfg.Timeout) * time.Second,
 			Retries:    portalCfg.Retry,
 			SessionTTL: time.Duration(portalCfg.SessionTTL) * time.Second,
+			OnNotification: func(n portal.Notification) {
+				log.Printf("Portal NAS notification: type=%s nas=%s user_ip=%s username=%s session_id=%s",
+					n.Type.String(), n.NASAddr, n.UserIP, n.Username, n.SessionID)
+			},
 			// Type 48 MAC binding lookup uses the same authoritative field
 			// (radius_user.mac_addr) as RADIUS MAC/VLAN binding policy. The
 			// Type 49 response only reports the binding; the NAS decides whether
