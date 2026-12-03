@@ -54,6 +54,7 @@ import (
 
 // Protocol constants.
 const (
+	VersionV1       byte = 0x01
 	VersionV2       byte = 0x02
 	HeaderLenV2          = 32
 	MaxPacketLen         = 1024
@@ -237,7 +238,7 @@ func Parse(data []byte) (*Packet, error) {
 	if len(data) < HeaderLenV2 {
 		return nil, fmt.Errorf("portal: packet too short: %d", len(data))
 	}
-	if data[0] != VersionV2 {
+	if data[0] != VersionV1 && data[0] != VersionV2 {
 		return nil, fmt.Errorf("portal: unsupported version 0x%02x", data[0])
 	}
 	if len(data) > MaxPacketLen {
@@ -395,6 +396,14 @@ func ChapID(reqID uint16) byte {
 // or does not contain a valid MAC address.
 func (p *Packet) MacAddress() string {
 	raw, ok := p.GetAttr(AttrUserMac)
+	if !ok && p.Type == TypeReqMacBindingInfo && len(p.Attributes) > 0 {
+		// The supplied Type 48 capture labels its first attribute Session-ID
+		// and carries the terminal MAC there. Its numeric TLV type was not
+		// included in the decoded capture, so preserve that captured ordering
+		// as a fallback while preferring the established User-Mac attribute.
+		raw = p.Attributes[0].Value
+		ok = true
+	}
 	if !ok || len(raw) == 0 {
 		return ""
 	}
