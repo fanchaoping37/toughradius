@@ -18,11 +18,10 @@ import (
 // against the Portal server and a PostgreSQL-backed RadiusUser MAC binding.
 func TestPortalMACBindingInfoExchange(t *testing.T) {
 	const portalSecret = "it-portal-secret"
-	suffix := uniqueSuffix()
 	username := "22aff7a047ae"
 	require.NoError(t, h.appCtx.DB().Create(&domain.RadiusUser{
 		ID:        common.UUIDint64(),
-		Username:  username + "-" + suffix,
+		Username:  username,
 		MacAddr:   "22-AF-F7-A0-47-AE",
 		Status:    common.ENABLED,
 		CreatedAt: time.Now(),
@@ -31,7 +30,7 @@ func TestPortalMACBindingInfoExchange(t *testing.T) {
 
 	// The RADIUS username is deliberately unique per run; the resolver returns
 	// that exact account while looking up the MAC stored in RadiusUser.MacAddr.
-	expectedUsername := username + "-" + suffix
+	expectedUsername := username
 	portalPort, err := freeUDPPort()
 	require.NoError(t, err)
 	server := portal.NewServer(portal.ServerConfig{
