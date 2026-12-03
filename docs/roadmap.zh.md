@@ -338,7 +338,7 @@
 - [x] M15.1 Type 49 ErrCode 0/1 语义、无论命中与否均响应；Type 48 不触发 Portal Challenge/Auth。
 - [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，返回真实账号 `RadiusUser.Username`；Portal 与 RADIUS 共用 MAC 规范化，重复绑定 fail-closed。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且携带 Calling-Station-Id。
 - [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
-- [x] M15.4 根据新增原始 Type 48 十六进制报文，固化 18 字节 Version=1 头与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID，并增加逐字节测试；Type 49 完整响应原始抓包仍待补充。
+- [x] M15.4 根据新增原始 Type 48 十六进制报文，固化 20 字节 Version=1 头与 TLV `0x0b` MAC / `0x0a` BAS-IP / `0x30` NAS-ID，并增加逐字节测试；Type 49 完整响应原始抓包仍待补充。
 - **交付状态**：实现已进入功能分支 PR；测试 / 构建 / lint 尚未在本执行环境运行，真实 NAS 联调待验证。
 
 ## Agent 排期约定
