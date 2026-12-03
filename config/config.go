@@ -177,13 +177,13 @@ type RadiusdConfig struct {
 //   - One UDP socket on bind_port (default 50100) both receives every
 //     NAS->Portal message (ACK_*, NTF_LOGOUT, STATUS_NOTIFY, MAC_QUERY
 //     type 0x30/48, heartbeat) and sends every Portal->NAS request
-//     (REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / ACK_MAC_QUERY
+//     (REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / ACK_MACBINDING_INFO
 //     type 0x31/49). Outgoing requests therefore also use source port 50100.
 //   - nas_port (default 2000) is the NAS's own Portal listener. Huawei
 //     documents "port 50100" on the device as the DESTINATION port for all
 //     messages the device sends to the Portal server, not a reply-to-source
 //     scheme — hence the single fixed local port on our side.
-//   - MAC_QUERY (48) and the active REQ_CHALLENGE/REQ_AUTH flow share the
+//   - REQ_MACBINDING_INFO (48) and the active REQ_CHALLENGE/REQ_AUTH flow share the
 //     same 50100 socket and are distinguished by Type + SerialNo.
 //
 // The RADIUS Access-Request is still sent by the NAS to this instance's 1812
@@ -196,7 +196,7 @@ type RadiusdConfig struct {
 //   - TOUGHRADIUS_PORTAL_TIMEOUT / _RETRY / _SESSION_TTL
 //   - TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS / _WEB_TRUST_CLIENT_IP_HINT
 //   - TOUGHRADIUS_PORTAL_WEB_TRUST_REDIRECT_USER_IP / _WEB_DEFAULT_PROFILE
-//   - TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED / _MAC_BINDING_TTL_HOURS / _MAC_AUTH_PASSWORD
+//   - TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED / _MAC_BINDING_TTL_HOURS
 type PortalConfig struct {
 	Enabled    bool   `yaml:"enabled" json:"enabled"`
 	BindHost   string `yaml:"bind_host" json:"bind_host"`
