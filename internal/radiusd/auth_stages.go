@@ -125,13 +125,13 @@ func (s *AuthService) stageVendorParsing(ctx *AuthPipelineContext) error {
 	vendorReq := s.ParseVendor(ctx.Request, ctx.NAS.VendorCode)
 	ctx.VendorRequest = vendorReq
 
-	requestMAC := common.NormalizeMACAddress(vendorReq.MacAddr)
+	callingStationMAC := common.NormalizeMACAddress(rfc2865.CallingStationID_GetString(ctx.Request.Packet))
 	usernameMAC := common.NormalizeMACAddress(ctx.Username)
 	if usernameMAC != "" {
 		// A MAC-shaped User-Name is MAC authentication, not an ordinary
 		// account name. Calling-Station-Id is mandatory and must identify
 		// the same terminal, even when the attribute is absent or malformed.
-		if requestMAC == "" || requestMAC != usernameMAC {
+		if callingStationMAC == "" || callingStationMAC != usernameMAC {
 			return radiuserrors.NewMacBindError()
 		}
 		ctx.IsMacAuth = true
