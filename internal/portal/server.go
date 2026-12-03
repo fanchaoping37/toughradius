@@ -104,6 +104,8 @@ type pendingRequest struct {
 	expectedType   MessageType
 	expectedRemote string
 	expectedUserIP string
+	expectedReqID  uint16
+	checkReqID     bool
 	result         chan *Packet
 }
 
@@ -309,7 +311,8 @@ func (s *Server) handleAck(packet *Packet, remote net.Addr) {
 	pend, ok := s.pending[packet.SerialNo]
 	s.mu.RUnlock()
 	if !ok || packet.Type != pend.expectedType || remote.String() != pend.expectedRemote ||
-		packet.UserIP.String() != pend.expectedUserIP {
+		packet.UserIP.String() != pend.expectedUserIP ||
+		(pend.checkReqID && packet.ReqID != pend.expectedReqID) {
 		return // late, duplicate, or unrelated response
 	}
 	select {
@@ -474,6 +477,8 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 		expectedType:   expectedType,
 		expectedRemote: target.String(),
 		expectedUserIP: packet.UserIP.To4().String(),
+		expectedReqID:  packet.ReqID,
+		checkReqID:     packet.Type != TypeReqChallenge,
 		result:         make(chan *Packet, 1),
 	}
 	s.mu.Lock()
@@ -583,7 +588,8 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 	}
 
 	authType := AuthChap
-	p := NewPacket(TypeReqAuth, authType, session.SerialNo, session.ReqID, userIP, 0)
+	authSerial := s.nextSerial()
+	p := NewPacket(TypeReqAuth, authType, authSerial, session.ReqID, userIP, 0)
 	_ = p.AddStringAttr(AttrUserName, username)
 	if pap {
 		authType = AuthPap
@@ -609,7 +615,7 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 	errCode := resp.ErrCode
 	if errCode == ErrSuccess || errCode == ErrLinkEstablished {
 		// AFF_ACK_AUTH has no response; it is a plain Portal V2 notification.
-		aff := NewPacket(TypeAffAckAuth, authType, session.SerialNo, resp.ReqID, userIP, ErrSuccess)
+		aff := NewPacket(TypeAffAckAuth, authType, authSerial, resp.ReqID, userIP, ErrSuccess)
 		if s.trustedNAS(nasHost(nas, s.cfg.NASPort)) {
 			if wire, err := aff.Encode(); err == nil && s.conn != nil {
 				if _, err := s.conn.WriteTo(wire, mustResolveUDP(nasAddr(nas, s.cfg.NASPort))); err != nil {
@@ -651,7 +657,8 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 	if !ok {
 		return ErrNoSession
 	}
-	p := NewPacket(TypeReqLogout, 0, serial, 0, userIP, 0)
+	logoutSerial := s.nextSerial()
+	p := NewPacket(TypeReqLogout, 0, logoutSerial, 0, userIP, 0)
 	if _, err := s.sendAndWait(nas, p); err != nil {
 		return err
 	}
