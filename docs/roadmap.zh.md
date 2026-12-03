@@ -336,7 +336,7 @@
 - **关联编号**：`TR-F006` / `TR-F018`
 - **目标**：以实际设备抓包实现 Type 48 `REQ_MACBINDING_INFO` / Type 49 `ACK_MACBINDING_INFO`，并与 RADIUS 用户 MAC 绑定字段共用权威数据。
 - [x] M15.1 Type 49 ErrCode 0/1 语义、无论命中与否均响应；Type 48 不触发 Portal Challenge/Auth。
-- [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，统一 MAC 格式，重复绑定 fail-closed；保留 RADIUS NAS 侧发起 Access-Request 的职责。
+- [x] M15.2 Type 48 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，Portal 与 RADIUS 绑定校验共用 MAC 格式规范化，重复绑定 fail-closed；保留 RADIUS NAS 侧发起 Access-Request 的职责。
 - [x] M15.3 支持抓包显示的 Version=1 并在 Type 49 回显请求版本；新增协议单元测试。
 - [ ] M15.4 补充原始 UDP 报文逐字节集成验收（当前缺少 Version=1 对应头长度、Session-ID / Bas-IP / NAS-ID TLV 数值类型及完整十六进制报文；且 Portal Session-ID 示例 `22:f9:24:87:e3:d8` 与 RADIUS User-Name / Calling-Station-Id 示例 MAC 不一致，需提供修正后的同一终端抓包）。
 - **交付状态**：实现已进入功能分支 PR；测试 / 构建 / lint 尚未在本执行环境运行，真实 NAS 联调待验证。
