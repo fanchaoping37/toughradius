@@ -473,7 +473,7 @@ CHAP 密码算法为 MD5(ReqID 低 8 位 || Password || 16-byte Challenge)。本
 
 **Type 14 心跳报文（Portal → NAS）**
 
-用户提供的 Type 14 报文方向标签为 aaa-nas → NAS，包含 UserIP、SerialNo、ReqID 和 Text-Info 0x05。其抓包解码名称为 NTF_USER_HEARTBEA；新华三公开资料将 Type 14 命名为 NTF_HEARTBEAT（Portal 服务器周期性发往接入设备）。代码提供显式单向发送方法，不启动未确认的周期任务。新华三资料另有 Type 15 NTF_USER_HEARTBEAT / Type 16 ACK_NTF_USER_HEARTBEAT 用户同步交互；本次抓包没有 Type 15/16，暂不实现。
+用户提供的 Type 14 报文方向标签为 aaa-nas → NAS，包含 UserIP、SerialNo、ReqID 和 Text-Info 0x05。其抓包解码名称为 NTF_USER_HEARTBEA；新华三公开资料将 Type 14 命名为 NTF_HEARTBEAT（Portal 服务器周期性发往接入设备）。代码提供显式单向发送方法，不启动未确认的周期任务。新华三官方资料还定义 NTF_USER_HEARTBEAT / ACK_NTF_USER_HEARTBEAT 两个用户同步消息名称；第三方 Wireshark dissector 将其映射为 Type 15/16。本次抓包没有这两个报文，暂不实现。
 
 Type 50 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID 0x30、NAS-Port-ID 0x50、Session-Start-Time 0x31、HTTP-User-Agent 0x34。
 
