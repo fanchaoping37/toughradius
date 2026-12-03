@@ -80,7 +80,7 @@ func TestParseCapturedType48Hex(t *testing.T) {
 	if got := p.MacAddress(); got != "22:F9:24:87:E3:D8" {
 		t.Fatalf("MAC = %q", got)
 	}
-	if got := p.GetAttr(AttrBasIP); !bytes.Equal(got, []byte{172, 10, 3, 25}) {
+	if got, _ := p.GetAttr(AttrBasIP); !bytes.Equal(got, []byte{172, 10, 3, 25}) {
 		t.Fatalf("BAS-IP bytes = %v", got)
 	}
 	if got := p.GetStringAttr(AttrNASID); got != "SX-QZY-bas" {
