@@ -28,7 +28,7 @@ type NAS struct {
 	Secret string // Portal shared secret
 }
 
-// MacQuery describes a MAC_QUERY (type 0x30 / 48) received from a NAS. It is
+// MacQuery describes a REQ_MACBINDING_INFO (type 0x30 / 48) received from a NAS. It is
 // the "MAC cache query" used by MAC-first / MAC-trigger authentication: the
 // device asks whether this terminal MAC is already bound to a subscriber.
 type MacQuery struct {
@@ -301,10 +301,10 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 		}
 		s.ackNotification(TypeAckStatus, packet, secret, remote)
 	case TypeReqMacBindingInfo:
-		// MAC_QUERY is a request-style packet (authenticator computed with a
+		// REQ_MACBINDING_INFO is a request-style packet (authenticator computed with a
 		// zeroed field), so Verify is called with a nil requestAuth.
 		if !packet.Verify(secret, nil) {
-			zap.L().Warn("portal MAC_QUERY invalid authenticator", zap.String("remote", host))
+			zap.L().Warn("portal REQ_MACBINDING_INFO invalid authenticator", zap.String("remote", host))
 			return
 		}
 		s.handleMacQuery(packet, secret, remote, host)
