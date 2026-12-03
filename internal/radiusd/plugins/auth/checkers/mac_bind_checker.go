@@ -41,8 +41,12 @@ func (c *MacBindChecker) Check(ctx context.Context, authCtx *auth.AuthContext) e
 	}
 
 	// e.g., if both the user MAC and request MAC are present, ensure they match
-	if common.IsNotEmptyAndNA(user.MacAddr) && vendorReq.MacAddr != "" && user.MacAddr != vendorReq.MacAddr {
-		return errors.NewMacBindError()
+	if common.IsNotEmptyAndNA(user.MacAddr) && vendorReq.MacAddr != "" {
+		userMAC := common.NormalizeMACAddress(user.MacAddr)
+		requestMAC := common.NormalizeMACAddress(vendorReq.MacAddr)
+		if userMAC == "" || requestMAC == "" || userMAC != requestMAC {
+			return errors.NewMacBindError()
+		}
 	}
 
 	return nil
