@@ -614,7 +614,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 | EAP-TLS | 13 | 完整 TLS 握手、CA 链校验、身份映射、分片、MPPE | 已实现 |
 | PEAPv0 | 25 | TLS 隧道 + 内层 EAP-MSCHAPv2 + MPPE | 已实现（注释滞后称未实现） |
 | EAP-TTLS | 21 | TLS 隧道 + 内层 PAP / MS-CHAPv2 | 已实现；其他内层方法未实现 |
-| EAP-pwd | 52（**非 103**，RFC 5931） | P-256 PWE/Commit/Confirm、MSK/EMSK | 已实现 |
+| EAP-pwd | 52（**非 103**，RFC 5931） | handler 与 registry 代码已存在；`EapMethod` 配置枚举尚未开放，M12 完整配置 / 互通验收未完成 | 部分实现（不可宣称已交付） |
 | EAP-OTP | 5 | `HandleResponse` 恒返回 `ErrOTPNotConfigured` | 未实现（未注册，避免绕过） |
 | EAP-SIM / AKA / AKA' / FAST / TEAP | 18/23/50/43/55 | 仅常量 | 未实现（SIM/AKA 需 AuC） |
 
@@ -732,7 +732,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | RADIUS Access | 已实现，待验收 | 9 阶段管线、PAP/CHAP、策略、限流、MA；全接入类型统一入站；出站代理统一 PAP（D2）；MA 默认 `enforce` + EAP 强制 / 代理响应核验（D5）；RFC 5080 精确响应缓存与 Proxy-State 回送（D6） | 设备互通、属性矩阵、并发压测；出站 PAP 与 MA 策略待运营商 AAA / NAS 互通验证；多实例共享会话状态 |
 | Accounting / Session | 已实现，待设备联调 | Start/Interim/Stop、RFC 合规、去重、话单、Stop-Missing/乱序/NAS 重启/死信对账；缺失 Stop 只标 `STOP_MISSING`（D1）；按会话增量计费正常路径已接线（D3） | 账单侧金额核对、报表导出、多实例并发、离线候选处置流程 |
 | 代理 / 抄送 / 漫游 | 已实现，待验收 | realm 路由、三种池、出站仅 PAP 凭据转换、DAS 中继；replicate 异步旁路（7.3）；上游下线按模式 DM/Stop（D4） | 主动健康检查、EAP 代理、多实例会话、设备联调 |
-| EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS/PWD | SIM/AKA/FAST/TEAP/OTP 需外部 AuC/OTP 服务，保持边界外；真实客户端互通 |
+| EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS 已接线；PWD handler 与 registry 存在但配置枚举和 M12 验收未完成 | PWD 完整配置与真实客户端互通；SIM/AKA 需外部 AuC，FAST/TEAP/OTP 尚未交付 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎与正常路径接线（D3）；账期结算、发票、CSV 导出、信用控制与欠费自动停机 | 账单侧金额核对、并发压测、真实商户回调 |
 | CoA / Disconnect | 已实现，待验收 | RFC 5176、任务持久化、固定 ID 重投、DAS 双来源隔离与属性白名单；上游下线 DM/Stop（D4）；欠费停机 durable outbox；`unknown` 终局语义、租约 fencing、重启重投（托管密钥解析）、审计查询/CSV/JSON 导出 | 多实例并发与真实设备联调；给上游的 Accounting-Stop 未纳入 durable outbox |
 | Portal V2 + 用户 Portal Web | 已实现，待设备联调 | **单一 UDP 50100 收发共用（主流不分离）**、标准 MAC_QUERY 0x30 / ACK_MAC_QUERY 0x31、auth_ticket、管理桥；托管 `/index` / `/indexv1`~`/indexv99` 登录页与自助服务；**双入口**（NAS 推送取 URL 参数 / 主动访问取 TCP 源地址）、**多 NAS 页面映射**（`portal_nas.login_path` + 页面下拉切换）；binding_token 绑定终端 IP/NAS/入口模式、签名会话令牌、限流；自助查询/下单/充值/改密 API；`portal_mac_binding` 与可选无感知 MAC 认证 | V3/H3C、PROJECT-JAVA 私有 MAC-Trigger、NAS Portal Client 需厂商抓包，保持边界外；ACK_MAC_QUERY 逐字节语义与 RADIUS 侧 MAC 凭据策略需设备抓包；多实例 sticky、真实设备互通与 NAT 场景需客户验收 |
