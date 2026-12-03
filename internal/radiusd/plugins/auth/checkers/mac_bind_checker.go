@@ -45,10 +45,11 @@ func (c *MacBindChecker) Check(ctx context.Context, authCtx *auth.AuthContext) e
 			return errors.NewMacBindError()
 		}
 		usernameMAC := common.NormalizeMACAddress(rfc2865.UserName_GetString(authCtx.Request.Packet))
-		requestMAC := common.NormalizeMACAddress(vendorReq.MacAddr)
+		requestMAC := common.NormalizeMACAddress(rfc2865.CallingStationID_GetString(authCtx.Request.Packet))
 		if usernameMAC == "" || requestMAC == "" || usernameMAC != requestMAC {
 			return errors.NewMacBindError()
 		}
+		vendorReq.MacAddr = requestMAC
 	}
 
 	// Enforce the account's configured MAC binding when enabled.
