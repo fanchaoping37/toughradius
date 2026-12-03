@@ -203,7 +203,9 @@ func main() {
 		portalSvc.RequireTicket = true
 		portal.SetActiveService(portalSvc)
 
-		// Load enabled Portal NAS devices from the database before listening.
+		// Load enabled Portal NAS source addresses from the database before listening.
+		// Portal V2 has no packet shared-secret authenticator; source registration
+		// and network ACLs are the trust boundary.
 		var portalNases []domain.PortalNas
 		if err := application.DB().Where("status = ?", "enabled").Find(&portalNases).Error; err != nil {
 			log.Printf("load portal NAS devices failed: %v", err)
