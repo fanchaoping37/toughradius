@@ -430,7 +430,7 @@ ToughRADIUS 现状：
 - **本次确认的 Type 48 原始报文（CAPTURE）**：报文开头为 `01 30`，没有 `00 00` 前缀；16 字节固定头按偏移解析：Version(1)、Type(1)、AuthType(1)、Reserved(1)、SerialNo(2)、ReqID(2)、UserIP(4)、UserPort(2)、ErrCode(1)、AttrNum(1)，TLV 从偏移 16 开始。该 Portal 报文没有独立 MD5 Authenticator 字段。
 - **Type 48 TLV 数值已确认**：`0x0b` 长度 8 为六字节二进制 MAC；`0x0a` 长度 6 为四字节二进制 BAS-IP；`0x30` 长度 12 为 NAS-ID 字符串。用户给出的样例解析为 MAC `7C:67:A2:C2:8C:AB`、BAS-IP `172.10.3.25`、NAS-ID `SX-QZY-bas`。
 - **Type 49 ErrCode**：`ErrCode=0` 表示 MAC 绑定查询成功；`ErrCode=1` 表示查询失败 / 没有有效绑定。无论命中与否都必须回复 Type 49；未命中不能静默丢弃请求。Type 49 原始响应抓包尚未提供，当前按 Type 48 的 16 字节头布局回显关联字段；完整响应属性布局仍待设备证据确认。
-- **唯一数据源**：查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。查询命中返回真实账号 `RadiusUser.Username`，不是 MAC；重复绑定 fail-closed。
+- **唯一数据源**：查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。查询命中解析真实账号 `RadiusUser.Username` 作为内部绑定结果，供 Portal Web binding token 使用；Type 49 成功响应是否携带用户名 TLV 尚无抓包证据，当前不在报文中臆造该属性；重复绑定 fail-closed。
 - **认证身份边界**：Portal Web 登录使用 MAC 绑定解析出的用户账号作为账号识别/代理认证上下文，Web 密码认证仍走独立 Portal Challenge/Auth。RADIUS 普通账号认证的 User-Name 是账号；RADIUS MAC 认证的 User-Name 是小写 MAC，且同时携带 Calling-Station-Id。RADIUS MAC 认证检测必须规范化比较这两个 MAC 字段；MAC 格式 User-Name 缺少或不匹配 Calling-Station-Id 时拒绝认证。
 - **业务边界**：Type 48/49 查询本身不触发 Portal Challenge/Auth；NAS 根据 Type 49 结果决定后续行为。Portal Web 登录由浏览器提交账号密码，Portal 发 Challenge/Auth 给 NAS，NAS 再向 RADIUS 发 Access-Request。
 - **与 PROJECT-JAVA 私有 MAC-Trigger 的区别**：5.3 节仍描述另一套独立私有协议，不能按相同 Type 48/49 编号推断报文兼容。
