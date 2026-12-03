@@ -100,6 +100,7 @@ type Session struct {
 
 type pendingRequest struct {
 	expectedType MessageType
+	expectedHost string
 	result       chan *Packet
 }
 
@@ -287,7 +288,7 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 
 	switch packet.Type {
 	case TypeAckChallenge, TypeAckAuth, TypeAckLogout, TypeAckInfo:
-		s.handleAck(packet)
+		s.handleAck(packet, host)
 	case TypeNtfLogout:
 		s.handleNtfLogout(packet, remote)
 	case TypeStatusNotify:
@@ -300,11 +301,11 @@ func (s *Server) handlePacket(data []byte, remote net.Addr) {
 	}
 }
 
-func (s *Server) handleAck(packet *Packet) {
+func (s *Server) handleAck(packet *Packet, host string) {
 	s.mu.RLock()
 	pend, ok := s.pending[packet.SerialNo]
 	s.mu.RUnlock()
-	if !ok || packet.Type != pend.expectedType {
+	if !ok || packet.Type != pend.expectedType || host != pend.expectedHost {
 		return // late, duplicate, or unrelated response
 	}
 	select {
@@ -425,7 +426,7 @@ func (s *Server) sendAndWait(nas *NAS, packet *Packet) (*Packet, error) {
 	if expectedType == 0 {
 		return nil, fmt.Errorf("portal: no response type defined for %s", packet.Type)
 	}
-	pend := &pendingRequest{expectedType: expectedType, result: make(chan *Packet, 1)}
+	pend := &pendingRequest{expectedType: expectedType, expectedHost: host, result: make(chan *Packet, 1)}
 	s.mu.Lock()
 	s.pending[packet.SerialNo] = pend
 	s.mu.Unlock()
