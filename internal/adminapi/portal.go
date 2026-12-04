@@ -373,7 +373,7 @@ func UpdatePortalMacBinding(c echo.Context) error {
 	})
 }
 
-// DeletePortalMacBinding removes a MAC cache entry (immediate unbind).
+// DeletePortalMacBinding deletes only the Portal terminal-registration row; it does not change RadiusUser MAC policy.
 func DeletePortalMacBinding(c echo.Context) error {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
