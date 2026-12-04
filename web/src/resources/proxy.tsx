@@ -272,14 +272,14 @@ const macBindingShowActions = (
   <TopToolbar>
     <ListButton />
     <ActionButton
-      label="解绑(禁用)"
+      label="解绑用户 MAC"
       path="/portal-mac-bindings/:id"
       method="PUT"
       useRecord
-      confirmText="禁用后该 MAC 的 MAC_QUERY 将返回未绑定，用户需重新输入账号密码。"
+      confirmText="将同时清除该账号 radius_user 中匹配的 mac_addr 和 bind_mac，并禁用 Portal 终端登记记录。解绑后 Type 48 与 RADIUS MAC 绑定策略均不再使用该 MAC。此操作不可自动恢复，请确认。"
       fields={[{
-        name: 'status', label: '状态', type: 'select', required: true, defaultValue: 'disabled',
-        options: [{ value: 'disabled', label: 'disabled' }, { value: 'enabled', label: 'enabled' }],
+        name: 'status', label: '操作', type: 'select', required: true, defaultValue: 'disabled',
+        options: [{ value: 'disabled', label: '解绑并禁用' }],
       }]}
     />
     <ActionButton
