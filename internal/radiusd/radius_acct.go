@@ -69,11 +69,16 @@ func (s *AcctService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
 		return
 	}
 
-	// Resolve the NAS secret for this Accounting protocol operation only.
-	nasSecret, err := s.ResolveNASSecret(r.Context(), nas)
-	if err != nil {
-		s.logAcctError("resolve_nas_secret", nasrip, "", err)
-		return
+	// PacketServer already resolved and attached the exact source-NAS secret
+	// used to parse this packet. Reuse it so a concurrent secret rotation cannot
+	// change the authenticator context between decode and Accounting handling.
+	nasSecret := r.Secret
+	if len(nasSecret) == 0 {
+		nasSecret, err = s.ResolveNASSecret(r.Context(), nas)
+		if err != nil {
+			s.logAcctError("resolve_nas_secret", nasrip, "", err)
+			return
+		}
 	}
 	r.Secret = nasSecret
 	r.Secret = nasSecret //nolint:staticcheck
