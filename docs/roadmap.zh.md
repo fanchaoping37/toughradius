@@ -46,7 +46,7 @@
 | M14 | 认证后端扩展（LDAP / AD bind，PAP 族） | TR-F025 | P2 | 进行中 |
 | M15 | Portal V2 普通交互、通知与 MAC 绑定协议闭环 | TR-F006 / TR-F018 | P1 | 源码已修正，未测试 / 待设备验收 |
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
-| M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收；密码哈希化待 AAA 整体改造 |
+| M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |\n| M18 | AAA 订户密码凭据安全迁移 | TR-F007 / TR-F022 | P1 | 本地 RADIUS 订户 PAP/CHAP/MS-CHAP 凭据已接线；未测试；EAP 按要求暂缓，Realm 映射密码与 LDAP bind 密码仍待迁移 |
 
 ---
 
@@ -362,12 +362,25 @@
 - **目标**：完善用户设备、账户、账单、订单、充值、密码修改和主动下线后的状态反馈；管理员解绑必须修改 RADIUS 权威绑定，而不是只处理 Portal 终端登记记录。
 - [x] M17.1 用户设备接口返回设备列表：合并 `portal_mac_binding` 最近终端登记与 `radius_online` 在线会话；列表只作展示，当前签名会话对应设备才开放用户自助解绑。
 - [x] M17.2 密码修改增加确认密码、长度/重复密码检查、当前密码条件更新、失败原因反馈与不含口令的审计日志。
-- [ ] M17.2a **密码存储安全待 AAA 整体改造**：当前 `RadiusUser.Password` 仍为明文兼容字段；需设计密码哈希/凭据版本与 RADIUS PAP / CHAP 校验兼容迁移，不能在 Portal 单独哈希后破坏认证。
+- [x] M17.2a **本地订户凭据安全迁移**：已由 M18 实施 bcrypt PAP verifier + AES-GCM CHAP/MS-CHAP 密文凭据、启动时旧明文迁移与统一写入。
 - [x] M17.3 自助服务展示账户资料、充值流水（`recharge` / `card_redeem`）、资产流水、账单与最近订单；订单按当前令牌账号查询。
 - [x] M17.4 用户主动下线后保留自助令牌，页面轮询状态并以 NAS Accounting Stop 确认离线；不把 Portal 请求成功误报为 Accounting 已下线。
 - [x] M17.5 管理后台「Portal MAC绑定」详情页与「RADIUS 用户详情」均增加真正解绑动作；分别按 Portal 登记 ID / 用户 ID 定位，事务内校验并清空 `radius_user.mac_addr`、设置 `bind_mac=0`、禁用关联登记并写管理员审计。删除 Portal 登记记录与真正解绑明确区分。
 - **登录页现状**：托管登录页的基础认证闭环已实现（NAS 推送 / 主动访问、多 NAS 选择、CHAP/PAP、认证结果和成功后的自助入口）；本里程碑补齐的是登录成功后的自助服务，不是重新实现 Portal Challenge/Auth。
 - **交付状态**：代码直接提交 `develop`；按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调。数据库事务 / 方言 SQL、管理权限、Accounting 轮询和前端展示待验证。支付订单目前展示创建与状态，不代表在线支付闭环完成。
+
+## M18：AAA 订户密码凭据安全迁移
+
+- [x] M18.1 新增 `internal/credential`：统一生成 bcrypt verifier 与 `RADIUS_USER_PASSWORD` AES-256-GCM vault 凭据，按用户 ID + 密码版本生成不可变引用。
+- [x] M18.2 扩展 `radius_user` 的 `password_hash/password_secret_ref`；旧 `password` 列保留为迁移源，迁移后清空且不再通过 JSON 暴露。
+- [x] M18.3 RADIUS PAP 直接校验 bcrypt，不解密原口令；CHAP / MS-CHAP 仅在协议计算需要时通过 vault 解析明文；CHAP 响应使用常量时间比较。
+- [x] M18.4 管理端用户创建/改密、批量导入、Portal 自助改密、demo-seed 统一走凭据管理器。
+- [x] M18.5 启动时在服务监听前迁移旧明文；缺少主密钥、hash/ref 元数据不完整或迁移失败时启动失败关闭。
+- [ ] M18.6 将 `radius_realm_route.mapped_password` 纳入独立托管凭据，代理 PAP 仅通过受控 resolver 获取明文；迁移现有配置并隐藏管理 API 回显。
+- [ ] M18.7 将 LDAP `SearchBindPassword` 纳入 SecretVault，配置读取时按类型解析，配置 API / 日志不得回显明文。
+- [ ] M18.8 按用户要求继续暂缓 EAP；未来恢复 EAP 时，统一改造 `eap.PasswordProvider`，确保 EAP-MD5 / MS-CHAPv2 / TTLS-PAP 不绕过凭据服务。
+- **部署前置**：首次升级前备份数据库；配置并备份 `TOUGHRADIUS_SECRET_MASTER_KEY` 或版本化 `TOUGHRADIUS_SECRET_MASTER_KEYS`。迁移有旧明文的数据库时缺少主密钥会拒绝启动；丢失密钥会导致 CHAP/MS-CHAP 无法恢复口令。密钥轮换不得删除仍被密文引用的旧版本。
+- **验证状态**：按用户要求未运行测试、构建、lint、数据库升级演练或真实 NAS 联调；本里程碑代码状态尚待验证，不能标记生产验收完成。
 
 ## Agent 排期约定
 
