@@ -61,7 +61,11 @@ func newLDAPCredentialBackend(settings ldapauth.Settings) *ldapCredentialBackend
 
 // ldapBackend returns a backend bound to the service's application context.
 func (s *AuthService) ldapBackend() *ldapCredentialBackend {
-	return newLDAPCredentialBackend(s.AppContext())
+	backend := newLDAPCredentialBackend(s.AppContext())
+	backend.resolveSecret = func(ctx context.Context, configured, expectedType string) (string, error) {
+		return secretvault.ResolveConfigured(ctx, s.Secrets, configured, expectedType)
+	}
+	return backend
 }
 
 // config loads the current ldap.* configuration, or a zero Config (Enabled
