@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,15 +13,17 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"gorm.io/gorm"
+	"errors"
 	"gorm.io/gorm/clause"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
 // backupVersion identifies the backup payload schema.
-const backupVersion = "9.0"
+const backupVersion = "9.1"
 
 // supportedBackupMajor is the only schema major version restoreSystem accepts.
 const supportedBackupMajor = "9"
@@ -63,6 +66,59 @@ type SystemBackup struct {
 	// working after a restore. Restores older backups without this field
 	// simply skip the table.
 	Certs []SystemBackupCert `json:"certs,omitempty"`
+	Upstreams []domain.RadiusUpstream `json:"upstreams,omitempty"`
+	RealmRoutes []domain.RadiusRealmRoute `json:"realm_routes,omitempty"`
+	PortalNas []domain.PortalNas `json:"portal_nas,omitempty"`
+	SecretRefs []SystemBackupSecretRef `json:"secret_refs,omitempty"`
+	Secrets []SystemBackupSecret `json:"credential_secrets,omitempty"`
+	SecretAudits []domain.CredentialSecretAudit `json:"credential_secret_audits,omitempty"`
+}
+
+// SystemBackupSecretRef restores a hidden model field without exposing it in
+// ordinary model JSON or management API responses.
+type SystemBackupSecretRef struct {
+	Entity string `json:"entity"`
+	ID int64 `json:"id,string"`
+	Type string `json:"type"`
+	Ref string `json:"ref"`
+}
+
+// SystemBackupSecret contains only authenticated ciphertext, never plaintext.
+// Backups must be protected as sensitive artifacts and restored with the same
+// SecretVault master-key ring.
+type SystemBackupSecret struct {
+	Type string `json:"type"`
+	Ref string `json:"ref"`
+	Version int `json:"version"`
+	KeyVersion int `json:"key_version"`
+	Algorithm string `json:"algorithm"`
+	Nonce string `json:"nonce"`
+	Ciphertext string `json:"ciphertext"`
+	Fingerprint string `json:"fingerprint"`
+	Status string `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func backupSecret(row domain.CredentialSecret) SystemBackupSecret {
+	return SystemBackupSecret{
+		Type: row.Type, Ref: row.Ref, Version: row.Version, KeyVersion: row.KeyVersion,
+		Algorithm: row.Algorithm, Nonce: base64.StdEncoding.EncodeToString(row.Nonce),
+		Ciphertext: base64.StdEncoding.EncodeToString(row.Ciphertext), Fingerprint: row.Fingerprint,
+		Status: row.Status, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+}
+
+func (s SystemBackupSecret) domainRecord() (domain.CredentialSecret, error) {
+	nonce, err := base64.StdEncoding.DecodeString(s.Nonce)
+	if err != nil { return domain.CredentialSecret{}, fmt.Errorf("invalid secret nonce encoding") }
+	ciphertext, err := base64.StdEncoding.DecodeString(s.Ciphertext)
+	if err != nil { return domain.CredentialSecret{}, fmt.Errorf("invalid secret ciphertext encoding") }
+	return domain.CredentialSecret{
+		Type: s.Type, Ref: s.Ref, Version: s.Version, KeyVersion: s.KeyVersion,
+		Algorithm: s.Algorithm, Nonce: nonce, Ciphertext: ciphertext,
+		Fingerprint: s.Fingerprint, Status: s.Status, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+	}, nil
 }
 
 // SystemBackupCert is the backup serialization of a domain.SysCert record.
@@ -134,6 +190,81 @@ func backupSystem(c echo.Context) error {
 	if err := db.Find(&backup.Operators).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export operators", err.Error())
 	}
+	// Export related records and all managed encrypted records so a restore
+	// can reattach references without ever serializing plaintext credentials.
+	if err := db.Find(&backup.Upstreams).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export RADIUS upstreams", err.Error())
+	}
+	if err := db.Find(&backup.RealmRoutes).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export RADIUS realm routes", err.Error())
+	}
+	if err := db.Find(&backup.PortalNas).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export Portal NAS", err.Error())
+	}
+	addRef := func(entity string, id int64, configured, expectedType string) error {
+		if configured == "" { return nil }
+		secretType, ref, ok := secretvault.ParseReference(configured)
+		if !ok { return fmt.Errorf("%s id=%d contains a non-managed credential; startup migration is required", entity, id) }
+		if secretType != expectedType { return fmt.Errorf("%s id=%d has an unexpected SecretVault type", entity, id) }
+		backup.SecretRefs = append(backup.SecretRefs, SystemBackupSecretRef{Entity: entity, ID: id, Type: secretType, Ref: ref})
+		return nil
+	}
+	for i := range backup.Nas {
+		if err := addRef("nas", backup.Nas[i].ID, backup.Nas[i].Secret, domain.SecretTypeNASRADIUS); err != nil {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged NAS credential", err.Error())
+		}
+	}
+	for i := range backup.Upstreams {
+		if err := addRef("upstream", backup.Upstreams[i].ID, backup.Upstreams[i].Secret, domain.SecretTypeUpstreamRADIUS); err != nil {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged upstream credential", err.Error())
+		}
+	}
+	for i := range backup.RealmRoutes {
+		if err := addRef("realm_route", backup.RealmRoutes[i].ID, backup.RealmRoutes[i].MappedPassword, domain.SecretTypePPPoEPassword); err != nil {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged PPPoE credential", err.Error())
+		}
+	}
+	for i := range backup.Users {
+		if backup.Users[i].Password != "" {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged subscriber credential", nil)
+		}
+		if err := addRef("radius_user", backup.Users[i].ID, backup.Users[i].PasswordSecretRef, domain.SecretTypeRadiusUserPassword); err != nil {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: invalid subscriber credential reference", err.Error())
+		}
+	}
+	for i := range backup.PortalNas {
+		if err := addRef("portal_nas", backup.PortalNas[i].ID, backup.PortalNas[i].Secret, domain.SecretTypePortalNAS); err != nil {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged legacy Portal credential", err.Error())
+		}
+	}
+	for i := range backup.Configs {
+		if backup.Configs[i].Value == "" { continue }
+		if secretType, ref, ok := secretvault.ParseReference(backup.Configs[i].Value); ok {
+			backup.SecretRefs = append(backup.SecretRefs, SystemBackupSecretRef{
+				Entity: "sys_config:" + backup.Configs[i].Type + "/" + backup.Configs[i].Name,
+				ID: backup.Configs[i].ID, Type: secretType, Ref: ref,
+			})
+			backup.Configs[i].Value = ""
+		} else if backup.Configs[i].Type == "ldap" && backup.Configs[i].Name == "SearchBindPassword" {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: LDAP Search Bind credential is not managed", nil)
+		}
+	}
+	var secretRows []domain.CredentialSecret
+	if err := db.Find(&secretRows).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export managed credentials", err.Error())
+	}
+	vault, err := secretvault.New(db)
+	if err != nil { return fail(c, http.StatusInternalServerError, "SECRET_VAULT_ERROR", "SecretVault unavailable", nil) }
+	for _, row := range secretRows {
+		if err := vault.ValidateRecord(row); err != nil {
+			return fail(c, http.StatusConflict, "SECRET_VAULT_INVALID", "Backup refused: a managed credential cannot be authenticated", err.Error())
+		}
+		backup.Secrets = append(backup.Secrets, backupSecret(row))
+	}
+	if err := db.Order("id ASC").Find(&backup.SecretAudits).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export credential audit history", err.Error())
+	}
+
 	var certs []domain.SysCert
 	if err := db.Find(&certs).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export certificates", err.Error())
@@ -182,6 +313,10 @@ type SystemRestoreResult struct {
 	Operators int `json:"operators"`
 	// Certs is the number of sys_cert records restored.
 	Certs int `json:"certs"`
+	Upstreams int `json:"upstreams"`
+	RealmRoutes int `json:"realm_routes"`
+	PortalNas int `json:"portal_nas"`
+	Secrets int `json:"credential_secrets"`
 }
 
 // restoreSystem imports a previously exported backup file, upserting records
@@ -227,6 +362,49 @@ func restoreSystem(c echo.Context) error {
 		}
 	}
 
+	// Decode and authenticate every encrypted record before touching live tables.
+	vault, err := secretvault.New(GetDB(c))
+	if err != nil { return fail(c, http.StatusInternalServerError, "SECRET_VAULT_ERROR", "SecretVault unavailable", nil) }
+	secretRows := make([]domain.CredentialSecret, 0, len(backup.Secrets))
+	available := make(map[string]bool, len(backup.Secrets))
+	for i, item := range backup.Secrets {
+		row, decodeErr := item.domainRecord()
+		if decodeErr != nil { return fail(c, http.StatusBadRequest, "INVALID_SECRET_BACKUP", "Invalid encrypted credential record", fmt.Sprintf("credential_secrets[%d]: %v", i, decodeErr)) }
+		if err := vault.ValidateRecord(row); err != nil { return fail(c, http.StatusConflict, "SECRET_KEY_MISMATCH", "Backup credentials cannot be authenticated with the configured master-key ring", nil) }
+		key := row.Type + "/" + row.Ref
+		available[key] = true
+		secretRows = append(secretRows, row)
+	}
+	for i := range backup.SecretRefs {
+		ref := backup.SecretRefs[i]
+		if !available[ref.Type+"/"+ref.Ref] {
+			if _, _, err := vault.Resolve(c.Request().Context(), ref.Type, ref.Ref); err != nil {
+				return fail(c, http.StatusConflict, "SECRET_REFERENCE_MISSING", "Backup contains a credential reference without an available encrypted record", nil)
+			}
+		}
+	}
+	for _, ref := range backup.SecretRefs {
+		switch ref.Entity {
+		case "nas":
+			for i := range backup.Nas { if backup.Nas[i].ID == ref.ID { backup.Nas[i].Secret, _ = secretvault.Reference(ref.Type, ref.Ref) } }
+		case "upstream":
+			for i := range backup.Upstreams { if backup.Upstreams[i].ID == ref.ID { backup.Upstreams[i].Secret, _ = secretvault.Reference(ref.Type, ref.Ref) } }
+		case "realm_route":
+			for i := range backup.RealmRoutes { if backup.RealmRoutes[i].ID == ref.ID { backup.RealmRoutes[i].MappedPassword, _ = secretvault.Reference(ref.Type, ref.Ref) } }
+		case "radius_user":
+			for i := range backup.Users { if backup.Users[i].ID == ref.ID { backup.Users[i].PasswordSecretRef = ref.Ref } }
+		case "portal_nas":
+			for i := range backup.PortalNas { if backup.PortalNas[i].ID == ref.ID { backup.PortalNas[i].Secret, _ = secretvault.Reference(ref.Type, ref.Ref) } }
+		default:
+			if strings.HasPrefix(ref.Entity, "sys_config:") {
+				for i := range backup.Configs {
+					want := "sys_config:" + backup.Configs[i].Type + "/" + backup.Configs[i].Name
+					if want == ref.Entity { backup.Configs[i].Value, _ = secretvault.Reference(ref.Type, ref.Ref) }
+				}
+			}
+		}
+	}
+
 	result := SystemRestoreResult{}
 	upsert := clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
@@ -234,11 +412,39 @@ func restoreSystem(c echo.Context) error {
 	}
 
 	err = GetDB(c).Transaction(func(tx *gorm.DB) error {
+		if len(secretRows) > 0 {
+			if err := tx.Omit("id").Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name:"type"},{Name:"ref"},{Name:"version"}},
+				UpdateAll: true,
+			}).Create(&secretRows).Error; err != nil { return err }
+		}
+		for _, audit := range backup.SecretAudits {
+			var existing domain.CredentialSecretAudit
+			err := tx.Where("type = ? AND ref = ? AND action = ? AND from_version = ? AND to_version = ? AND fingerprint = ? AND created_at = ?",
+				audit.Type, audit.Ref, audit.Action, audit.FromVersion, audit.ToVersion, audit.Fingerprint, audit.CreatedAt).First(&existing).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				audit.ID = 0
+				if err := tx.Create(&audit).Error; err != nil { return err }
+			} else if err != nil { return err }
+		}
+
 		if len(backup.Nodes) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.Nodes).Error; err != nil {
 				return err
 			}
 			result.Nodes = len(backup.Nodes)
+		}
+		if len(backup.Upstreams) > 0 {
+			if err := tx.Clauses(upsert).Create(&backup.Upstreams).Error; err != nil { return err }
+			result.Upstreams = len(backup.Upstreams)
+		}
+		if len(backup.RealmRoutes) > 0 {
+			if err := tx.Clauses(upsert).Create(&backup.RealmRoutes).Error; err != nil { return err }
+			result.RealmRoutes = len(backup.RealmRoutes)
+		}
+		if len(backup.PortalNas) > 0 {
+			if err := tx.Clauses(upsert).Create(&backup.PortalNas).Error; err != nil { return err }
+			result.PortalNas = len(backup.PortalNas)
 		}
 		if len(backup.Nas) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.Nas).Error; err != nil {
@@ -280,6 +486,7 @@ func restoreSystem(c echo.Context) error {
 			}
 			result.Certs = len(certs)
 		}
+		result.Secrets = len(secretRows)
 		return nil
 	})
 	if err != nil {
