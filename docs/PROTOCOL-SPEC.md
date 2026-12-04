@@ -214,16 +214,25 @@ ToughRADIUS 现状：Status-Server（12/13）未确认有独立业务处理，�
 Accounting-Request 的 Request Authenticator 用 RFC 2866 规则，**不能套用** Access-Request 的随机值规则；
 CoA / Disconnect 用 RFC 5176 对应规则。响应必须以原始请求上下文校验。
 
+**协议认证算法与数据库静态加密必须分层，不能互相替代：**
+
+- **RADIUS PAP**：User-Password 按 RFC 2865 §5.2 使用 NAS/上游对应的 Shared Secret 与该请求的 Request Authenticator 执行分块 MD5 隐藏/还原。它不是 CHAP 算法，也不是 SM4-GCM，更不等同于 TLS 传输加密。
+- **RADIUS CHAP**：按 RFC 1994 计算 MD5(CHAP-Identifier || 原始密码 || Challenge) 并比较 CHAP-Password；不得用 PAP 的 User-Password 隐藏算法代替。
+- **MS-CHAPv2**：按 RFC 2759 独立完成 Peer-Challenge、Authenticator-Challenge、ChallengeHash、NT-Response 与 Authenticator Response；需要派生密钥时遵循 RFC 3079。不得把 CHAP-MD5 或 PAP 计算当作 MS-CHAPv2。
+- **Portal V2 CHAP**：只按 Portal 规范计算 ChapPassWord = MD5(ChapID || Password || Challenge)；Portal V2 没有独立的 16 字节 MD5 Authenticator。
+- **数据库存储**：上述模块需要的原始业务凭据（以及 NAS / 上游 Shared Secret、LDAP Bind 密码）在数据库中通过 SecretVault / SM4-GCM 可逆托管；解密仅发生在对应协议处理操作内。SM4 / SM3 只属于静态存储或管理后台单向口令派生，**绝不替代 RADIUS / Portal / PPP 协议线上认证计算**。
+- **PPPoE**：本项目只把托管的 PPPoE 账号密码交给独立代拨网关；网关内 PPP PAP / CHAP 按 PPP 协议实现，本项目不实现或改写 PPP 认证算法。
+
 **华为 ME60 / H3C BRAS 互通注意（厂商资料核对）**：华为 ME60 官方产品资料确认 BRAS 支持 RADIUS 认证、计费与授权，但当前已查到的公开 ME60 资料尚不足以确认各软件版本对 MA 的默认发送策略；不得据此推断 ME60 的 MA 默认必带。H3C 官方 AAA 命令手册明确：RADIUS 认证/计费报文的 MA（Type 80）默认可选，非 EAP 认证请求默认不携带；可通过 `auth-attribute message-authenticator force-mode { request | request-reply }` 与 `acct-attribute message-authenticator force-mode { request | request-reply }` 分别控制。`request` 要求请求携带 MA、响应 MA 若存在则验证；`request-reply` 要求请求和响应都携带。H3C RADIUS Server 侧另有 `radius-server message-authenticator force-reply`。因此，RADIUS 的 Response Authenticator 是 20 字节 RADIUS 固定头内的 16 字节字段；MA 是可选/按策略强制的 Type 80 属性，二者均不能套用于 Portal。项目端 MA `enforce` 是本项目策略，不代表 ME60/H3C 默认行为，部署时必须按 NAS 实际 MA 能力与配置匹配。参考：华为 ME60 产品页（https://e.huawei.com/cn/products/routers/me60，仅证明 ME60 BRAS 产品支持 RADIUS，不证明 MA 默认行为）；华为 RADIUS 说明（https://info.support.huawei.com/info-finder/encyclopedia/en/RADIUS.html）；H3C 官方中文 AAA 配置指南（https://www.h3c.com/cn/d_202601/2740734_30005_0.htm）与英文命令参考（https://www.h3c.com/en/d_202609/2934417_294551_0.htm）。Portal 字段依据《中国移动WLAN业务PORTAL协议规范 V2.0.0》（QB-D-026-2008）§6.2.1–6.2.3。
 
 安全要求：
 
 - Secret 由可信 NAS source identity 解析；**不能只用报文内 NAS-IP-Address / NAS-Identifier 选择 Secret**。
 - NAS RADIUS Secret、上游 RADIUS Secret 与 Web JWT Secret 各自独立；`portal_nas.secret` 是历史兼容字段，不参与 Portal V2 报文认证，也不得拿 RADIUS Secret 代替。其他厂商私有协议凭据仅在对应协议证据明确时单独配置。
-  ToughRADIUS 现状（D9 已接线）：按用途分类的 Secret 类型已建模，支持 `secret://TYPE/ref` 托管引用；
-  `internal/secretvault` 新写入以 SM4-128-GCM 和类型/引用/版本 AAD 保护密文完整性（历史 AES-256-GCM 仅解密兼容），
-  `credential_secret` / `credential_secret_audit` 记录版本与轮换审计；
-  `TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 时拒绝明文。外部 KMS/HSM 仍属部署期替换点，
+  ToughRADIUS 现状（D9 / M18 已接线）：NAS / 上游 RADIUS / LDAP Search Bind / 本地订户 / PPPoE 映射凭据均按类型使用 secret://TYPE/ref；旧数据库明文在监听前迁移。NAS 与上游 RADIUS API 仅返回 secret_configured，LDAP 设置 API 只返回配置状态；NAS 与代理配置缓存只保存引用，运行时由 RADIUS、CoA、LDAP Bind 或代理协议操作按需解密。Portal 历史列只为清理迁移，不参与 Portal V2 报文认证。
+  internal/secretvault 新写入以 SM4-128-GCM 和类型/引用/版本 AAD 保护密文完整性（历史 AES-256-GCM 仅解密兼容），
+  credential_secret / credential_secret_audit 记录版本与轮换审计；
+  TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true 时拒绝明文。外部 KMS/HSM 仍属部署期替换点，
   MAC-Trigger 协议族本身仍在边界外。详见偏差 D9。
 - Authenticator 使用常量时间比较；日志不得输出 Secret、密码、完整认证器或可重放敏感报文。
 - 不支持或未确认的认证器 / 属性组合 **fail closed**。
@@ -641,7 +650,7 @@ D7 / D8 状态不变。** 状态与验收口径以架构基线第 18/19 节为�
 | D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`auth_response_cache.go` 统一包装所有认证响应；`radius_auth_dedup` 原子占位 + 精确响应材料，重发不重跑管线/代理/replicate；Proxy-State 按请求顺序回送并重算 MA。计费 raw record + dead letter 保留 ACK 后崩溃恢复路径；代理 replicate / PANABIT 仍为 best-effort，不宣称逐目的地 durable outbox | 多实例共享会话状态、代理逐目的地 Outbox 与跨重启上游 Stop 重投仍待实现/联调；不得序列化本机 UDP/TLS 资源 | 5.1 / 6.1 / 7.2 |
 | D7 | Portal 线上格式与源码实现不一致 | 中国移动 WLAN Portal V2.0.0 §6.2 定义 16 字节固定头 + TLV，无独立 MD5 Authenticator；用户 Type 48/49/52 抓包也为 16 字节头 | `internal/portal/protocol.go` 与 `server.go` 已统一 16 字节固定头、TLV 偏移 16、无 Portal 包级 MD5；旧 20/32 字节布局已删除 | **源码修正完成**；未运行测试/构建，真实设备互通、Type 49 成功响应属性与通知 ACK 语义待抓包验收 | 10.2 / 10.3 |
 | D8 | MAC-Trigger / NAS Portal Client 未实现 | 本文 5.2 / 5.3、架构基线 10.3 | 仓库无对应实现；`internal/portal` 仅为华为/CMCC Portal V2 Server | 保持 `UNVERIFIED / 边界外`；如立项，另建独立协议包并按 5.4 证据门槛启用 | 10.3 / 11.1 |
-| D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：按用途分类的 Secret 独立、KMS/HSM、密文完整性、轮换审计 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`internal/secretvault` 提供类型化 Secret、`secret://TYPE/ref`、SM4-128-GCM + AAD 完整性、SM3-HMAC 指纹、版本轮换与审计表；旧 AES-256-GCM 仅解密兼容；管理 API 只返回元数据；`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 拒绝明文；NAS / 上游 / Portal / Web / 订户密码 / 运营商映射密码已接入解析 | 外部 KMS/HSM、主密钥备份/吊销流程和真实部署验证未完成；MAC-Trigger 协议族仍在边界外 | 4.3 |
+| D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：按用途分类的 Secret 独立、KMS/HSM、密文完整性、轮换审计 | **已接线（2026-12-04，M18 外部凭据收敛）**：除既有订户与运营商映射密码外，NAS RADIUS、上游 RADIUS、LDAP Search Bind 与 Portal 历史字段均纳入独立 Secret 类型并在启动监听前迁移旧明文；NAS / 上游缓存仅保存引用，协议处理前按需解密；管理 API / 配置 API 不返回明文、密文或托管引用；配置更新日志不输出值。RADIUS PAP、CHAP、MS-CHAPv2 与 Portal CHAP 各自遵循独立协议算法，SM4 / SM3 不进入线上认证计算。 | 外部 KMS/HSM、主密钥备份/吊销流程和真实部署验证未完成；MAC-Trigger 协议族仍在边界外 | 4.3 |
 
 ---
 
