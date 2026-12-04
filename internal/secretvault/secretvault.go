@@ -35,7 +35,7 @@ const (
 	EnvMasterKeys = "TOUGHRADIUS_SECRET_MASTER_KEYS"
 	// EnvMasterKey is the single-key fallback with version 1.
 	EnvMasterKey = "TOUGHRADIUS_SECRET_MASTER_KEY"
-	// EnvRequireManaged rejects plain secrets when set to true.
+	// EnvRequireManaged requires a master key at startup when set to true; runtime resolvers always reject plaintext.
 	EnvRequireManaged = "TOUGHRADIUS_REQUIRE_MANAGED_SECRETS"
 
 	AlgorithmSM4GCM     = "SM4-128-GCM"
@@ -66,6 +66,7 @@ var validTypes = map[string]bool{
 	domain.SecretTypePPPoEPassword: true,
 	domain.SecretTypeOpenAPI:          true,
 	domain.SecretTypeLDAPBindPassword: true,
+	domain.SecretTypeWebhookHMAC: true,
 }
 
 // Provider stores and resolves managed secrets.
@@ -84,10 +85,14 @@ func New(db *gorm.DB) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	requireManaged := strings.EqualFold(strings.TrimSpace(os.Getenv(EnvRequireManaged)), "true")
+	if requireManaged && len(keys) == 0 {
+		return nil, ErrNoMasterKey
+	}
 	return &Provider{
 		db:               db,
 		keys:             keys,
-		requirePlaintext: strings.EqualFold(strings.TrimSpace(os.Getenv(EnvRequireManaged)), "true"),
+		requirePlaintext: requireManaged,
 	}, nil
 }
 
@@ -128,7 +133,7 @@ func (p *Provider) Available() bool {
 	return p != nil && len(p.keys) > 0
 }
 
-// RequireManaged reports whether plaintext secrets are forbidden.
+// RequireManaged reports whether startup requires an available master key.
 func (p *Provider) RequireManaged() bool {
 	return p != nil && p.requirePlaintext
 }
