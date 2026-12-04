@@ -641,7 +641,7 @@ D7 / D8 状态不变。** 状态与验收口径以架构基线第 18/19 节为�
 | D6 | 重复请求与可靠投递语义待验证 | 本文 4.1 / 4.4 / 4.5：精确响应缓存、外部副作用一次性、Inbox、Proxy-State、Outbox 与逐目的地重试 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`auth_response_cache.go` 统一包装所有认证响应；`radius_auth_dedup` 原子占位 + 精确响应材料，重发不重跑管线/代理/replicate；Proxy-State 按请求顺序回送并重算 MA。计费 raw record + dead letter 保留 ACK 后崩溃恢复路径；代理 replicate / PANABIT 仍为 best-effort，不宣称逐目的地 durable outbox | 多实例共享会话状态、代理逐目的地 Outbox 与跨重启上游 Stop 重投仍待实现/联调；不得序列化本机 UDP/TLS 资源 | 5.1 / 6.1 / 7.2 |
 | D7 | Portal 线上格式与源码实现不一致 | 中国移动 WLAN Portal V2.0.0 §6.2 定义 16 字节固定头 + TLV，无独立 MD5 Authenticator；用户 Type 48/49/52 抓包也为 16 字节头 | `internal/portal/protocol.go` 与 `server.go` 已统一 16 字节固定头、TLV 偏移 16、无 Portal 包级 MD5；旧 20/32 字节布局已删除 | **源码修正完成**；未运行测试/构建，真实设备互通、Type 49 成功响应属性与通知 ACK 语义待抓包验收 | 10.2 / 10.3 |
 | D8 | MAC-Trigger / NAS Portal Client 未实现 | 本文 5.2 / 5.3、架构基线 10.3 | 仓库无对应实现；`internal/portal` 仅为华为/CMCC Portal V2 Server | 保持 `UNVERIFIED / 边界外`；如立项，另建独立协议包并按 5.4 证据门槛启用 | 10.3 / 11.1 |
-| D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：五类 Secret 独立、KMS/HSM、密文完整性、轮换审计 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`internal/secretvault` 提供五类 Secret、`secret://TYPE/ref`、AES-256-GCM + AAD 完整性、指纹、版本轮换与审计表；管理 API 只返回元数据；`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 拒绝明文；NAS / 上游 / Portal / Web 已接入解析 | 外部 KMS/HSM、主密钥备份/吊销流程和真实部署验证未完成；MAC-Trigger 协议族仍在边界外 | 4.3 |
+| D9 | Secret 生命周期与分类未完备 | 本文 3.5 / 6：按用途分类的 Secret 独立、KMS/HSM、密文完整性、轮换审计 | **已接线（2026-11-30，代码基准 `8f88b9d`）**：`internal/secretvault` 提供类型化 Secret、`secret://TYPE/ref`、SM4-128-GCM + AAD 完整性、SM3-HMAC 指纹、版本轮换与审计表；旧 AES-256-GCM 仅解密兼容；管理 API 只返回元数据；`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 拒绝明文；NAS / 上游 / Portal / Web / 订户密码 / 运营商映射密码已接入解析 | 外部 KMS/HSM、主密钥备份/吊销流程和真实部署验证未完成；MAC-Trigger 协议族仍在边界外 | 4.3 |
 
 ---
 
