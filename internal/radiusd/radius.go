@@ -359,8 +359,7 @@ func (s *AuthService) GetLocalPassword(user *domain.RadiusUser, isMacAuth bool) 
 		}
 		return password, nil
 	}
-	// Plaintext is migration-only. Runtime authentication fails closed if a
-	// user has no managed vault reference.
+	// Legacy plaintext is never used at runtime. Missing managed credentials fail closed.
 	return "", errors.New("managed subscriber credential is unavailable")
 }
 
