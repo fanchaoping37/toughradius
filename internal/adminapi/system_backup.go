@@ -349,6 +349,24 @@ func restoreSystem(c echo.Context) error {
 		return fail(c, http.StatusBadRequest, "INVALID_BACKUP", "Invalid backup file format", err.Error())
 	}
 
+	// Normalize managed references from pre-9.1 config snapshots. Plaintext
+	// LDAP bind credentials are rejected rather than written directly to sys_config.
+	for i := range backup.Configs {
+		setting := &backup.Configs[i]
+		if setting.Value == "" { continue }
+		if secretType, ref, ok := secretvault.ParseReference(setting.Value); ok {
+			if setting.Type != "ldap" || setting.Name != "SearchBindPassword" || secretType != domain.SecretTypeLDAPBindPassword {
+				return fail(c, http.StatusBadRequest, "INVALID_BACKUP_SECRET", "Unsupported managed secret in configuration backup", nil)
+			}
+			backup.SecretRefs = append(backup.SecretRefs, SystemBackupSecretRef{
+				Entity: "sys_config:ldap/SearchBindPassword", ID: setting.ID, Type: secretType, Ref: ref,
+			})
+			setting.Value = ""
+		} else if setting.Type == "ldap" && setting.Name == "SearchBindPassword" {
+			return fail(c, http.StatusBadRequest, "PLAINTEXT_SECRET_REJECTED", "Legacy plaintext LDAP credentials must be reconfigured through the SecretVault management path", nil)
+		}
+	}
+
 	// Strong validation: reject arbitrary, incompatible, or malformed payloads
 	// before touching the database.
 	if err := validateBackup(&backup); err != nil {
