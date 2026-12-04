@@ -157,7 +157,7 @@ func (s *RadiusService) RADIUSSecret(ctx context.Context, remoteAddr net.Addr) (
 	if err != nil {
 		return []byte(unknownNasSecret), nil
 	}
-	return []byte(nas.Secret), nil
+	return s.ResolveNASSecret(ctx, nas)
 }
 
 // GetNas looks up a NAS device by source IP (preferred) or identifier. Results
@@ -175,16 +175,26 @@ func (s *RadiusService) GetNas(ip, identifier string) (nas *domain.NetNas, err e
 		}
 		return nil, err
 	}
-	secret, err := secretvault.ResolveConfigured(context.Background(), s.Secrets, nas.Secret, domain.SecretTypeNASRADIUS)
-	if err != nil {
-		// Fail closed: an unresolvable managed secret must never fall back to a
-		// placeholder or to ciphertext as a shared secret.
-		return nil, radiuserrors.NewUnauthorizedNasError(ip, identifier, err)
+	// Cache only the encrypted SecretVault reference. Plaintext is resolved
+	// by the RADIUS protocol entry point for the lifetime of one operation.
+	s.nasCache.Set(cacheKey, nas)
+	return nas, nil
+}
+
+// ResolveNASSecret decrypts the configured NAS shared secret for one RADIUS
+// protocol operation. Callers must not retain it in caches or persistence.
+func (s *RadiusService) ResolveNASSecret(ctx context.Context, nas *domain.NetNas) ([]byte, error) {
+	if nas == nil {
+		return nil, errors.New("NAS configuration is unavailable")
 	}
-	resolved := *nas
-	resolved.Secret = secret
-	s.nasCache.Set(cacheKey, &resolved)
-	return &resolved, nil
+	secret, err := secretvault.ResolveConfigured(ctx, s.Secrets, nas.Secret, domain.SecretTypeNASRADIUS)
+	if err != nil {
+		return nil, fmt.Errorf("resolve NAS RADIUS secret: %w", err)
+	}
+	if secret == "" {
+		return nil, radiuserrors.NewUnauthorizedNasError(nas.Ipaddr, nas.Identifier, ErrSecretEmpty)
+	}
+	return []byte(secret), nil
 }
 
 // GetValidUser retrieves a user by username (or MAC address for MAC auth),
