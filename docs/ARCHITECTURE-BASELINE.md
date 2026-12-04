@@ -1,10 +1,10 @@
 # ToughRADIUS 架构与开发基线
 
 > **当前唯一有效的架构与开发状态文档**
-> 更新日期：2026-12-03
+> 更新日期：2026-12-04
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`bd5b9485cea2be39e4effda375741e01078a1bc5`（Portal V2 完整交互修正：SerialNo 逐请求分配、ReqID 认证关联、Type 8/50/52 NAS→Portal 通知解析、Type 8 回复 ACK_NTF_LOGOUT(13) 最小头部；Type 14 Portal→NAS 心跳单向发送；本轮未运行测试/构建/lint）
+> 基准提交：`0cd381d52a3bbe326c696926f08eb96919c2de8d`（Portal 用户设备 MAC 管理：令牌账号与当前会话 MAC 双重约束、事务解绑 radius_user 权威字段、审计日志、同步禁用终端登记；新增自助页面设备管理入口；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -130,7 +130,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
 | `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、Challenge/Auth/Logout、AFF_ACK_AUTH、Type 8 NTF_LOGOUT + Type 13 ACK_NTF_LOGOUT、Type 14 Portal→NAS 心跳、Type 50/52 NAS 通知、Type 48/49 MAC 绑定查询、auth_ticket | 源码按 16 字节头、逐请求 SerialNo/认证 ReqID 与抓包字段实现；通知只解析分发、不猜 ACK；未测试、待真实设备验收 |
-| `internal/portalweb` | 登录页绑定令牌、自助会话令牌、**双入口（NAS 推送 / 主动访问）重定向解析**、内存限流 | 已接线（商业化交付面） |
+| `internal/portalweb` | 登录页绑定令牌、自助会话令牌、**双入口（NAS 推送 / 主动访问）重定向解析**、内存限流；会话令牌携带账号与当前终端 MAC | 已接线（商业化交付面） |
 | `web/portal` | 托管用户 Portal 登录页与自助服务静态页面（嵌入二进制，服务在 `/index`、`/indexv1`、`/indexv2`、`/indexv3` …，`/portal` 兼容） | 已接线（商业化交付面） |
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
 | `internal/dhcp` / `dnsintercept` / `dhcpv6` | RFC 2131 / 1035 / 3315 接入网服务 | **边界外**：同上，仅保留为实验室/协议参考代码 |
@@ -518,8 +518,9 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
   管理后台「Portal 设备」可配置；新增「Portal MAC 绑定」资源页（查看 / 解绑 / 删除），
   对应 `/api/v1/portal-mac-bindings` 的 GET / PUT / DELETE。
 - **自助服务 API（`/api/v1/portal/web/*`，免管理 JWT 但受上述令牌保护）**：`bootstrap`、`login`、
-  `session`、`logout`、`account`、`usage`、`plans`、`orders`、`card`、`password`。所有查询只按令牌中的用户名取数，
+  `session`、`logout`、`account`、`usage`、`plans`、`orders`、`card`、`password`、`device`、`device/unbind`。所有查询只按令牌中的用户名取数，
   下单金额取 `billing_plan.price_fen`，支付渠道取 `payment.default_channel`，操作写入 `sys_opr_log`。
+- **用户设备管理（第二阶段）**：`GET /device` 只返回当前令牌账号的 `radius_user.mac_addr` / `bind_mac` 与令牌内当前会话 MAC；`POST /device/unbind` 不接受客户端账号、用户 ID 或 MAC，只允许解绑当前会话 MAC 与数据库实际绑定 MAC 规范化一致且 `bind_mac > 0` 的记录。事务内清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写入 `sys_opr_log`，并把同 MAC 的 `portal_mac_binding` 登记记录标为 disabled。Type 48 与 RADIUS `MacBindChecker` 共用 `RadiusUser` 权威字段，提交后不再按旧 MAC 命中/比较；不自动踢除现有在线会话，也不合成 Accounting 事件。
 - **内置 Captive 表单（`internal/captive`）仍为边界外参考实现**：默认关闭、默认路径 `/captive/login`，
   托管登录页不依赖它；`captive` 中间件显式放行 `/portal`、`/index`、`/indexv*`，避免与 NAS 推送的 URL 冲突。
 
@@ -735,7 +736,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS 已接线；PWD handler 与 registry 存在但配置枚举和 M12 验收未完成 | PWD 完整配置与真实客户端互通；SIM/AKA 需外部 AuC，FAST/TEAP/OTP 尚未交付 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎与正常路径接线（D3）；账期结算、发票、CSV 导出、信用控制与欠费自动停机 | 账单侧金额核对、并发压测、真实商户回调 |
 | CoA / Disconnect | 已实现，待验收 | RFC 5176、任务持久化、固定 ID 重投、DAS 双来源隔离与属性白名单；上游下线 DM/Stop（D4）；欠费停机 durable outbox；`unknown` 终局语义、租约 fencing、重启重投（托管密钥解析）、审计查询/CSV/JSON 导出 | 多实例并发与真实设备联调；给上游的 Accounting-Stop 未纳入 durable outbox |
-| Portal V2 + 用户 Portal Web | 已实现（源码），待设备联调 | **单一 UDP 50100 收发共用**；Challenge/Auth/Logout 按抓包使用逐请求 SerialNo 与认证 ReqID；成功后 AFF_ACK_AUTH；Type 8 NTF_LOGOUT + Type 13 ACK_NTF_LOGOUT、Type 14 Portal→NAS 心跳发送、Type 50 NTF_MACUSER_LOGON、Type 52 NTF_MACUSER_LOGOUT 的抓包字段解析与事件分发；Type 48/49 MAC 绑定查询（ErrCode 0/1）；auth_ticket、管理桥；托管登录页与自助服务 | Type 8 ACK_NTF_LOGOUT 的消息名称/Type 有资料依据但目标设备字段布局待抓包；Type 14 为 Portal→NAS 心跳；Type 50/52 无 ACK 抓包，不猜测应答；Type 49 成功响应属性与设备放行行为待抓包；时间字段语义、Portal 计数器与 RADIUS Accounting 的业务关系待确认；V3/H3C/私有 MAC-Trigger/NAS Portal Client 保持边界外；多实例 sticky 与真实设备验收待完成 |
+| Portal V2 + 用户 Portal Web | 已实现（源码），待设备联调 | **单一 UDP 50100 收发共用**；Challenge/Auth/Logout 按抓包使用逐请求 SerialNo 与认证 ReqID；成功后 AFF_ACK_AUTH；Type 8/50/52 通知字段解析与事件分发；Type 48/49 MAC 绑定查询（ErrCode 0/1）；auth_ticket、管理桥；托管登录页与自助服务；设备 MAC 查询/解绑 API、令牌账号隔离、会话 MAC 一致性校验、事务更新权威绑定字段与审计、设备管理页面 | Portal 通知 ACK 仍按用户最新要求收敛；Type 49 成功响应属性与设备放行行为待抓包；时间字段语义、Portal 计数器与 RADIUS Accounting 的业务关系待确认；设备解绑新增代码未测试，数据库方言 SQL 与实际 RADIUS 策略效果待验证；V3/H3C/私有 MAC-Trigger/NAS Portal Client 保持边界外；多实例 sticky 与真实设备验收待完成 |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅协议参考实现，默认关闭 | 不纳入商业化交付面 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 全接入类型统一账号转换转发、出站仅 PAP（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、运营商固定 IP 模板、跨重启上游 Stop 重投 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
@@ -744,7 +745,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | Secret 生命周期 | 已接线，待部署验证 | 五类 Secret、`secret://TYPE/ref`、AES-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM、主密钥注入/备份/吊销流程 |
 | 运维商业化（新增） | 已实现，待部署验收 | `/live`、`/health`（DB Ping）、`/ready`、`/metrics`；`sys_config_release` draft/publish/rollback 事务化 + 校验；License 离线签名验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed；Webhook 出站（HMAC-SHA256 + 投递账本 + 指数退避重试 + 支付事件源）；`sys_schema_migration` 版本记录 + 默认租户回填 | License 密钥注入与轮换、Webhook 接收端联调、多租户数据面强制 scope 接入、安装升级回滚演练 |
 | 租户隔离 | 部分实现 | `sys_tenant`、`radius_user`/`radius_online` 的 `tenant_id` 字段、`TenantScope` helper、租户管理 API | 数据面全部查询点强制 scope 尚未接入；跨租户唯一键语义待评估 |
-| 前端 / 小程序 / 用户 Portal | 已实现，待设备联调 | react-admin 32 个资源页（新增「Portal MAC 绑定」），商业化写操作全部有确认式 UI；Secret/日志/迁移/计费目录/开放API凭证页面；Portal 设备表单含 `port` / `login_path`；侧边栏五组全覆盖；通用 `ActionButton`；小程序登录；独立托管用户 Portal 页面（登录 + 自助服务四标签页 + 接入设备下拉 + 入口/终端信息来源展示） | 二开页面与用户 Portal 设备联调；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
+| 前端 / 小程序 / 用户 Portal | 已实现，待设备联调 | react-admin 32 个资源页（新增「Portal MAC 绑定」），商业化写操作全部有确认式 UI；Secret/日志/迁移/计费目录/开放API凭证页面；Portal 设备表单含 `port` / `login_path`；侧边栏五组全覆盖；通用 `ActionButton`；小程序登录；独立托管用户 Portal 页面（登录 + 自助服务五标签页：在线状态、用量、套餐、密码、设备管理；设备管理展示当前会话 MAC 与账号绑定 MAC，支持带确认的解绑） | 二开页面与用户 Portal 设备联调；设备解绑未做浏览器交互与 RADIUS 实际策略验收；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
 | 等保材料 | 文档模板 + 证据框架 | `docs/compliance/README.md` 模板 + `EVIDENCE-FRAMEWORK.md` 可填写取证工作表（初始均 `未取证`） | 正式测评报告、制度落地证据、取证工件填写 |
 ---
 
@@ -755,7 +756,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 **当前验证状态（2026-12-03，基准 6d6893d）**：
 
-1. **本轮 Portal 通知与 SerialNo 修正按用户要求未执行测试、构建、lint、压力测试或真实设备联调**。此前历史轮次的静态构建记录不代表本轮新增代码已构建；不得宣称本轮编译或测试通过。
+1. **本轮 Portal 用户设备管理按用户要求未执行测试、构建、lint、压力测试、浏览器交互或真实设备联调**。新增事务解绑代码、页面交互、数据库 MAC 规范化 SQL 与 RADIUS 策略联动均未验证；不得宣称本轮编译或测试通过。
 2. `dev-freeradius-compare` 的历史验证结果（全量 `go test ./...`、交叉编译、前端构建）
    属于该分支已合并工作，其证据随 46 个提交一并进入 develop，但针对本轮新增代码
    尚未重新做全量测试；不得把历史通过记录直接套用到新代码。
@@ -792,6 +793,8 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 
 ## 20. 基线变更记录
+
+| 2026-12-04 | `0cd381d5`（Portal 用户设备管理代码；未测试） | **完成第二阶段用户设备 MAC 管理**：新增 `GET /api/v1/portal/web/device` 与 `POST /api/v1/portal/web/device/unbind`；所有账号身份从签名会话令牌读取，不接受客户端 username / user ID / MAC；解绑要求令牌内当前会话 MAC 非空，且与 `radius_user.mac_addr` 规范化一致、`bind_mac > 0`，通过条件更新防止并发旧状态误解绑；事务内清空 `mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写 `sys_opr_log`，并禁用对应 `portal_mac_binding` 终端登记行；托管页面增加设备管理标签、MAC 展示、解绑确认与结果反馈。Type 48 只读 `radius_user.mac_addr` + `bind_mac`，RADIUS `MacBindChecker` 读取同一用户实体，解绑提交后均不再按旧 MAC 绑定；不自动踢在线会话、不生成 RADIUS Accounting。同步更新 Portal 对接指南与 M16 路线图。**按用户要求未运行测试、构建、lint、浏览器交互或真实设备联调；数据库方言 SQL 与实际 RADIUS 策略效果待验证。** |
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
