@@ -404,8 +404,8 @@ func getRadiusUser(c echo.Context) error {
 }
 
 
-// setRadiusUserCredential stores a bcrypt verifier and a vault-encrypted
-// recoverable credential. Plaintext is never written to radius_user.
+// setRadiusUserCredential stores the subscriber password as an SM4-GCM vault secret.
+// Plaintext is never written to radius_user.
 func setRadiusUserCredential(c echo.Context, user *domain.RadiusUser, password string) error {
 	manager, err := credential.New(GetDB(c))
 	if err != nil {
@@ -415,7 +415,6 @@ func setRadiusUserCredential(c echo.Context, user *domain.RadiusUser, password s
 	if err != nil {
 		return err
 	}
-	user.PasswordHash = record.Hash
 	user.PasswordSecretRef = record.SecretRef
 	user.Password = ""
 	return nil
@@ -594,9 +593,9 @@ func updateRadiusUser(c echo.Context) error {
 		if storeErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to secure subscriber credential", nil)
 		}
-		updates["password_hash"] = record.Hash
 		updates["password_secret_ref"] = record.SecretRef
 		updates["password"] = ""
+		updates["password_hash"] = ""
 	}
 	if updateData.AddrPool != "" {
 		updates["addr_pool"] = updateData.AddrPool
