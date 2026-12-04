@@ -82,8 +82,9 @@ type realmRoutePayload struct {
 }
 
 func storeMappedPPPoEPassword(c echo.Context, password string) (string, error) {
-	password = strings.TrimSpace(password)
-	if password == "" { return "", nil }
+	if password == "" {
+		return "", nil
+	}
 	vault, err := secretvault.New(GetDB(c))
 	if err != nil { return "", err }
 	ref := "realm-route-pppoe-" + strconv.FormatInt(common.UUIDint64(), 10)
