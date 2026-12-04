@@ -185,11 +185,11 @@ POST /api/v1/portal-nases
 
 **设备 MAC 自助管理（第二阶段）**：
 
-- `GET /api/v1/portal/web/device` 从签名会话令牌取得账号，再读取该账号的 `radius_user.mac_addr` / `bind_mac`；同时返回令牌内的当前会话 MAC，供页面展示并判断是否允许解绑。
-- `POST /api/v1/portal/web/device/unbind` 请求体不接受 username、MAC 或用户 ID。服务端只使用令牌账号和令牌内当前会话 MAC；当前会话 MAC 必须非空，且规范化后必须与数据库实际绑定 MAC 一致，同时 `bind_mac > 0`。
+- `GET /api/v1/portal/web/device` 从签名会话令牌取得账号，再读取该账号的 `radius_user.mac_addr` / `bind_mac`；同时返回令牌内的当前会话 MAC，并以 `radius_online` 中相同账号、终端 IP、NAS 地址的 NAS Accounting 记录交叉核验 MAC；页面只有在核验成功后才允许解绑。
+- `POST /api/v1/portal/web/device/unbind` 请求体不接受 username、MAC 或用户 ID。服务端只使用令牌账号和令牌内当前会话 MAC；当前会话 MAC 必须非空，必须能在对应账号 / 终端 IP / NAS 地址的 `radius_online` 在线记录中找到相同的 NAS 上报 MAC，并且规范化后与数据库实际绑定 MAC 一致，同时 `bind_mac > 0`。仅凭浏览器重定向 URL 中的 MAC 参数不能证明物理终端身份。
 - 解绑在一个数据库事务中以账号、绑定标志和规范化 MAC 做条件更新，清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新 `updated_at`，并写入 `sys_opr_log`；同时把对应 `portal_mac_binding` 终端登记记录标为 disabled。该登记表不是认证权威源。
 - Type 48 查询只读取 `radius_user.mac_addr` 且要求 `bind_mac > 0`；RADIUS 的 `MacBindChecker` 读取同一 `RadiusUser` 字段。因此事务提交后 Type 48 不再命中该 MAC，RADIUS MAC 绑定校验也不再按旧 MAC 执行绑定比较。当前已有在线会话不会因此自动下线，也不会伪造 RADIUS Accounting 事件。
-- 若当前会话没有 MAC，或与账号当前绑定 MAC 不一致，服务端拒绝解绑；页面不会允许提交该操作。并发更新导致条件更新不再命中时同样失败关闭。
+- 若当前会话没有 MAC、NAS Accounting 尚未确认该 MAC，或会话 MAC 与账号当前绑定 MAC 不一致，服务端拒绝解绑；页面不会允许提交该操作。并发更新导致条件更新不再命中时同样失败关闭。
 
 自助服务端点只从令牌读取用户名，不接受请求里的用户名，避免越权查看他人数据。
 下单金额由服务端从 `billing_plan.price_fen` 读取；支付渠道使用 `payment.default_channel`，
