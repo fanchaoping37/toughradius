@@ -4,7 +4,7 @@
 > 更新日期：2026-12-04
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`116a1318acc4c6829d188073086cdbe86a3b6f49`（Portal 用户设备 MAC 管理：令牌账号与当前会话 MAC 双重约束、事务解绑 radius_user 权威字段、审计日志、同步禁用终端登记；新增自助页面设备管理入口；本轮未运行测试/构建/lint）
+> 基准提交：`9a6f614a9047689693077a16153ce9337a991590`（Portal 用户设备 MAC 管理：令牌账号与当前会话 MAC 双重约束，并以 radius_online 中 NAS Accounting 记录交叉确认当前 MAC、事务解绑 radius_user 权威字段、审计日志、同步禁用终端登记；新增自助页面设备管理入口；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -736,7 +736,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | EAP | 部分实现 | MD5/MSCHAPv2/TLS/PEAP/TTLS 已接线；PWD handler 与 registry 存在但配置枚举和 M12 验收未完成 | PWD 完整配置与真实客户端互通；SIM/AKA 需外部 AuC，FAST/TEAP/OTP 尚未交付 |
 | 计费 / 账务 | 已实现，待验收 | 多资产、赠品优先、幂等、订单/卡、双分录账本、退款冲正、账本 API；`ChargeSession` 增量引擎与正常路径接线（D3）；账期结算、发票、CSV 导出、信用控制与欠费自动停机 | 账单侧金额核对、并发压测、真实商户回调 |
 | CoA / Disconnect | 已实现，待验收 | RFC 5176、任务持久化、固定 ID 重投、DAS 双来源隔离与属性白名单；上游下线 DM/Stop（D4）；欠费停机 durable outbox；`unknown` 终局语义、租约 fencing、重启重投（托管密钥解析）、审计查询/CSV/JSON 导出 | 多实例并发与真实设备联调；给上游的 Accounting-Stop 未纳入 durable outbox |
-| Portal V2 + 用户 Portal Web | 已实现（源码），待设备联调 | **单一 UDP 50100 收发共用**；Challenge/Auth/Logout 按抓包使用逐请求 SerialNo 与认证 ReqID；成功后 AFF_ACK_AUTH；Type 8/50/52 通知字段解析与事件分发；Type 48/49 MAC 绑定查询（ErrCode 0/1）；auth_ticket、管理桥；托管登录页与自助服务；设备 MAC 查询/解绑 API、令牌账号隔离、会话 MAC 一致性校验、事务更新权威绑定字段与审计、设备管理页面 | Portal 通知 ACK 仍按用户最新要求收敛；Type 49 成功响应属性与设备放行行为待抓包；时间字段语义、Portal 计数器与 RADIUS Accounting 的业务关系待确认；设备解绑新增代码未测试，数据库方言 SQL 与实际 RADIUS 策略效果待验证；V3/H3C/私有 MAC-Trigger/NAS Portal Client 保持边界外；多实例 sticky 与真实设备验收待完成 |
+| Portal V2 + 用户 Portal Web | 已实现（源码），待设备联调 | **单一 UDP 50100 收发共用**；Challenge/Auth/Logout 按抓包使用逐请求 SerialNo 与认证 ReqID；成功后 AFF_ACK_AUTH；Type 8/50/52 通知字段解析与事件分发；Type 48/49 MAC 绑定查询（ErrCode 0/1）；auth_ticket、管理桥；托管登录页与自助服务；设备 MAC 查询/解绑 API、令牌账号隔离、会话 MAC 与 NAS Accounting 在线记录交叉核验、事务更新权威绑定字段与审计、设备管理页面 | Portal 通知 ACK 仍按用户最新要求收敛；Type 49 成功响应属性与设备放行行为待抓包；时间字段语义、Portal 计数器与 RADIUS Accounting 的业务关系待确认；设备解绑新增代码未测试，数据库方言 SQL、NAS Accounting 记录匹配与实际 RADIUS 策略效果待验证；V3/H3C/私有 MAC-Trigger/NAS Portal Client 保持边界外；多实例 sticky 与真实设备验收待完成 |
 | 接入网 DHCP/DNS/DHCPv6 | **边界外（NAS 职责）** | 仓库内仅协议参考实现，默认关闭 | 不纳入商业化交付面 |
 | 代拨网关对接（RADIUS/CoA） | 已接线，待联调 | 全接入类型统一账号转换转发、出站仅 PAP（D2）、CoA/DM 双向、VSA 注入、拒绝原因缓存、PANABIT Stop 按模式联动（D4） | 真实设备抓包联调、运营商固定 IP 模板、跨重启上游 Stop 重投 |
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
@@ -794,7 +794,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 ## 20. 基线变更记录
 
-| 2026-12-04 | `116a1318`（Portal 用户设备管理代码；未测试） | **完成第二阶段用户设备 MAC 管理**：新增 `GET /api/v1/portal/web/device` 与 `POST /api/v1/portal/web/device/unbind`；所有账号身份从签名会话令牌读取，不接受客户端 username / user ID / MAC；解绑要求令牌内当前会话 MAC 非空，且与 `radius_user.mac_addr` 规范化一致、`bind_mac > 0`，通过条件更新防止并发旧状态误解绑；事务内清空 `mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写 `sys_opr_log`，并禁用对应 `portal_mac_binding` 终端登记行；托管页面增加设备管理标签、MAC 展示、解绑确认与结果反馈；修正刷新后成功/失败提示保留。Type 48 只读 `radius_user.mac_addr` + `bind_mac`，RADIUS `MacBindChecker` 读取同一用户实体，解绑提交后均不再按旧 MAC 绑定；不自动踢在线会话、不生成 RADIUS Accounting。同步更新 Portal 对接指南与 M16 路线图。**按用户要求未运行测试、构建、lint、浏览器交互或真实设备联调；数据库方言 SQL 与实际 RADIUS 策略效果待验证。** |
+| 2026-12-04 | `116a1318`（Portal 用户设备管理代码；未测试） | **完成第二阶段用户设备 MAC 管理**：新增 `GET /api/v1/portal/web/device` 与 `POST /api/v1/portal/web/device/unbind`；所有账号身份从签名会话令牌读取，不接受客户端 username / user ID / MAC；解绑要求令牌内当前会话 MAC 非空，且与 `radius_user.mac_addr` 规范化一致、`bind_mac > 0`，并由同账号 / 终端 IP / NAS 的 `radius_online` NAS Accounting MAC 记录交叉确认；通过条件更新防止并发旧状态误解绑；事务内清空 `mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写 `sys_opr_log`，并禁用对应 `portal_mac_binding` 终端登记行；托管页面增加设备管理标签、MAC 展示、解绑确认与结果反馈；修正刷新后成功/失败提示保留；为防止浏览器伪造 NAS 重定向 URL 的 MAC，解绑前额外要求同账号、终端 IP、NAS 地址的 `radius_online` NAS Accounting 记录上报相同 MAC。Type 48 只读 `radius_user.mac_addr` + `bind_mac`，RADIUS `MacBindChecker` 读取同一用户实体，解绑提交后均不再按旧 MAC 绑定；不自动踢在线会话、不生成 RADIUS Accounting。同步更新 Portal 对接指南与 M16 路线图。**按用户要求未运行测试、构建、lint、浏览器交互或真实设备联调；数据库方言 SQL、NAS Accounting 记录匹配与实际 RADIUS 策略效果待验证。** |
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
