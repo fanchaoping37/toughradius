@@ -375,11 +375,21 @@ func portalSessionError(c echo.Context, err error) error {
 }
 
 func portalAccountSummary(c echo.Context, username string) map[string]interface{} {
+	var profile map[string]interface{}
+	var user domain.RadiusUser
+	if err := GetDB(c).Select("username", "realname", "email", "mobile", "status", "expire_time").
+		Where("username = ?", username).First(&user).Error; err == nil {
+		profile = map[string]interface{}{
+			"username": user.Username, "realname": user.Realname, "email": user.Email,
+			"mobile": user.Mobile, "status": user.Status, "expire_time": user.ExpireTime,
+		}
+	}
 	account, err := billingEngine(c).GetAccount(c.Request().Context(), username)
 	if errors.Is(err, billing.ErrNotFound) || account == nil {
 		return map[string]interface{}{
 			"status": "unbound", "cash_fen": "0", "time_seconds": "0",
 			"gift_time_seconds": "0", "bytes_quota": "0", "gift_bytes": "0",
+			"profile": profile,
 		}
 	}
 	if err != nil {
@@ -389,7 +399,7 @@ func portalAccountSummary(c echo.Context, username string) map[string]interface{
 		"status": account.Status, "cash_fen": account.CashFen,
 		"time_seconds": account.TimeSeconds, "gift_time_seconds": account.GiftTimeSeconds,
 		"bytes_quota": account.BytesQuota, "gift_bytes": account.GiftBytes,
-		"expire_at": account.ExpireAt,
+		"expire_at": account.ExpireAt, "profile": profile,
 	}
 }
 
@@ -432,7 +442,7 @@ func PortalWebLogout(c echo.Context) error {
 	if !portalWebAllow(c, "logout") {
 		return portalWebRateLimited(c)
 	}
-	session, token, err := requirePortalWebSession(c)
+	session, _, err := requirePortalWebSession(c)
 	if err != nil {
 		return portalSessionError(c, err)
 	}
@@ -443,9 +453,11 @@ func PortalWebLogout(c echo.Context) error {
 	if err := svc.Logout(portal.LogoutRequest{NASAddr: session.NASAddr, UserIP: session.UserIP}); err != nil {
 		return fail(c, http.StatusBadGateway, "PORTAL_LOGOUT_FAILED", "下线通知失败："+err.Error(), nil)
 	}
-	portalWeb().Revoke(token)
-	portalWebAudit(c, session.Username, "portal_web:logout", "ip="+session.UserIP)
-	return ok(c, map[string]interface{}{"message": "已下线"})
+	portalWebAudit(c, session.Username, "portal_web:logout", "status=requested ip="+session.UserIP)
+	// Keep the self-service token alive so the page can poll RADIUS Accounting
+	// until the NAS reports the corresponding Stop. Network logout is not a
+	// self-service sign-out.
+	return ok(c, map[string]interface{}{"message": "已向 NAS 发送下线请求", "logout_requested": true})
 }
 
 // portalWebVerifiedSessionMAC cross-checks the browser session's signed MAC
@@ -499,6 +511,56 @@ func PortalWebDevice(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "SESSION_LOOKUP_FAILED", "核验当前 NAS 会话 MAC 失败", nil)
 	}
 	isBound := user.BindMac > 0 && boundMAC != ""
+	var registry []domain.PortalMacBinding
+	if err := GetDB(c).Where("username = ?", session.Username).Order("updated_at DESC").Limit(100).Find(&registry).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DEVICE_LIST_FAILED", "查询设备列表失败", nil)
+	}
+	var onlineRows []domain.RadiusOnline
+	if err := GetDB(c).Where("username = ?", session.Username).Order("id DESC").Limit(100).Find(&onlineRows).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DEVICE_LIST_FAILED", "查询在线设备失败", nil)
+	}
+	type portalDeviceView struct {
+		MAC string `json:"mac"`
+		SSID string `json:"ssid"`
+		UserIP string `json:"user_ip"`
+		NASAddr string `json:"nas_addr"`
+		Status string `json:"status"`
+		Online bool `json:"online"`
+		LastSeen time.Time `json:"last_seen"`
+		Current bool `json:"current"`
+		CanUnbind bool `json:"can_unbind"`
+	}
+	devicesByMAC := make(map[string]*portalDeviceView)
+	for _, item := range registry {
+		mac := portal.NormalizeMACAddress(item.MAC)
+		if mac == "" { continue }
+		dev := devicesByMAC[mac]
+		if dev == nil {
+			dev = &portalDeviceView{MAC: mac, SSID: item.SSID, UserIP: item.UserIP, NASAddr: item.NASAddr, Status: item.Status, LastSeen: item.UpdatedAt}
+			devicesByMAC[mac] = dev
+		}
+		if item.UpdatedAt.After(dev.LastSeen) {
+			dev.LastSeen, dev.SSID, dev.UserIP, dev.NASAddr, dev.Status = item.UpdatedAt, item.SSID, item.UserIP, item.NASAddr, item.Status
+		}
+	}
+	for _, item := range onlineRows {
+		mac := portal.NormalizeMACAddress(item.MacAddr)
+		if mac == "" { continue }
+		dev := devicesByMAC[mac]
+		if dev == nil {
+			dev = &portalDeviceView{MAC: mac, Status: "unknown"}
+			devicesByMAC[mac] = dev
+		}
+		dev.Online = true
+		dev.UserIP, dev.NASAddr = item.FramedIpaddr, item.NasAddr
+		if item.LastUpdate.After(dev.LastSeen) { dev.LastSeen = item.LastUpdate }
+	}
+	devices := make([]portalDeviceView, 0, len(devicesByMAC))
+	for _, dev := range devicesByMAC {
+		dev.Current = sessionMAC != "" && dev.MAC == sessionMAC
+		dev.CanUnbind = dev.Current && isBound && dev.MAC == boundMAC && sessionVerified
+		devices = append(devices, *dev)
+	}
 	return ok(c, map[string]interface{}{
 		"username": session.Username,
 		"mac_addr": boundMAC,
@@ -507,6 +569,7 @@ func PortalWebDevice(c echo.Context) error {
 		"session_mac_verified": sessionVerified,
 		"bound": isBound,
 		"can_unbind": isBound && sessionMAC != "" && sessionMAC == boundMAC && sessionVerified,
+		"devices": devices,
 	})
 }
 
@@ -610,7 +673,7 @@ func PortalWebUsage(c echo.Context) error {
 	var account domain.BillingAccount
 	if err := GetDB(c).Where("username = ?", session.Username).First(&account).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}})
+			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}, "orders": []interface{}{}})
 		}
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询账户失败", nil)
 	}
@@ -622,7 +685,11 @@ func PortalWebUsage(c echo.Context) error {
 	if err := GetDB(c).Where("account_id = ?", account.ID).Order("id DESC").Limit(20).Find(&charges).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询账单失败", nil)
 	}
-	return ok(c, map[string]interface{}{"flows": flows, "charges": charges})
+	var orders []domain.BillingOrder
+	if err := GetDB(c).Where("account_id = ?", account.ID).Order("created_at DESC").Limit(20).Find(&orders).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询订单失败", nil)
+	}
+	return ok(c, map[string]interface{}{"flows": flows, "charges": charges, "orders": orders})
 }
 
 // PortalWebPlans lists only enabled plans; pricing rules are not exposed.
@@ -752,10 +819,17 @@ func PortalWebPassword(c echo.Context) error {
 	if user.Password != payload.CurrentPassword {
 		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
 	}
-	res := GetDB(c).Model(&domain.RadiusUser{}).Where("id = ?", user.ID).
-		Updates(map[string]interface{}{"password": payload.NewPassword, "updated_at": time.Now().UTC()})
-	if res.Error != nil || res.RowsAffected == 0 {
+	if payload.NewPassword == payload.CurrentPassword {
+		return fail(c, http.StatusBadRequest, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同", nil)
+	}
+	now := time.Now().UTC()
+	res := GetDB(c).Model(&domain.RadiusUser{}).Where("id = ? AND password = ?", user.ID, payload.CurrentPassword).
+		Updates(map[string]interface{}{"password": payload.NewPassword, "updated_at": now})
+	if res.Error != nil {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
+	}
+	if res.RowsAffected != 1 {
+		return fail(c, http.StatusConflict, "PASSWORD_CHANGED", "密码状态已变化，请重新登录后重试", nil)
 	}
 	portalWebAudit(c, session.Username, "portal_web:password", "status=changed")
 	return ok(c, map[string]interface{}{"message": "密码已修改"})
