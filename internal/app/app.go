@@ -268,6 +268,10 @@ func (a *Application) MigrateDB(track bool) (err error) {
 			return mErr
 		}
 	}
+	// Cleartext subscriber passwords are migrated before any RADIUS or Web listener starts.
+	if err := credential.MigrateLegacyPasswords(context.Background(), a.gormDB); err != nil {
+		return fmt.Errorf("migrate subscriber password credentials: %w", err)
+	}
 	// Record the applied schema generation and ensure the reserved default
 	// tenant exists. Both are best-effort: they must never block startup on a
 	// read-only or partially migrated database.
