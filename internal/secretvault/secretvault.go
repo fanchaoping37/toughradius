@@ -332,6 +332,55 @@ func (p *Provider) Resolve(ctx context.Context, secretType, ref string) (string,
 	return string(plaintext), row.Version, nil
 }
 
+// ValidateRecord authenticates an encrypted backup record without importing it.
+// Restore paths call this before writing ciphertext into the live credential table.
+func (p *Provider) ValidateRecord(row domain.CredentialSecret) error {
+	if !validTypes[row.Type] || strings.TrimSpace(row.Ref) == "" || row.Version <= 0 {
+		return ErrInvalidReference
+	}
+	if p == nil {
+		return ErrNoMasterKey
+	}
+	key, ok := p.keys[row.KeyVersion]
+	if !ok || len(key) != 32 {
+		return ErrKeyVersionMissing
+	}
+	var block cipher.Block
+	var err error
+	switch row.Algorithm {
+	case AlgorithmSM4GCM:
+		derived := sm3.Sum(append([]byte("ToughRADIUS/SM4-GCM/key/v1:"), key...))
+		block, err = sm4.NewCipher(derived[:16])
+	case AlgorithmAES256GCM:
+		block, err = aes.NewCipher(key)
+	default:
+		return fmt.Errorf("secretvault: unsupported algorithm %q", row.Algorithm)
+	}
+	if err != nil {
+		return err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return err
+	}
+	if len(row.Nonce) != gcm.NonceSize() {
+		return ErrIntegrityFailed
+	}
+	plaintext, err := gcm.Open(nil, row.Nonce, row.Ciphertext, aadFor(row.Type, row.Ref, row.Version))
+	if err != nil {
+		return ErrIntegrityFailed
+	}
+	fingerprint := p.fingerprint(row.Type, row.KeyVersion, string(plaintext))
+	if hmac.Equal([]byte(fingerprint), []byte(row.Fingerprint)) {
+		return nil
+	}
+	if row.Algorithm == AlgorithmAES256GCM &&
+		hmac.Equal([]byte(legacyFingerprint(row.Type, key, string(plaintext))), []byte(row.Fingerprint)) {
+		return nil
+	}
+	return ErrIntegrityFailed
+}
+
 // SecretInfo is the metadata-only representation returned by the API.
 type SecretInfo struct {
 	Type        string `json:"type"`
