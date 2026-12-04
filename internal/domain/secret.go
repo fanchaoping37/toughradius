@@ -18,7 +18,7 @@ const (
 )
 
 // CredentialSecret stores one version of a managed secret. Plaintext is never
-// persisted; the ciphertext is AES-GCM authenticated with type/ref/version as
+// persisted; the ciphertext is SM4-GCM authenticated (legacy AES-GCM records remain decryptable) with type/ref/version as
 // associated data, so moving a ciphertext to another secret fails to decrypt.
 type CredentialSecret struct {
 	ID          int64     `json:"id,string"`
