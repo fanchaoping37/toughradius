@@ -519,6 +519,14 @@ func PortalWebUnbindDevice(c echo.Context) error {
 		if result.RowsAffected != 1 {
 			return errors.New("设备绑定已发生变化，请刷新后重试")
 		}
+		// Keep the non-authoritative Portal terminal registry consistent for
+		// administration views; Type 48 and RADIUS policy do not read this table.
+		if err := tx.Model(&domain.PortalMacBinding{}).
+			Where("username = ?", session.Username).
+			Where("UPPER(REPLACE(REPLACE(REPLACE(TRIM(mac), ':', ''), '-', ''), '.', '')) = ?", compactMAC).
+			Updates(map[string]interface{}{"status": "disabled", "updated_at": now}).Error; err != nil {
+			return err
+		}
 		return tx.Create(&domain.SysOprLog{
 			ID: common.UUIDint64(), OprName: "portal_web:" + session.Username,
 			OprIp: c.RealIP(), OptAction: "portal_web:device_unbind",
