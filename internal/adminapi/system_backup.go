@@ -165,6 +165,13 @@ func registerSystemBackupRoutes() {
 // include their PEM private keys. Both the downloaded file and the on-disk
 // copy in the backup directory must be handled and stored securely.
 func backupSystem(c echo.Context) error {
+	current, err := resolveOperatorFromContext(c)
+	if err != nil {
+		return fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required", nil)
+	}
+	if !strings.EqualFold(current.Level, LevelSuper) {
+		return fail(c, http.StatusForbidden, "PERMISSION_DENIED", "Only super operators may export a full system backup", nil)
+	}
 	db := GetDB(c)
 
 	backup := SystemBackup{
@@ -351,7 +358,7 @@ func restoreSystem(c echo.Context) error {
 	// Restoring the operators table can rewrite admin password hashes and
 	// privilege levels, so it is a potential privilege-escalation vector.
 	// Restrict it to super operators even though admins may restore other tables.
-	if len(backup.Operators) > 0 {
+	if len(backup.Operators) > 0 || len(backup.Secrets) > 0 || len(backup.SecretRefs) > 0 {
 		current, err := resolveOperatorFromContext(c)
 		if err != nil {
 			return fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required", nil)
@@ -516,7 +523,13 @@ func validateBackup(b *SystemBackup) error {
 		"users":     len(b.Users),
 		"configs":   len(b.Configs),
 		"operators": len(b.Operators),
-		"certs":     len(b.Certs),
+		"certs": len(b.Certs),
+		"upstreams": len(b.Upstreams),
+		"realm_routes": len(b.RealmRoutes),
+		"portal_nas": len(b.PortalNas),
+		"secret_refs": len(b.SecretRefs),
+		"secrets": len(b.Secrets),
+		"secret_audits": len(b.SecretAudits),
 	} {
 		if n > maxRestoreRecords {
 			return fmt.Errorf("table %q has %d records, exceeding the limit of %d", name, n, maxRestoreRecords)
@@ -573,7 +586,57 @@ func validateBackup(b *SystemBackup) error {
 			return fmt.Errorf("certs[%d]: invalid cert_type %q", i, b.Certs[i].CertType)
 		}
 	}
+	for i := range b.Upstreams {
+		if b.Upstreams[i].ID == 0 || strings.TrimSpace(b.Upstreams[i].Name) == "" {
+			return fmt.Errorf("upstreams[%d]: id and name are required", i)
+		}
+	}
+	for i := range b.RealmRoutes {
+		if b.RealmRoutes[i].ID == 0 || strings.TrimSpace(b.RealmRoutes[i].Realm) == "" {
+			return fmt.Errorf("realm_routes[%d]: id and realm are required", i)
+		}
+	}
+	for i := range b.PortalNas {
+		if b.PortalNas[i].ID == 0 || strings.TrimSpace(b.PortalNas[i].Name) == "" {
+			return fmt.Errorf("portal_nas[%d]: id and name are required", i)
+		}
+	}
+	for i := range b.Configs {
+		if b.Configs[i].Type == "ldap" && b.Configs[i].Name == "SearchBindPassword" && b.Configs[i].Value != "" {
+			if _, _, ok := secretvault.ParseReference(b.Configs[i].Value); !ok {
+				return secretvault.ErrPlaintextDisabled
+			}
+		}
+	}
+	for i := range b.SecretRefs {
+		ref := b.SecretRefs[i]
+		if ref.ID <= 0 || ref.Ref == "" {
+			return fmt.Errorf("secret_refs[%d]: entity id and reference are required", i)
+		}
+		parsed, _, ok := secretvault.ParseReference(mustSecretReference(ref.Type, ref.Ref))
+		if !ok || parsed != ref.Type {
+			return fmt.Errorf("secret_refs[%d]: invalid managed reference", i)
+		}
+		expected := map[string]string{
+			"nas": domain.SecretTypeNASRADIUS,
+			"upstream": domain.SecretTypeUpstreamRADIUS,
+			"realm_route": domain.SecretTypePPPoEPassword,
+			"radius_user": domain.SecretTypeRadiusUserPassword,
+			"portal_nas": domain.SecretTypePortalNAS,
+		}
+		if want, exists := expected[ref.Entity]; exists && ref.Type != want {
+			return fmt.Errorf("secret_refs[%d]: unexpected secret type for %s", i, ref.Entity)
+		}
+		if strings.HasPrefix(ref.Entity, "sys_config:") && ref.Entity != "sys_config:ldap/SearchBindPassword" {
+			return fmt.Errorf("secret_refs[%d]: unsupported sensitive configuration reference", i)
+		}
+	}
 	return nil
+}
+
+func mustSecretReference(secretType, ref string) string {
+	value, _ := secretvault.Reference(secretType, ref)
+	return value
 }
 
 // isValidCertType reports whether t is a recognized managed certificate type,
