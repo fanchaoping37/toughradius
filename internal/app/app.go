@@ -18,6 +18,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/cache"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/credential"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/pkg/metrics"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -271,6 +272,10 @@ func (a *Application) MigrateDB(track bool) (err error) {
 	// Cleartext subscriber passwords are migrated before any RADIUS or Web listener starts.
 	if err := credential.MigrateLegacyPasswords(context.Background(), a.gormDB); err != nil {
 		return fmt.Errorf("migrate subscriber password credentials: %w", err)
+	}
+	// External integration credentials are migrated before any RADIUS, Portal, or admin listener starts.
+	if err := secretvault.MigrateLegacyIntegrationSecrets(context.Background(), a.gormDB); err != nil {
+		return fmt.Errorf("migrate external integration secrets: %w", err)
 	}
 	// Record the applied schema generation and ensure the reserved default
 	// tenant exists. Both are best-effort: they must never block startup on a
