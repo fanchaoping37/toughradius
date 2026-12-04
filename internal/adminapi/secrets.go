@@ -93,3 +93,25 @@ func registerSecretRoutes() {
 	webserver.ApiPOST("/system/secrets", StoreSecret, requireAdmin())
 	webserver.ApiGET("/system/secrets/:type/:ref/audit", GetSecretAudit, requireAdmin())
 }
+
+
+// storeManagedSecret writes an external credential through SecretVault and
+// returns only its typed reference for persistence in the owning configuration row.
+func storeManagedSecret(c echo.Context, secretType, ref, value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	reference, err := secretvault.Reference(secretType, ref)
+	if err != nil {
+		return "", err
+	}
+	provider, err := secretProvider(c)
+	if err != nil {
+		return "", err
+	}
+	actor, ip := secretActorAndIP(c)
+	if _, _, err := provider.Store(c.Request().Context(), secretType, ref, value, actor, ip); err != nil {
+		return "", err
+	}
+	return reference, nil
+}
