@@ -22,18 +22,22 @@ import (
 	"crypto/rand"
 	sha256_ "crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	mathrand "math/rand"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bwmarrin/snowflake"
 	"github.com/pkg/errors"
+	"github.com/emmansun/gmsm/sm3"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/pbkdf2"
 )
 
 var (
@@ -192,21 +196,41 @@ func Sha256HashWithSalt(src string, salt string) string {
 	return hex.EncodeToString(bs)
 }
 
-// HashPassword hashes password with bcrypt and a secret salt (pepper).
+const sm3PBKDF2Iterations = 600000
+
+// HashPassword stores administrator credentials using PBKDF2-HMAC-SM3.
+// Subscriber credentials must not use this function because RADIUS CHAP
+// requires a recoverable password; those are stored by internal/credential.
 func HashPassword(password string) (string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password+GetSecretSalt()), bcrypt.DefaultCost)
-	if err != nil {
-		return "", err
-	}
-	return string(hash), nil
+	if password == "" { return "", errors.New("password must not be empty") }
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil { return "", err }
+	derived := pbkdf2.Key([]byte(password+GetSecretSalt()), salt, sm3PBKDF2Iterations, 32, sm3.New)
+	return "$sm3-pbkdf2$" + fmt.Sprint(sm3PBKDF2Iterations) + "$" +
+		base64.RawURLEncoding.EncodeToString(salt) + "$" +
+		base64.RawURLEncoding.EncodeToString(derived), nil
 }
 
-// VerifyPassword checks password against a bcrypt hash.
+// VerifyPassword accepts the current SM3-PBKDF2 format and legacy bcrypt
+// hashes so existing administrators can migrate transparently at next login.
 func VerifyPassword(password, hashedPassword string) bool {
-	if !IsBcryptHash(hashedPassword) {
-		return false
+	if IsBcryptHash(hashedPassword) {
+		return bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password+GetSecretSalt())) == nil
 	}
-	return bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password+GetSecretSalt())) == nil
+	parts := strings.Split(hashedPassword, "$")
+	if len(parts) != 5 || parts[1] != "sm3-pbkdf2" { return false }
+	iterations, err := strconv.Atoi(parts[2])
+	if err != nil || iterations < 100000 || iterations > 2000000 { return false }
+	salt, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil || len(salt) != 16 { return false }
+	expected, err := base64.RawURLEncoding.DecodeString(parts[4])
+	if err != nil || len(expected) != 32 { return false }
+	actual := pbkdf2.Key([]byte(password+GetSecretSalt()), salt, iterations, 32, sm3.New)
+	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
+func IsSM3PasswordHash(value string) bool {
+	return strings.HasPrefix(value, "$sm3-pbkdf2$")
 }
 
 // IsBcryptHash checks whether the given hash uses bcrypt format.
