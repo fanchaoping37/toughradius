@@ -346,7 +346,25 @@ func (s *AuthService) GetLocalPassword(user *domain.RadiusUser, isMacAuth bool) 
 	if isMacAuth {
 		return user.MacAddr, nil
 	}
-	return user.Password, nil
+	if user == nil {
+		return "", errors.New("subscriber credential is unavailable")
+	}
+	if user.PasswordHash != "" {
+		if s.Secrets == nil || user.PasswordSecretRef == "" {
+			return "", errors.New("managed subscriber credential is unavailable")
+		}
+		password, _, err := s.Secrets.Resolve(context.Background(), domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
+		if err != nil {
+			return "", fmt.Errorf("resolve subscriber credential: %w", err)
+		}
+		return password, nil
+	}
+	// Read-only compatibility for an installation that has not yet completed
+	// its mandatory startup credential migration.
+	if user.Password != "" {
+		return user.Password, nil
+	}
+	return "", errors.New("subscriber credential is unavailable")
 }
 
 func (s *AuthService) UpdateBind(user *domain.RadiusUser, vendorReq *VendorRequest) {
