@@ -194,7 +194,7 @@ POST /api/v1/portal-nases
 **第四阶段：用户自助服务与管理端闭环**：
 
 - `GET /api/v1/portal/web/device` 除当前绑定信息外，返回由 `portal_mac_binding` 终端登记记录与 `radius_online` 在线会话合并的设备列表；设备记录仅用于展示，不作为 Type 48 / RADIUS 绑定权威源。用户解绑入口仍只允许解绑当前签名会话 MAC，并且必须经 NAS Accounting 在线记录核验。
-- 管理后台「Portal MAC绑定」详情页的「解绑用户 MAC」动作调用 `PUT /api/v1/portal-mac-bindings/:id`，在事务内核对登记 MAC 与同账号 `radius_user.mac_addr` / `bind_mac`，成功后清空 `mac_addr`、置 `bind_mac=0`、禁用终端登记并写管理员审计日志。该动作仅管理员 / 超级管理员可用。详情页「删除记录」只删除非权威的 Portal 登记历史，不等同于解绑。
+- 管理后台「Portal MAC绑定」详情页的「解绑用户 MAC」动作调用 `PUT /api/v1/portal-mac-bindings/:id`，在事务内核对登记 MAC 与同账号 `radius_user.mac_addr` / `bind_mac`，成功后清空 `mac_addr`、置 `bind_mac=0`、禁用终端登记并写管理员审计日志。该动作仅管理员 / 超级管理员可用。详情页「删除记录」只删除非权威的 Portal 登记历史，不等同于解绑。 管理后台「RADIUS 用户详情」另提供 `POST /api/v1/users/:id/unbind-mac`，无需依赖 Portal 登记行即可按用户权威记录解绑；同样仅管理员 / 超级管理员可用并写入管理员审计。
 - `GET /api/v1/portal/web/usage` 返回当前账号的资产流水、账单、订单和账户资料；充值记录由 `recharge` 与 `card_redeem` 类型资产流水展示。下单仍只创建待支付订单；支付发起 / 支付完成闭环不由本阶段宣称完成。
 - 修改密码需输入当前密码、新密码和确认密码；服务端采用当前密码条件更新，拒绝相同新旧密码，成功与失败均记录不含口令内容的审计事件。**当前 RadiusUser.Password 仍是明文兼容字段**，密码哈希化必须与 RADIUS PAP / CHAP 认证管线整体迁移，不能只在 Portal 页面单独哈希。
 - 用户主动下线只向 NAS 发送 Portal `REQ_LOGOUT`；自助服务令牌继续有效，以便页面轮询 `radius_online` / Portal 状态，直到 NAS 的 RADIUS Accounting Stop 到达。下线请求成功不等于 Accounting 已确认离线；Portal 下线不合成 RADIUS Stop。
