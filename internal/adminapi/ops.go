@@ -101,7 +101,7 @@ func UpdateWebhookSubscription(c echo.Context) error {
 		row.Events = *req.Events
 	}
 	if req.Secret != nil && *req.Secret != "" {
-		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeWebhookHMAC,
+		secretRef, storeErr := rotateManagedSecret(c, domain.SecretTypeWebhookHMAC, row.Secret,
 			"webhook-"+strconv.FormatInt(row.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), *req.Secret)
 		if storeErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to rotate webhook signing credential", nil)
