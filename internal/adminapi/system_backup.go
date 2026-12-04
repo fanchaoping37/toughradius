@@ -40,10 +40,11 @@ const maxRestoreRecords = 100000
 // operators, and managed certificates). The snapshot intentionally preserves
 // primary keys so restore can upsert records deterministically.
 //
-// Sensitive data notice: the payload includes security-relevant credentials
-// (for example RadiusUser passwords, SysOpr password hashes, and SysCert
-// private keys). Callers must treat serialized backups as secrets at rest and
-// in transit.
+// Sensitive data notice: the payload includes encrypted SecretVault ciphertext,
+// credential references, administrator password hashes, and certificate private
+// keys. No decrypted RADIUS/LDAP/NAS/PPPoE/OpenAPI/Webhook password is exported.
+// The file must still be protected at rest and in transit; restore requires the
+// same SecretVault master-key ring.
 type SystemBackup struct {
 	// Version is the backup schema version in "major.minor" form.
 	Version string `json:"version"`
@@ -161,11 +162,9 @@ func registerSystemBackupRoutes() {
 // backupSystem exports the core configuration tables as a downloadable JSON file.
 // A copy is also written to the configured backup directory when available.
 //
-// SECURITY: the exported payload contains sensitive credentials in clear form —
-// RADIUS user passwords are stored in plaintext (required for PAP/CHAP), the
-// operators table includes admin password hashes, and managed certificates
-// include their PEM private keys. Both the downloaded file and the on-disk
-// copy in the backup directory must be handled and stored securely.
+// SECURITY: the payload includes encrypted SecretVault ciphertext and PEM
+// certificate private keys. Export is super-operator-only, and the downloaded
+// file plus the on-disk copy must be handled as sensitive backup artifacts.
 func backupSystem(c echo.Context) error {
 	current, err := resolveOperatorFromContext(c)
 	if err != nil {
@@ -408,7 +407,7 @@ func restoreSystem(c echo.Context) error {
 		}
 		if !strings.EqualFold(current.Level, LevelSuper) {
 			return fail(c, http.StatusForbidden, "PERMISSION_DENIED",
-				"Only super operators may restore the operators table", nil)
+				"Only super operators may restore credential and operator records", nil)
 		}
 	}
 
