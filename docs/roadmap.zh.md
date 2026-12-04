@@ -365,7 +365,7 @@
 - [ ] M17.2a **密码存储安全待 AAA 整体改造**：当前 `RadiusUser.Password` 仍为明文兼容字段；需设计密码哈希/凭据版本与 RADIUS PAP / CHAP 校验兼容迁移，不能在 Portal 单独哈希后破坏认证。
 - [x] M17.3 自助服务展示账户资料、充值流水（`recharge` / `card_redeem`）、资产流水、账单与最近订单；订单按当前令牌账号查询。
 - [x] M17.4 用户主动下线后保留自助令牌，页面轮询状态并以 NAS Accounting Stop 确认离线；不把 Portal 请求成功误报为 Accounting 已下线。
-- [x] M17.5 管理后台「Portal MAC绑定」详情页增加真正解绑动作；事务内校验 Portal 登记 MAC 与 RADIUS 用户权威 MAC 一致，清空 `radius_user.mac_addr`、设置 `bind_mac=0`、禁用登记并写管理员审计。删除 Portal 登记记录与真正解绑明确区分。
+- [x] M17.5 管理后台「Portal MAC绑定」详情页与「RADIUS 用户详情」均增加真正解绑动作；分别按 Portal 登记 ID / 用户 ID 定位，事务内校验并清空 `radius_user.mac_addr`、设置 `bind_mac=0`、禁用关联登记并写管理员审计。删除 Portal 登记记录与真正解绑明确区分。
 - **登录页现状**：托管登录页的基础认证闭环已实现（NAS 推送 / 主动访问、多 NAS 选择、CHAP/PAP、认证结果和成功后的自助入口）；本里程碑补齐的是登录成功后的自助服务，不是重新实现 Portal Challenge/Auth。
 - **交付状态**：代码直接提交 `develop`；按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调。数据库事务 / 方言 SQL、管理权限、Accounting 轮询和前端展示待验证。支付订单目前展示创建与状态，不代表在线支付闭环完成。
 
