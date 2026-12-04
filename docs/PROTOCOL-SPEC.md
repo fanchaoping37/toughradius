@@ -1,7 +1,7 @@
 # ToughRADIUS 协议规范与业务流程手册
 
 > **当前唯一有效的协议规范与业务流程参考文档**
-> 更新日期：2026-12-03
+> 更新日期：2026-12-04
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`） · 分支：`develop`（唯一开发分支）
 > 建立时代码快照：`ab2175ba77bedf153d4f032064ce57a6fd1b1eea`；架构状态与滚动基准以 `docs/ARCHITECTURE-BASELINE.md` 为准
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 协议规范与业务流程手册》（Radius-Vue-Plus 商业版，Java 21）
