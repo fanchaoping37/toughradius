@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/credential"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
@@ -176,6 +177,21 @@ func importRadiusUsers(c echo.Context) error {
 			UpdatedAt:       time.Now(),
 		}
 
+		manager, managerErr := credential.New(db)
+		if managerErr == nil {
+			var record credential.PasswordRecord
+			record, managerErr = manager.SetPassword(c.Request().Context(), user.ID, password, "admin-import", c.RealIP())
+			if managerErr == nil {
+				user.PasswordHash = record.Hash
+				user.PasswordSecretRef = record.SecretRef
+				user.Password = ""
+			}
+		}
+		if managerErr != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, ImportUserError{Row: idx + 1, Username: username, Message: "Failed to secure subscriber credential"})
+			continue
+		}
 		if err := db.Create(user).Error; err != nil {
 			result.Failed++
 			result.Errors = append(result.Errors, ImportUserError{
