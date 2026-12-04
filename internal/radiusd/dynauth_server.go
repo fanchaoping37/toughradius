@@ -96,7 +96,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 		return
 	}
 
-	secretValue, err := secretvault.ResolveConfigured(context.Background(), s.service.Secrets, secretRef, secretType)
+	secretValue, err := secretvault.ResolveConfigured(context.Background(), s.service.Secrets, client.secretRef, client.secretType)
 	if err != nil || secretValue == "" {
 		zap.L().Warn("dynauth client secret unavailable",
 			zap.String("namespace", "dynauth"),
