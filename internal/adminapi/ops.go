@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 	"github.com/talkincode/toughradius/v9/internal/webhook"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
@@ -25,6 +26,7 @@ func ListWebhookSubscriptions(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to list subscriptions", err.Error())
 	}
 	for i := range rows {
+		rows[i].SecretConfigured = rows[i].Secret != ""
 		rows[i].Secret = ""
 	}
 	return paged(c, rows, total, page, size)
@@ -48,12 +50,24 @@ func CreateWebhookSubscription(c echo.Context) error {
 		req.Events = "*"
 	}
 	row := &domain.WebhookSubscription{
-		Name: req.Name, URL: req.URL, Events: req.Events, Secret: req.Secret,
+		Name: req.Name, URL: req.URL, Events: req.Events,
 		Enabled: req.Enabled, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	if err := GetDB(c).Create(row).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to create subscription", err.Error())
 	}
+	secretRef, err := storeManagedSecret(c, domain.SecretTypeWebhookHMAC,
+		"webhook-"+strconv.FormatInt(row.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), req.Secret)
+	if err != nil {
+		_ = GetDB(c).Delete(row).Error
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to secure webhook signing credential", nil)
+	}
+	row.Secret = secretRef
+	if err := GetDB(c).Model(&domain.WebhookSubscription{}).Where("id = ?", row.ID).Update("secret", secretRef).Error; err != nil {
+		_ = GetDB(c).Delete(row).Error
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to attach webhook signing credential", nil)
+	}
+	row.SecretConfigured = true
 	row.Secret = ""
 	return ok(c, row)
 }
@@ -87,7 +101,12 @@ func UpdateWebhookSubscription(c echo.Context) error {
 		row.Events = *req.Events
 	}
 	if req.Secret != nil && *req.Secret != "" {
-		row.Secret = *req.Secret
+		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeWebhookHMAC,
+			"webhook-"+strconv.FormatInt(row.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), *req.Secret)
+		if storeErr != nil {
+			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to rotate webhook signing credential", nil)
+		}
+		row.Secret = secretRef
 	}
 	if req.Enabled != nil {
 		row.Enabled = *req.Enabled
@@ -96,6 +115,7 @@ func UpdateWebhookSubscription(c echo.Context) error {
 	if err := GetDB(c).Save(&row).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to update subscription", err.Error())
 	}
+	row.SecretConfigured = row.Secret != ""
 	row.Secret = ""
 	return ok(c, row)
 }
