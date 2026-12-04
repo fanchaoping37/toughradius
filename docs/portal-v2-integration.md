@@ -178,7 +178,7 @@ POST /api/v1/portal-nases
    GET  /api/v1/portal/web/plans        可用套餐
    POST /api/v1/portal/web/orders       下单（需 Idempotency-Key；金额取套餐价格）
    POST /api/v1/portal/web/card         充值卡充值
-   POST /api/v1/portal/web/password     修改 RADIUS 密码（需当前密码；密码字段当前仍为明文兼容存储）
+   POST /api/v1/portal/web/password     修改 RADIUS 密码（需当前密码；新密码写入 SM4-GCM SecretVault，不在业务表保存明文）
    GET  /api/v1/portal/web/device       查询当前账号的设备列表、当前会话 MAC 与权威绑定
    POST /api/v1/portal/web/device/unbind 解绑当前会话对应的 MAC（不接收账号或 MAC 参数）
 ```
