@@ -220,12 +220,15 @@ CoA / Disconnect 用 RFC 5176 对应规则。响应必须以原始请求上下�
 - **RADIUS CHAP**：按 RFC 1994 计算 MD5(CHAP-Identifier || 原始密码 || Challenge) 并比较 CHAP-Password；不得用 PAP 的 User-Password 隐藏算法代替。
 - **MS-CHAPv2**：按 RFC 2759 独立完成 Peer-Challenge、Authenticator-Challenge、ChallengeHash、NT-Response 与 Authenticator Response；需要派生密钥时遵循 RFC 3079。不得把 CHAP-MD5 或 PAP 计算当作 MS-CHAPv2。
 - **Portal V2 CHAP**：只按 Portal 规范计算 ChapPassWord = MD5(ChapID || Password || Challenge)；Portal V2 没有独立的 16 字节 MD5 Authenticator。
-- **数据库存储**：上述模块需要的原始业务凭据（以及 NAS / 上游 Shared Secret、LDAP Bind 密码）在数据库中通过 SecretVault / SM4-GCM 可逆托管；解密仅发生在对应协议处理操作内。SM4 / SM3 只属于静态存储或管理后台单向口令派生，**绝不替代 RADIUS / Portal / PPP 协议线上认证计算**。
+- **数据库存储**：上述模块需要的原始业务凭据（以及 NAS / 上游 Shared Secret、LDAP Bind 密码、OpenAPI AppSecret、Webhook HMAC）在数据库中通过独立 SecretVault 类型 / SM4-GCM 可逆托管；解密仅发生在对应协议、LDAP Bind 或签名发送操作内。运行时 resolver 无条件拒绝明文，缓存只保留类型化引用；启动前校验所有密文、KeyVersion 与 active 版本唯一性。SM4 / SM3 只属于静态存储或管理后台单向口令派生，**绝不替代 RADIUS / Portal / PPP 协议线上认证计算**。
 - **PPPoE**：本项目只把托管的 PPPoE 账号密码交给独立代拨网关；网关内 PPP PAP / CHAP 按 PPP 协议实现，本项目不实现或改写 PPP 认证算法。
 
 **华为 ME60 / H3C BRAS 互通注意（厂商资料核对）**：华为 ME60 官方产品资料确认 BRAS 支持 RADIUS 认证、计费与授权，但当前已查到的公开 ME60 资料尚不足以确认各软件版本对 MA 的默认发送策略；不得据此推断 ME60 的 MA 默认必带。H3C 官方 AAA 命令手册明确：RADIUS 认证/计费报文的 MA（Type 80）默认可选，非 EAP 认证请求默认不携带；可通过 `auth-attribute message-authenticator force-mode { request | request-reply }` 与 `acct-attribute message-authenticator force-mode { request | request-reply }` 分别控制。`request` 要求请求携带 MA、响应 MA 若存在则验证；`request-reply` 要求请求和响应都携带。H3C RADIUS Server 侧另有 `radius-server message-authenticator force-reply`。因此，RADIUS 的 Response Authenticator 是 20 字节 RADIUS 固定头内的 16 字节字段；MA 是可选/按策略强制的 Type 80 属性，二者均不能套用于 Portal。项目端 MA `enforce` 是本项目策略，不代表 ME60/H3C 默认行为，部署时必须按 NAS 实际 MA 能力与配置匹配。参考：华为 ME60 产品页（https://e.huawei.com/cn/products/routers/me60，仅证明 ME60 BRAS 产品支持 RADIUS，不证明 MA 默认行为）；华为 RADIUS 说明（https://info.support.huawei.com/info-finder/encyclopedia/en/RADIUS.html）；H3C 官方中文 AAA 配置指南（https://www.h3c.com/cn/d_202601/2740734_30005_0.htm）与英文命令参考（https://www.h3c.com/en/d_202609/2934417_294551_0.htm）。Portal 字段依据《中国移动WLAN业务PORTAL协议规范 V2.0.0》（QB-D-026-2008）§6.2.1–6.2.3。
 
 安全要求：
+
+- 配置发布/回滚、批量用户导入、系统备份/恢复不得绕过 SecretVault。配置版本 API 对托管引用脱敏；系统备份 9.1 只携带加密凭据记录与类型化引用，恢复前验证密钥环、GCM 完整性和目标引用，且完整备份/恢复仅限 super operator。旧 9.0 备份缺少 NAS/订户凭据引用时拒绝恢复，避免静默恢复出不可认证设备/用户。
+- Webhook HMAC 使用独立 `WEBHOOK_HMAC` 类型，发送与重试时按操作解密；OpenAPI AppSecret 仅从 `OPEN_API` SecretVault 解析，不接受环境配置中的明文旁路。
 
 - Secret 由可信 NAS source identity 解析；**不能只用报文内 NAS-IP-Address / NAS-Identifier 选择 Secret**。
 - NAS RADIUS Secret、上游 RADIUS Secret 与 Web JWT Secret 各自独立；`portal_nas.secret` 是历史兼容字段，不参与 Portal V2 报文认证，也不得拿 RADIUS Secret 代替。其他厂商私有协议凭据仅在对应协议证据明确时单独配置。
