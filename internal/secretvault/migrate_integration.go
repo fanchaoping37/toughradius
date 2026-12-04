@@ -1,0 +1,79 @@
+package secretvault
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/talkincode/toughradius/v9/internal/domain"
+	"gorm.io/gorm"
+)
+
+// MigrateLegacyIntegrationSecrets moves legacy integration credentials into
+// SecretVault before network listeners start. Database rows retain references;
+// plaintext is never copied into runtime caches by this migration.
+func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
+	if db == nil {
+		return errors.New("secretvault: database is unavailable")
+	}
+	vault, err := New(db)
+	if err != nil {
+		return err
+	}
+
+	var nasRows []domain.NetNas
+	if err := db.WithContext(ctx).Where("secret <> ''").Find(&nasRows).Error; err != nil {
+		return fmt.Errorf("load NAS credentials: %w", err)
+	}
+	for _, row := range nasRows {
+		if err := migrateField(ctx, db, vault, domain.SecretTypeNASRADIUS, fmt.Sprintf("nas-%d", row.ID), row.Secret,
+			func(ref string) error { return db.WithContext(ctx).Model(&domain.NetNas{}).Where("id = ?", row.ID).Update("secret", ref).Error }); err != nil {
+			return fmt.Errorf("migrate NAS credential %d: %w", row.ID, err)
+		}
+	}
+
+	var upstreamRows []domain.RadiusUpstream
+	if err := db.WithContext(ctx).Where("secret <> ''").Find(&upstreamRows).Error; err != nil {
+		return fmt.Errorf("load upstream credentials: %w", err)
+	}
+	for _, row := range upstreamRows {
+		if err := migrateField(ctx, db, vault, domain.SecretTypeUpstreamRADIUS, fmt.Sprintf("upstream-%d", row.ID), row.Secret,
+			func(ref string) error { return db.WithContext(ctx).Model(&domain.RadiusUpstream{}).Where("id = ?", row.ID).Update("secret", ref).Error }); err != nil {
+			return fmt.Errorf("migrate upstream credential %d: %w", row.ID, err)
+		}
+	}
+
+	var ldapSetting domain.SysConfig
+	err = db.WithContext(ctx).Where("type = ? AND name = ?", "ldap", "SearchBindPassword").First(&ldapSetting).Error
+	if err == nil && strings.TrimSpace(ldapSetting.Value) != "" {
+		if err := migrateField(ctx, db, vault, domain.SecretTypeLDAPBindPassword, "ldap-search-bind", ldapSetting.Value,
+			func(ref string) error { return db.WithContext(ctx).Model(&domain.SysConfig{}).Where("id = ?", ldapSetting.ID).Update("value", ref).Error }); err != nil {
+			return fmt.Errorf("migrate LDAP search bind credential: %w", err)
+		}
+	} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("load LDAP search bind credential: %w", err)
+	}
+	return nil
+}
+
+func migrateField(ctx context.Context, db *gorm.DB, vault *Provider, secretType, ref, configured string, persist func(string) error) error {
+	configured = strings.TrimSpace(configured)
+	if configured == "" {
+		return nil
+	}
+	if actualType, _, ok := ParseReference(configured); ok {
+		if actualType != secretType {
+			return fmt.Errorf("secret reference type mismatch: expected %s, got %s", secretType, actualType)
+		}
+		return nil
+	}
+	if _, _, err := vault.Store(ctx, secretType, ref, configured, "system:migration", ""); err != nil {
+		return err
+	}
+	reference, err := Reference(secretType, ref)
+	if err != nil {
+		return err
+	}
+	return persist(reference)
+}
