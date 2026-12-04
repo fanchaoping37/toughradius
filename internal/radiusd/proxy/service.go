@@ -100,6 +100,43 @@ func (s *Service) SetSecretResolver(resolver SecretResolver) {
 
 const cacheTTL = 30 * time.Second
 
+// resolveUpstreamSecret resolves one upstream shared secret for a single
+// outbound RADIUS exchange. The returned copy is never placed in the service cache.
+func (s *Service) resolveUpstreamSecret(ctx context.Context, upstream *domain.RadiusUpstream) (*domain.RadiusUpstream, error) {
+	if upstream == nil {
+		return nil, ErrNoUpstream
+	}
+	resolved := *upstream
+	if s.resolveSecret == nil {
+		return &resolved, nil
+	}
+	secret, err := s.resolveSecret(ctx, upstream.Secret, domain.SecretTypeUpstreamRADIUS)
+	if err != nil {
+		return nil, fmt.Errorf("proxy: resolve upstream RADIUS secret: %w", err)
+	}
+	resolved.Secret = secret
+	return &resolved, nil
+}
+
+// resolveRoutePassword resolves a mapped operator credential only for the
+// outbound Access-Request that consumes it.
+func (s *Service) resolveRoutePassword(ctx context.Context, route *domain.RadiusRealmRoute) (*domain.RadiusRealmRoute, error) {
+	if route == nil {
+		return nil, ErrNoUpstream
+	}
+	resolved := *route
+	if resolved.MappedPassword == "" || s.resolveSecret == nil {
+		return &resolved, nil
+	}
+	password, err := s.resolveSecret(ctx, resolved.MappedPassword, domain.SecretTypePPPoEPassword)
+	if err != nil {
+		return nil, fmt.Errorf("proxy: resolve mapped operator credential: %w", err)
+	}
+	resolved.MappedPassword = password
+	return &resolved, nil
+}
+
+
 // refresh reloads enabled upstreams and realm routes from the database.
 func (s *Service) refresh() {
 	if s.provider == nil {
@@ -132,42 +169,11 @@ func (s *Service) refresh() {
 		return
 	}
 
-	// Resolve mapped operator credentials before publishing route cache entries.
-	resolvedRoutes := make([]*domain.RadiusRealmRoute, 0, len(routes))
-	for _, route := range routes {
-		if route.MappedPassword != "" {
-			if s.resolveSecret == nil {
-				zap.L().Warn("proxy: managed PPPoE credential resolver is unavailable", zap.Int64("route_id", route.ID))
-				continue
-			}
-			password, err := s.resolveSecret(context.Background(), route.MappedPassword, domain.SecretTypePPPoEPassword)
-			if err != nil {
-				zap.L().Warn("proxy: resolve PPPoE account password failed", zap.Int64("route_id", route.ID), zap.Error(err))
-				continue
-			}
-			route.MappedPassword = password
-		}
-		resolvedRoutes = append(resolvedRoutes, route)
-	}
-	routes = resolvedRoutes
-
+	// Cache only typed SecretVault references. Plaintext is resolved by the
+	// protocol operation immediately before packet construction.
 	next := make(map[int64]*domain.RadiusUpstream, len(ups))
-	for _, u := range ups {
-		resolved := u
-		if s.resolveSecret != nil {
-			secret, err := s.resolveSecret(context.Background(), u.Secret, domain.SecretTypeUpstreamRADIUS)
-			if err != nil {
-				zap.L().Warn("proxy: resolve upstream secret failed",
-					zap.Int64("upstream_id", u.ID),
-					zap.String("name", u.Name),
-					zap.Error(err))
-				continue
-			}
-			copied := *u
-			copied.Secret = secret
-			resolved = &copied
-		}
-		next[u.ID] = resolved
+	for _, upstream := range ups {
+		next[upstream.ID] = upstream
 	}
 	s.upstreams = next
 	s.routes = routes
