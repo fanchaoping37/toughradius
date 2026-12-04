@@ -171,7 +171,7 @@ func (s *AuthService) stageEAPDispatch(ctx *AuthPipelineContext) error {
 	if eapErr != nil {
 		rejectErr := mapEAPDispatchError(eapErr)
 		s.logEAPFailure(ctx, rejectErr)
-		_ = s.eapHelper.SendEAPFailure(ctx.Writer, ctx.Request, ctx.NAS.Secret, rejectErr)
+		_ = s.eapHelper.SendEAPFailure(ctx.Writer, ctx.Request, string(ctx.Request.Secret), rejectErr)
 		s.eapHelper.CleanupState(ctx.Request)
 		ctx.Stop()
 		return nil
@@ -183,7 +183,7 @@ func (s *AuthService) stageEAPDispatch(ctx *AuthPipelineContext) error {
 			if err != nil {
 				rejectErr := mapEAPDispatchError(err)
 				s.logEAPFailure(ctx, rejectErr)
-				_ = s.eapHelper.SendEAPFailure(ctx.Writer, ctx.Request, ctx.NAS.Secret, rejectErr)
+				_ = s.eapHelper.SendEAPFailure(ctx.Writer, ctx.Request, string(ctx.Request.Secret), rejectErr)
 				s.eapHelper.CleanupState(ctx.Request)
 				ctx.Stop()
 				return nil
@@ -321,7 +321,7 @@ func (s *AuthService) sendAcceptResponse(ctx *AuthPipelineContext, isEapFlow boo
 	s.ApplyAcceptEnhancers(ctx.User, ctx.NAS, vendorPlugin, ctx.Response)
 
 	if isEapFlow && s.eapHelper != nil {
-		if err := s.eapHelper.SendEAPSuccess(ctx.Writer, ctx.Request, ctx.Response, ctx.NAS.Secret); err != nil {
+		if err := s.eapHelper.SendEAPSuccess(ctx.Writer, ctx.Request, ctx.Response, string(ctx.Request.Secret)); err != nil {
 			zap.L().Error("send eap success failed",
 				zap.String("namespace", "radius"),
 				zap.Error(err),
@@ -329,7 +329,7 @@ func (s *AuthService) sendAcceptResponse(ctx *AuthPipelineContext, isEapFlow boo
 		}
 		s.eapHelper.CleanupState(ctx.Request)
 	} else {
-		s.addResponseMessageAuthenticator(ctx.Response, ctx.NAS.Secret)
+		s.addResponseMessageAuthenticator(ctx.Response, string(ctx.Request.Secret))
 		s.SendAccept(ctx.Writer, ctx.Request, ctx.Response)
 	}
 
