@@ -96,7 +96,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 		return
 	}
 
-	secretValue, err := secretvault.ResolveConfigured(context.Background(), s.service.Secrets, client.secretRef, client.secretType)
+	secretValue, err := secretvault.ResolveConfigured(context.Background(), s.service.Secrets, secretRef, secretType)
 	if err != nil || secretValue == "" {
 		zap.L().Warn("dynauth client secret unavailable",
 			zap.String("namespace", "dynauth"),
@@ -150,17 +150,17 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 	}
 	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
-		s.reply(packet, client.secret, radius.CodeDisconnectNAK, nakCause, remote)
+		s.reply(packet, secret, radius.CodeDisconnectNAK, nakCause, remote)
 		return
 	}
 	if client.kind == "nas" {
 		if err := s.service.SessionRepo.Delete(context.Background(), id.AcctSessionID); err != nil {
-			s.reply(packet, client.secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
+			s.reply(packet, secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
 			return
 		}
 		// A NAS-originated Disconnect synchronizes only the local session view.
 		// It is not forwarded to the upstream AAA and does not synthesize Stop.
-		s.reply(packet, client.secret, radius.CodeDisconnectACK, 0, remote)
+		s.reply(packet, secret, radius.CodeDisconnectACK, 0, remote)
 		return
 	}
 	result, err := s.service.coa.Disconnect(context.Background(), target, id)
@@ -171,29 +171,29 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 // authorization-change attributes (Session-Timeout, Filter-Id) to its NAS.
 func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
 	if !validateDynAuthAttributes(packet, true, client.kind == "upstream") {
-		s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
+		s.reply(packet, secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
 		return
 	}
 	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
 	if !ok {
-		s.reply(packet, client.secret, radius.CodeCoANAK, nakCause, remote)
+		s.reply(packet, secret, radius.CodeCoANAK, nakCause, remote)
 		return
 	}
 
 	if client.kind == "nas" {
 		st := rfc2865.SessionTimeout_Get(packet)
 		if st <= 0 || rfc2865.FilterID_GetString(packet) != "" {
-			s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
+			s.reply(packet, secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
 			return
 		}
 		result := s.service.AppContext().DB().WithContext(context.Background()).Model(&domain.RadiusOnline{}).
 			Where("acct_session_id = ? AND nas_paddr = ?", id.AcctSessionID, client.sourceIP).
 			Update("session_timeout", int(st))
 		if result.Error != nil || result.RowsAffected != 1 {
-			s.reply(packet, client.secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
+			s.reply(packet, secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_ResourcesUnavailable, remote)
 			return
 		}
-		s.reply(packet, client.secret, radius.CodeCoAACK, 0, remote)
+		s.reply(packet, secret, radius.CodeCoAACK, 0, remote)
 		return
 	}
 
@@ -206,7 +206,7 @@ func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, r
 	}
 
 	result, err := s.service.coa.CoA(context.Background(), target, id, changes...)
-	s.relayResult(packet, client.secret, radius.CodeCoAACK, radius.CodeCoANAK, result, err, remote)
+	s.relayResult(packet, secret, radius.CodeCoAACK, radius.CodeCoANAK, result, err, remote)
 }
 
 // resolveTarget extracts the session identity from the request, finds the
