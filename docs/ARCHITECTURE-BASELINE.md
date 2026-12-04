@@ -18,7 +18,7 @@
 > ④ 上游强制下线按 `disconnect_mode` 选择 DM 或 Accounting-Stop（D4）；
 > ⑤ MA 默认 `enforce`、EAP 强制 MA、代理上游响应 MA 核验（D5，`b235bb3…`）；
 > ⑥ 认证侧 RFC 5080 精确响应缓存与 Proxy-State 回送（D6，`8f88b9d…`）；
-> ⑦ 五类 Secret 分类、AES-GCM 密文完整性、版本轮换与审计（D9，`8f88b9d…`）。
+> ⑦ 类型化 Secret 分类、SM4-GCM 密文完整性、版本轮换与审计（D9，`8f88b9d…`）。
 > 已完成项均有单元测试；**尚未做真实设备 / 商户联调**，按第 1.3 节仍标"待验证"。
 > 2026-11-27 的 7 条业务冻结语义继续有效。
 >
@@ -232,15 +232,16 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 
 ### 4.3 Secret 分类与生命周期（冻结决策）
 
-以下三类凭据必须分离，各自独立加密与审计：
+以下业务凭据必须按用途分离，各自独立加密与审计：
 
 1. NAS RADIUS Shared Secret（`net_nas.secret`）；
 2. 上游 RADIUS Server Shared Secret（`radius_upstream.secret`）；
-3. 用户运营商账号密码（`radius_realm_route.mapped_password`）。
+3. 本地订户账号密码（`radius_user.password`，`RADIUS_USER_PASSWORD`）；
+4. 运营商 PPPoE / 代拨账号密码（`radius_realm_route.mapped_password`，`PPPOE_ACCOUNT_PASSWORD`）。
 
 `portal_nas.secret` 仅作为历史兼容字段保留，Portal V2 不读取、不使用该字段进行报文认证；NAS RADIUS Secret、其他厂商私有 MAC-Trigger 凭据与 Web JWT Secret（`web.secret`）仍各自独立，不得混用。
 
-**D9 已接线（代码基准 `8f88b9d`）**：新增五类 Secret 类型枚举、托管引用
+**D9 已接线（代码基准 `8f88b9d`）**：新增类型化 Secret 枚举、托管引用
 `secret://TYPE/ref`、`credential_secret` / `credential_secret_audit` 两张表，以及
 `internal/secretvault` 的 SM4-128-GCM 加密、AAD 绑定类型/引用/版本、SM3-HMAC 指纹、版本化轮换与管理 API；历史 AES-256-GCM 记录只允许解密并在迁移/轮换时升级。
 `TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 时拒绝明文 Secret；主密钥环由
@@ -765,7 +766,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | 支付渠道 | 已接线，待商户联调 | 微信 v3 / 支付宝 RSA2 / 一卡通验签、金额校验、回调幂等、账本联动、支付成功后 Webhook 事件 | 真实商户凭证与回调联调 |
 | Redis / ClickHouse | 已接线，待部署验证 | Store 接口 + Redis 支付幂等快路径、MergeTree 话单归档、显式启用失败关闭 | DSN 注入、故障演练、多实例共享验收 |
 | 管理面 / 开放 API | 已实现，待部署验证 | JWT、HMAC、幂等、审计、财务 API；Secret 列表/轮换/审计；账单/发票/信用事件/信用策略 API；配置发布/回滚、License、Webhook、租户、迁移状态、运维日志 API；开放 API 凭证 CRUD + 托管密钥轮换 + 环境变量/DB 双源鉴权 | 配置发布审批流程落地、License 部署验证、开放 API 凭证生产注入 |
-| Secret 生命周期 | 已接线，待部署验证 | 五类 Secret、`secret://TYPE/ref`、AES-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM、主密钥注入/备份/吊销流程 |
+| Secret 生命周期 | 已接线，待部署验证 | 类型化 Secret、`secret://TYPE/ref`、SM4-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM、主密钥注入/备份/吊销流程 |
 | 运维商业化（新增） | 已实现，待部署验收 | `/live`、`/health`（DB Ping）、`/ready`、`/metrics`；`sys_config_release` draft/publish/rollback 事务化 + 校验；License 离线签名验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed；Webhook 出站（HMAC-SHA256 + 投递账本 + 指数退避重试 + 支付事件源）；`sys_schema_migration` 版本记录 + 默认租户回填 | License 密钥注入与轮换、Webhook 接收端联调、多租户数据面强制 scope 接入、安装升级回滚演练 |
 | 租户隔离 | 部分实现 | `sys_tenant`、`radius_user`/`radius_online` 的 `tenant_id` 字段、`TenantScope` helper、租户管理 API | 数据面全部查询点强制 scope 尚未接入；跨租户唯一键语义待评估 |
 | 前端 / 小程序 / 用户 Portal | 已实现，待设备联调 | react-admin 32 个资源页（新增「Portal MAC 绑定」），商业化写操作全部有确认式 UI；Secret/日志/迁移/计费目录/开放API凭证页面；Portal 设备表单含 `port` / `login_path`；侧边栏五组全覆盖；通用 `ActionButton`；小程序登录；独立托管用户 Portal 页面（基础登录 + 自助服务五标签页：在线状态、账单用量、套餐充值、密码、设备管理；设备列表 / 当前设备解绑、账户资料 / 充值流水 / 订单记录、密码确认反馈、主动下线状态轮询） | 二开页面与用户 Portal 设备联调；用户设备列表、Portal MAC绑定与 RADIUS 用户详情的管理员权威解绑、密码反馈、订单/充值展示和下线轮询本轮未测试；密码哈希化仍待 AAA 整体迁移；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
