@@ -86,12 +86,8 @@ func (s *AuthService) stageNasLookup(ctx *AuthPipelineContext) error {
 	ctx.NAS = nas
 
 	if nas != nil {
-		secret, err := s.ResolveNASSecret(ctx.Request.Context(), nas)
-		if err != nil {
-			return radiuserrors.NewUnauthorizedNasError(ctx.RemoteIP, ctx.NasIdentifier, err)
-		}
-		ctx.Request.Secret = secret
-		ctx.Request.Secret = secret //nolint:staticcheck
+		// RADIUSSecret already resolved the source NAS secret for packet decode.
+		// Reuse the request-scoped protocol credential; never copy it into NAS cache.
 		ctx.Response = ctx.Request.Response(radius.CodeAccessAccept)
 	}
 
