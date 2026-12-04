@@ -4,7 +4,7 @@
 > 更新日期：2026-12-04
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`7ae35b0b931cd7c93a76b7cd67739f79cd8c5fb9`（AAA 全局凭据与外部对接 SecretVault 托管：订户、运营商映射、NAS、上游 RADIUS、LDAP Search Bind 凭据均使用 SM4-GCM 可逆托管；管理员密码使用 PBKDF2-HMAC-SM3 单向派生；运行时按协议操作解密，不缓存长期明文；本轮未运行测试/构建/lint）
+> 基准提交：`57664c47fa4289132c69c2388babe4677ac378f4`（AAA / 外部对接 SecretVault 安全审查：订户、PPPoE、NAS、上游 RADIUS、LDAP、OpenAPI、Webhook 凭据类型隔离；运行时只接受有效托管引用；启动前验证密钥环与密文；配置发布/回滚、批量导入、系统备份/恢复统一安全边界；管理员密码 PBKDF2-HMAC-SM3；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -239,9 +239,9 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 3. LDAP/AD Search Bind 服务账号密码（`ldap.SearchBindPassword`，`LDAP_BIND_PASSWORD`）；
 4. 本地订户账号密码（`radius_user.password`，`RADIUS_USER_PASSWORD`）；
 5. 运营商 PPPoE / 代拨账号密码（`radius_realm_route.mapped_password`，`PPPOE_ACCOUNT_PASSWORD`）；
-6. Portal NAS 历史 Secret 列（`portal_nas.secret`，`PORTAL_NAS`）仅为兼容清理并迁入托管库；普通 Portal V2 没有共享密钥认证，不会读取它参与报文认证。
+6. Portal NAS 历史 Secret 列（`portal_nas.secret`，`PORTAL_NAS`）仅为兼容清理并迁入托管库；普通 Portal V2 没有共享密钥认证，不会读取它参与报文认证；\n7. OpenAPI AppSecret（`sys_openapi_credential.secret_ref`，`OPEN_API`）；\n8. 出站 Webhook HMAC Secret（`sys_webhook_subscription.secret`，`WEBHOOK_HMAC`）。
 
-NAS、上游、LDAP、订户、PPPoE、Portal 历史字段均不得互换 Secret 类型。Web JWT / OPEN_API 等已有类型继续独立管理。
+NAS、上游、LDAP、订户、PPPoE、Portal 历史、OpenAPI、Webhook 字段均不得互换 Secret 类型。Web JWT 等其他类型继续独立管理。
 
 **D9 基础能力已接线（代码基准 `8f88b9d`）**：新增类型化 Secret 枚举、托管引用
 `secret://TYPE/ref`、`credential_secret` / `credential_secret_audit` 两张表，以及
@@ -250,7 +250,7 @@ NAS、上游、LDAP、订户、PPPoE、Portal 历史字段均不得互换 Secret
 `TOUGHRADIUS_SECRET_MASTER_KEYS` / `TOUGHRADIUS_SECRET_MASTER_KEY` 注入，属于本地 KeyRing 而非外部 KMS/HSM。
 外部 KMS/HSM 仍是部署期可替换点，不得据本节宣称已接入 HSM。
 
-**M18 外部凭据收敛（代码基准 `7ae35b0b`）**：NAS / 上游 RADIUS / LDAP Search Bind / 本地订户 / PPPoE 映射密码均使用独立 Secret 类型；启动监听前迁移旧数据库明文。NAS 与上游管理 API 只返回配置状态，LDAP 设置 API 对密码字段只返回配置状态；NAS / 上游 / Realm 缓存仅保存托管引用，解密在 RADIUS、CoA、LDAP Bind 或代理协议操作内按需进行。Portal 历史 `portal_nas.secret` 迁入 `PORTAL_NAS` 以清理旧明文，但 Portal V2 不使用该字段做协议认证。配置更新日志不输出值；解密明文不得进入 API、日志或持久化缓存。RADIUS PAP（RFC 2865）、CHAP（RFC 1994）、MS-CHAPv2（RFC 2759 / RFC 3079）与 Portal CHAP 各自按协议算法执行，SM4 / SM3 仅用于数据库静态保护或管理员密码派生，不替代线上算法。
+**M18 外部凭据收敛（代码基准 `57664c47`）**：本地订户、PPPoE 映射、NAS、上游 RADIUS、LDAP Search Bind、OpenAPI AppSecret、Webhook HMAC 均使用独立 SecretVault 类型；启动监听前迁移旧明文并验证所有密文、KeyVersion 与每个类型/引用的唯一 active 版本。运行时 Secret resolver 无条件拒绝明文；NAS、上游、Realm、LDAP、Webhook、OpenAPI 路径仅在单次协议/签名操作内解密。NAS / 上游 / Webhook / OpenAPI 管理 API 只返回配置状态或非敏感元数据，不返回密码、密文或托管引用；配置发布/回滚必须验证 LDAP 引用；批量用户导入使用统一凭据管理器。系统备份 9.1 导出完整 NAS / Upstream / Realm / Portal / OpenAPI / Webhook 记录、Secret 引用、加密密文与审计记录；密文导入前用配置的 KeyRing 验证，目标端冲突 active 版本先退役；完整备份/恢复仅限 super operator。Portal 历史 `portal_nas.secret` 迁入 `PORTAL_NAS` 以清理旧明文，但 Portal V2 不使用该字段做报文认证。RADIUS PAP（RFC 2865）、CHAP（RFC 1994）、MS-CHAPv2（RFC 2759 / RFC 3079）与 Portal CHAP 各自按协议算法执行，SM4 / SM3 仅用于数据库静态保护或管理员密码派生，不替代线上算法。
 
 ### 4.4 AAA 全局密码凭据与外部对接 Secret 安全策略（M18）
 
@@ -259,7 +259,7 @@ NAS、上游、LDAP、订户、PPPoE、Portal 历史字段均不得互换 Secret
 1. **必须可逆的业务凭据**：
    - `radius_user.password`：本地订户认证账号密码，PAP / CHAP / MS-CHAP 需要原始密码参与协议验证，数据库只保存 `RADIUS_USER_PASSWORD` 类型的 `secret://` 引用，密文由 SM4-GCM 托管。
    - `radius_realm_route.mapped_password`：运营商 PPPoE / 上游代拨账号密码，数据库只保存 `PPPOE_ACCOUNT_PASSWORD` 类型的托管引用；代理运行时通过限定类型的 resolver 解析，API 不返回密文或明文。
-   - NAS RADIUS Shared Secret、上游 RADIUS Shared Secret、LDAP Search Bind 服务账号密码分别使用 `NAS_RADIUS` / `RADIUS_UPSTREAM` / `LDAP_BIND_PASSWORD` 类型；Portal 历史列使用 `PORTAL_NAS` 类型清理迁移。数据库仅保存 SecretVault 引用，实际密文位于 `credential_secret`。
+   - NAS RADIUS、上游 RADIUS、LDAP Search Bind、OpenAPI AppSecret、Webhook HMAC、Portal 历史列分别使用 `NAS_RADIUS` / `RADIUS_UPSTREAM` / `LDAP_BIND_PASSWORD` / `OPEN_API` / `WEBHOOK_HMAC` / `PORTAL_NAS` 类型。数据库业务表只保存托管引用，实际密文位于 `credential_secret`。
 2. **不可逆的管理员凭据**：
    - `sys_opr.password` 使用 PBKDF2-HMAC-SM3（每条记录独立随机盐、迭代派生、固定长度输出）保存，不提供解密能力。
    - 历史 bcrypt 管理员哈希无法离线转换；用户首次成功登录后立即重新派生为 SM3-PBKDF2。管理员新建、改密、`cmd/reset-password` 与 bootstrap 初始化全部写入新格式。
@@ -269,13 +269,13 @@ NAS、上游、LDAP、订户、PPPoE、Portal 历史字段均不得互换 Secret
    - `TOUGHRADIUS_SECRET_MASTER_KEY` / `TOUGHRADIUS_SECRET_MASTER_KEYS` 通过进程环境注入，数据库只保存密文；密钥环必须独立备份并保留所有仍被引用的历史 KeyVersion。
    - 历史 AES-256-GCM 记录仍可按 Algorithm 解密，后续凭据更新或迁移写入 SM4-GCM + HMAC-SM3。
 4. **迁移与运行时边界**：
-   - 启动时、监听服务前迁移 `radius_user.password` 和 `radius_realm_route.mapped_password` 旧明文；已完成 SM4 迁移的引用识别后跳过，保证重复启动幂等。
+   - 启动时、监听服务前迁移 `radius_user.password`、`radius_realm_route.mapped_password`、NAS、上游 RADIUS、LDAP、Portal 历史与 Webhook 旧明文；对现存订户/PPPoE/OpenAPI 等引用执行真实解密校验，对全部 `credential_secret` 记录校验 GCM 完整性、KeyVersion 与 active 版本唯一性。
    - 迁移需要可用主密钥；旧明文存在而主密钥缺失、密文无法解密、引用类型错误或历史中间态无法恢复时，启动失败关闭，必须先备份并按提示重置不可恢复账号。
    - 启动监听前迁移旧 NAS / 上游 RADIUS / LDAP Search Bind / Portal 历史 Secret 明文；迁移失败（缺少主密钥、引用类型错误、密文损坏或 KeyVersion 缺失）即启动失败关闭。
    - RADIUS PAP、CHAP、MS-CHAPv2 分别严格使用各自协议算法：PAP 的 User-Password 隐藏遵循 RFC 2865（共享密钥 + Request Authenticator）；CHAP 使用 RFC 1994 挑战响应；MS-CHAPv2 使用 RFC 2759 / RFC 3079 算法。三者不可混用，SM4 / SM3 绝不替代这些线上协议计算。
    - Portal Challenge/Auth 只执行 Portal 协议定义的 PAP / CHAP 计算；Portal V2 无独立包级 MD5 Authenticator。PPPoE 凭据由外部代拨网关在 PPP PAP / CHAP 模块中按 PPP 规范处理。
    - 解密后的值只传给对应协议处理模块，生命周期限于当前认证 / 报文操作；NAS、上游、Realm 与配置缓存只保存 SecretVault 引用，不缓存解密明文。不得写入日志、API 响应、持久化缓存或诊断报文。
-   - 系统设置 API 对 LDAP 密码只返回是否已配置；NAS / 上游 API 只返回 `secret_configured`，不返回明文、密文或托管引用。配置更新日志不输出配置值。
+   - 系统设置 API 对 LDAP 密码只返回是否已配置；NAS / 上游 / Webhook API 只返回 `secret_configured`；OpenAPI 凭据 API 不返回 SecretRef；配置版本查询脱敏 SecretVault 引用。配置更新日志不输出配置值。
    - EAP 按用户要求暂缓，未来恢复时必须接入统一凭据解析服务。
 5. **运维要求**：升级前完整备份数据库与密钥环；不得在数据库恢复后丢失对应 KeyVersion；密钥轮换先配置新旧双 Key，再逐步重加密并确认无旧版本引用后才能退役旧 Key。生产部署还需结合密码模块合规认证要求评估商用密码产品与密钥托管设施，不能仅凭使用 SM 算法宣称已通过商密认证。
 ---
@@ -857,3 +857,4 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 | 2026-12-04 | `7ae35b0b`（M18 外部对接凭据收敛，未测试） | NAS / 上游 RADIUS / LDAP Search Bind / Portal 历史 Secret 纳入 SecretVault 独立类型；启动监听前迁移旧明文，引用类型校验并验证现存密文；NAS / 上游管理 API 只返回配置状态；NAS 与代理缓存只保存引用，协议操作内按需解密；ConfigManager 不缓存 LDAP 明文，系统设置 API 对敏感配置脱敏且不再记录配置值。新增 LDAP Search Bind 凭据解密入口；Portal V2 不使用历史 Portal Secret。同步前端密码字段留空保持现有凭据、Secret 类型选项与协议算法边界说明。RADIUS PAP / CHAP / MS-CHAPv2 与 Portal CHAP 严格分开，SM4/SM3 不参与线上协议计算。**按用户要求未运行测试、构建、lint、数据库迁移演练或真实设备联调；不得视为生产验收。** |
 | 2026-12-04 | `d3f39255`（M18 AAA 全局凭据国密迁移，未测试） | `internal/secretvault` 新写入改为 SM4-128-GCM，SM3 派生数据密钥，AAD 绑定类型/引用/版本，指纹统一改为主密钥派生 HMAC-SM3；保留旧 AES-256-GCM 解密和旧指纹校验。`radius_user.password` 与 `radius_realm_route.mapped_password` 分别迁移为 `RADIUS_USER_PASSWORD` / `PPPOE_ACCOUNT_PASSWORD` 类型 SM4-GCM 引用，启动时幂等迁移并清空订户明文列；旧中间态缺少可恢复密文时启动失败关闭，代理只通过类型限定 resolver 获取运营商密码，API 不回显。RADIUS 本地 PAP/CHAP/MS-CHAP 统一使用解密后的订户口令完成协议校验。`sys_opr.password` 新格式改为 PBKDF2-HMAC-SM3（600000 次迭代、独立随机盐）；历史 bcrypt 在成功登录后以条件更新方式升级，防止并发改密覆盖；重置工具与管理端创建/改密共用新格式。demo-seed 已改为只写 SM4 Secret 引用，不再写旧 hash 字段。**LDAP SearchBindPassword 仍待迁移；EAP 按用户要求暂缓；未运行测试/构建/lint/数据库迁移演练/设备联调。**
+| 2026-12-04 | `57664c47`（全链路 SecretVault 入口审查与运维恢复加固；未测试） | 运行时统一拒绝明文 Secret fallback；LDAP ConfigManager 与配置发布/回滚验证引用；OpenAPI 去除环境明文凭据旁路；Webhook HMAC 纳入 `WEBHOOK_HMAC` 并在发送/重试时按操作解密；启动前验证所有 Vault 记录与 active 版本唯一性；系统备份 9.1 加入 NAS / 上游 / Realm / Portal / OpenAPI / Webhook 引用、密文与审计记录，恢复前校验 KeyRing、GCM 与目标引用，冲突 active 版本先退役；完整备份/恢复限 super operator；拒绝无法携带凭据的旧 9.0 NAS/用户备份。用户批量导入继续走统一 credential.Manager。按要求未运行测试/构建/lint/数据库演练/联调。 |\n
