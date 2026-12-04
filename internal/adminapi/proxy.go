@@ -81,17 +81,11 @@ type realmRoutePayload struct {
 	Remark         string `json:"remark" validate:"omitempty,max=500"`
 }
 
-func storeMappedPPPoEPassword(c echo.Context, password string) (string, error) {
-	if password == "" {
-		return "", nil
-	}
-	vault, err := secretvault.New(GetDB(c))
-	if err != nil { return "", err }
-	ref := "realm-route-pppoe-" + strconv.FormatInt(common.UUIDint64(), 10)
-	if _, _, err := vault.Store(c.Request().Context(), domain.SecretTypePPPoEPassword, ref, password, "admin:realm-route", c.RealIP()); err != nil {
-		return "", err
-	}
-	return secretvault.Reference(domain.SecretTypePPPoEPassword, ref)
+func storeMappedPPPoEPassword(c echo.Context, password string, currentReference ...string) (string, error) {
+	current := ""
+	if len(currentReference) > 0 { current = currentReference[0] }
+	return rotateManagedSecret(c, domain.SecretTypePPPoEPassword, current,
+		"realm-route-pppoe-"+strconv.FormatInt(common.UUIDint64(), 10), password)
 }
 
 // ListUpstreams handles GET /api/v1/radius-upstreams.
@@ -250,7 +244,8 @@ func UpdateUpstream(c echo.Context) error {
 		item.DisconnectMode = payload.DisconnectMode
 	}
 	if payload.Secret != "" {
-		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeUpstreamRADIUS, "upstream-"+strconv.FormatInt(item.ID, 10), payload.Secret)
+		secretRef, storeErr := rotateManagedSecret(c, domain.SecretTypeUpstreamRADIUS, item.Secret,
+			"upstream-"+strconv.FormatInt(item.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), payload.Secret)
 		if storeErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to rotate upstream RADIUS secret", nil)
 		}
@@ -472,7 +467,7 @@ func UpdateRealmRoute(c echo.Context) error {
 		item.UserSuffix = payload.UserSuffix
 	}
 	if payload.MappedPassword != "" {
-		mappedPasswordRef, storeErr := storeMappedPPPoEPassword(c, payload.MappedPassword)
+		mappedPasswordRef, storeErr := storeMappedPPPoEPassword(c, payload.MappedPassword, item.MappedPassword)
 		if storeErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store PPPoE account password", nil)
 		}
