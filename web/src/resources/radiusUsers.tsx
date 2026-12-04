@@ -79,7 +79,7 @@ import {
   UploadFile as UploadIcon
 } from '@mui/icons-material';
 import { ServerPagination, ActiveFilters } from '../components';
-import { API_BASE } from '../utils/apiClient';
+import { API_BASE, apiRequest } from '../utils/apiClient';
 
 const LARGE_LIST_PER_PAGE = 50;
 
@@ -91,6 +91,8 @@ interface RadiusUser extends RaRecord {
   realname?: string;
   email?: string;
   mobile?: string;
+  mac_addr?: string;
+  bind_mac?: number;
   address?: string;
   status?: 'enabled' | 'disabled';
   profile_id?: string | number;
@@ -2201,10 +2203,40 @@ const UserDetails = () => {
   );
 };
 
+const RadiusUserShowActions = () => {
+  const record = useRecordContext<RadiusUser>();
+  const notify = useNotify();
+  const refresh = useRefresh();
+  const [loading, setLoading] = useState(false);
+
+  if (!record) return null;
+  const canUnbind = Boolean(record.mac_addr && Number(record.bind_mac) > 0);
+  const handleUnbind = async () => {
+    if (!window.confirm(`确认解绑用户 ${record.username || ''} 当前绑定的 MAC ${record.mac_addr || ''}？此操作会清空 radius_user.mac_addr / bind_mac，并同步禁用 Portal 终端登记记录，不会自动踢除在线会话。`)) return;
+    setLoading(true);
+    try {
+      await apiRequest(`/users/${record.id}/unbind-mac`, { method: 'POST', body: JSON.stringify({}) });
+      notify('用户 MAC 绑定已解绑', { type: 'success' });
+      refresh();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '解绑用户 MAC 失败', { type: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <TopToolbar>
+      <ListButton />
+      <Button label="解绑 MAC" onClick={handleUnbind} disabled={!canUnbind || loading} />
+    </TopToolbar>
+  );
+};
+
 // RADIUS 用户详情
 export const RadiusUserShow = () => {
   return (
-    <Show>
+    <Show actions={<RadiusUserShowActions />}>
       <UserDetails />
     </Show>
   );
