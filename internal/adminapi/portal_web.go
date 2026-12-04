@@ -417,17 +417,20 @@ func PortalWebSession(c echo.Context) error {
 	if err := GetDB(c).Where("username = ?", session.Username).Order("id DESC").Limit(10).Find(&online).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询在线会话失败", nil)
 	}
-	portalState := map[string]interface{}{"online": false}
+	// RADIUS Accounting is the authority for network-online state. Portal's
+	// in-memory protocol session is supplemental metadata and must not keep an
+	// account marked online after the NAS has sent Accounting-Stop.
+	portalState := map[string]interface{}{
+		"online": len(online) > 0,
+		"source": "radius_accounting",
+	}
 	if svc := portal.GetActiveService(); svc != nil {
 		if state, found := svc.SessionStatus(session.UserIP); found {
-			portalState = map[string]interface{}{
-				"online": true, "username": state.Username, "serial": state.SerialNo,
+			portalState["portal_session"] = map[string]interface{}{
+				"present": true, "username": state.Username, "serial": state.SerialNo,
 				"user_ip": state.UserIP.String(), "updated_at": state.UpdatedAt,
 			}
 		}
-	}
-	if portalState["online"] == false && len(online) > 0 {
-		portalState["online"] = true
 	}
 	return ok(c, map[string]interface{}{
 		"username":        session.Username,
