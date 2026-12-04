@@ -349,8 +349,8 @@ func (s *AuthService) GetLocalPassword(user *domain.RadiusUser, isMacAuth bool) 
 	if user == nil {
 		return "", errors.New("subscriber credential is unavailable")
 	}
-	if user.PasswordHash != "" {
-		if s.Secrets == nil || user.PasswordSecretRef == "" {
+	if user.PasswordSecretRef != "" {
+		if s.Secrets == nil {
 			return "", errors.New("managed subscriber credential is unavailable")
 		}
 		password, _, err := s.Secrets.Resolve(context.Background(), domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
