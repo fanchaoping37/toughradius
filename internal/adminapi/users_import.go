@@ -180,7 +180,7 @@ func importRadiusUsers(c echo.Context) error {
 		manager, managerErr := credential.New(db)
 		if managerErr == nil {
 			var record credential.PasswordRecord
-			record, managerErr = manager.SetPassword(c.Request().Context(), user.ID, password, "admin-import", c.RealIP())
+			record, managerErr = manager.SetPasswordWithRef(c.Request().Context(), user.ID, user.PasswordSecretRef, password, "admin-import", c.RealIP())
 			if managerErr == nil {
 				user.PasswordSecretRef = record.SecretRef
 				user.Password = ""
