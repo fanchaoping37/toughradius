@@ -90,7 +90,10 @@ func (b *ldapCredentialBackend) Active() bool {
 // radus_reject_ldap_error for a backend that is unreachable or misconfigured.
 func (b *ldapCredentialBackend) VerifyCleartext(ctx context.Context, username, password string) error {
 	cfg := b.config()
-	if cfg.BindMode == ldapauth.BindModeSearch && cfg.SearchBindPassword != "" && b.resolveSecret != nil {
+	if cfg.BindMode == ldapauth.BindModeSearch && cfg.SearchBindPassword != "" {
+		if b.resolveSecret == nil {
+			return mapLDAPVerifyError(secretvault.ErrNoMasterKey)
+		}
 		resolved, err := b.resolveSecret(ctx, cfg.SearchBindPassword, domain.SecretTypeLDAPBindPassword)
 		if err != nil {
 			return mapLDAPVerifyError(err)
