@@ -76,8 +76,9 @@ type Provider struct {
 }
 
 // New builds a provider from the environment. A missing key ring is not an
-// error by itself: legacy plaintext remains usable unless managed secrets are
-// explicitly required. Managed references and Store calls still fail closed.
+// initialization error by itself, but every managed reference resolution and
+// Store call fails closed until the required key version is available. Runtime
+// protocol resolvers never accept plaintext fallback.
 func New(db *gorm.DB) (*Provider, error) {
 	keys, err := loadKeyRing()
 	if err != nil {
@@ -335,8 +336,11 @@ func (p *Provider) Resolve(ctx context.Context, secretType, ref string) (string,
 // ValidateRecord authenticates an encrypted backup record without importing it.
 // Restore paths call this before writing ciphertext into the live credential table.
 func (p *Provider) ValidateRecord(row domain.CredentialSecret) error {
-	if !validTypes[row.Type] || strings.TrimSpace(row.Ref) == "" || row.Version <= 0 {
+	if !validTypes[row.Type] || strings.TrimSpace(row.Ref) == "" || strings.Contains(row.Ref, "/") || row.Version <= 0 {
 		return ErrInvalidReference
+	}
+	if row.Status != StatusActive && row.Status != StatusRetired {
+		return fmt.Errorf("secretvault: invalid record status %q", row.Status)
 	}
 	if p == nil {
 		return ErrNoMasterKey
