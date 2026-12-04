@@ -411,7 +411,7 @@ func setRadiusUserCredential(c echo.Context, user *domain.RadiusUser, password s
 	if err != nil {
 		return err
 	}
-	record, err := manager.SetPassword(c.Request().Context(), user.ID, password, "admin-api", c.RealIP())
+	record, err := manager.SetPasswordWithRef(c.Request().Context(), user.ID, user.PasswordSecretRef, password, "admin-api", c.RealIP())
 	if err != nil {
 		return err
 	}
@@ -589,7 +589,7 @@ func updateRadiusUser(c echo.Context) error {
 		if managerErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to secure subscriber credential", nil)
 		}
-		record, storeErr := recordManager.SetPassword(c.Request().Context(), user.ID, req.Password, "admin-api", c.RealIP())
+		record, storeErr := recordManager.SetPasswordWithRef(c.Request().Context(), user.ID, user.PasswordSecretRef, req.Password, "admin-api", c.RealIP())
 		if storeErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to secure subscriber credential", nil)
 		}
