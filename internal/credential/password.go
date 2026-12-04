@@ -45,13 +45,16 @@ func (m *Manager) SetPassword(ctx context.Context, userID int64, password, actor
 
 func (m *Manager) ResolvePassword(ctx context.Context, user *domain.RadiusUser) (string, error) {
 	if user == nil { return "", ErrCredentialUnavailable }
-	if user.PasswordSecretRef != "" && m != nil && m.vault != nil {
-		value, _, err := m.vault.Resolve(ctx, domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
-		if err != nil { return "", fmt.Errorf("%w: %v", ErrCredentialUnavailable, err) }
-		return value, nil
+	if user.PasswordSecretRef == "" || m == nil || m.vault == nil {
+		// Legacy plaintext is accepted only by the startup migration. Runtime
+		// authentication must never fall back to a database password column.
+		return "", ErrCredentialUnavailable
 	}
-	if user.Password != "" { return user.Password, nil } // migration-only fallback
-	return "", ErrCredentialUnavailable
+	value, _, err := m.vault.Resolve(ctx, domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrCredentialUnavailable, err)
+	}
+	return value, nil
 }
 
 func (m *Manager) VerifyPassword(ctx context.Context, user *domain.RadiusUser, candidate string) bool {
