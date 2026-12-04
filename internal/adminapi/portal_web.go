@@ -448,6 +448,97 @@ func PortalWebLogout(c echo.Context) error {
 	return ok(c, map[string]interface{}{"message": "已下线"})
 }
 
+// PortalWebDevice returns the authoritative MAC binding for the account in the
+// signed subscriber session. The browser never supplies a username or target MAC.
+func PortalWebDevice(c echo.Context) error {
+	if !portalWebAllow(c, "device") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	var user domain.RadiusUser
+	if err := GetDB(c).Where("username = ?", session.Username).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在", nil)
+		}
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询设备绑定失败", nil)
+	}
+	boundMAC := portal.NormalizeMACAddress(user.MacAddr)
+	sessionMAC := portal.NormalizeMACAddress(session.MAC)
+	isBound := user.BindMac > 0 && boundMAC != ""
+	return ok(c, map[string]interface{}{
+		"username": session.Username,
+		"mac_addr": boundMAC,
+		"current_session_mac": sessionMAC,
+		"bound": isBound,
+		"can_unbind": isBound && sessionMAC != "" && sessionMAC == boundMAC,
+	})
+}
+
+// PortalWebUnbindDevice only clears the current session's own MAC binding.
+// The account identity and candidate MAC both come from the signed bearer
+// session; the database update is conditional to prevent stale-token races.
+func PortalWebUnbindDevice(c echo.Context) error {
+	if !portalWebAllow(c, "device_unbind") {
+		return portalWebRateLimited(c)
+	}
+	session, _, err := requirePortalWebSession(c)
+	if err != nil {
+		return portalSessionError(c, err)
+	}
+	sessionMAC := portal.NormalizeMACAddress(session.MAC)
+	if sessionMAC == "" {
+		portalWebAudit(c, session.Username, "portal_web:device_unbind", "status=rejected reason=session_mac_missing")
+		return fail(c, http.StatusForbidden, "SESSION_MAC_MISSING", "当前登录会话未携带有效设备 MAC，不能解绑", nil)
+	}
+
+	db := GetDB(c)
+	now := time.Now().UTC()
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var user domain.RadiusUser
+		if err := tx.Where("username = ?", session.Username).First(&user).Error; err != nil {
+			return err
+		}
+		boundMAC := portal.NormalizeMACAddress(user.MacAddr)
+		if user.BindMac <= 0 || boundMAC == "" {
+			return gorm.ErrRecordNotFound
+		}
+		if boundMAC != sessionMAC {
+			return errors.New("当前会话 MAC 与账号实际绑定 MAC 不一致")
+		}
+		compactMAC := strings.ReplaceAll(sessionMAC, ":", "")
+		result := tx.Model(&domain.RadiusUser{}).
+			Where("id = ? AND username = ? AND bind_mac > ?", user.ID, session.Username, 0).
+			Where("UPPER(REPLACE(REPLACE(REPLACE(TRIM(mac_addr), ':', ''), '-', ''), '.', '')) = ?", compactMAC).
+			Updates(map[string]interface{}{"mac_addr": "", "bind_mac": 0, "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("设备绑定已发生变化，请刷新后重试")
+		}
+		return tx.Create(&domain.SysOprLog{
+			ID: common.UUIDint64(), OprName: "portal_web:" + session.Username,
+			OprIp: c.RealIP(), OptAction: "portal_web:device_unbind",
+			OptDesc: "status=success mac=" + sessionMAC,
+			OptTime: now,
+		}).Error
+	})
+	if err != nil {
+		portalWebAudit(c, session.Username, "portal_web:device_unbind", "status=rejected reason="+err.Error())
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(c, http.StatusConflict, "MAC_NOT_BOUND", "当前账号没有有效的 MAC 绑定", nil)
+		}
+		if strings.Contains(err.Error(), "MAC 与账号实际绑定") || strings.Contains(err.Error(), "设备绑定已发生变化") {
+			return fail(c, http.StatusConflict, "MAC_BINDING_MISMATCH", err.Error(), nil)
+		}
+		return fail(c, http.StatusInternalServerError, "UNBIND_FAILED", "设备解绑失败", nil)
+	}
+	return ok(c, map[string]interface{}{"message": "当前设备 MAC 已解绑", "mac_addr": sessionMAC})
+}
+
 // PortalWebAccount returns only the calling subscriber's billing account.
 func PortalWebAccount(c echo.Context) error {
 	if !portalWebAllow(c, "account") {
@@ -628,6 +719,8 @@ func registerPortalWebRoutes() {
 	webserver.ApiGET("/portal/web/bootstrap", PortalWebBootstrap)
 	webserver.ApiPOST("/portal/web/login", PortalWebLogin)
 	webserver.ApiGET("/portal/web/session", PortalWebSession)
+	webserver.ApiGET("/portal/web/device", PortalWebDevice)
+	webserver.ApiPOST("/portal/web/device/unbind", PortalWebUnbindDevice)
 	webserver.ApiPOST("/portal/web/logout", PortalWebLogout)
 	webserver.ApiGET("/portal/web/account", PortalWebAccount)
 	webserver.ApiGET("/portal/web/usage", PortalWebUsage)
