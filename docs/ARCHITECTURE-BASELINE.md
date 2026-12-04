@@ -4,7 +4,7 @@
 > 更新日期：2026-12-04
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`9a6f614a9047689693077a16153ce9337a991590`（Portal 用户设备 MAC 管理：令牌账号与当前会话 MAC 双重约束，并以 radius_online 中 NAS Accounting 记录交叉确认当前 MAC、事务解绑 radius_user 权威字段、审计日志、同步禁用终端登记；新增自助页面设备管理入口；本轮未运行测试/构建/lint）
+> 基准提交：`a12c23d2660613fbc05e23d4b1fbc9fab8785989`（Portal 自助服务第四阶段：设备列表、订单/充值/账户展示、密码修改反馈与审计、主动下线状态轮询；管理员 MAC 解绑同步清除 radius_user 权威绑定并审计；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -515,12 +515,13 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
   `auth_ticket` 防重放；自助服务令牌 HMAC 签名、域分离、默认 12 小时、可撤销；公开端点固定窗口限流。
   NAS 目标解析走 `portal_nas` 白名单，客户端不能指定任意 NAS 地址。
 - **管理端**：`portal_nas.login_path`（`/index` 或 `/indexv1`~`/indexv999`）作为多 NAS 页面选择器，
-  管理后台「Portal 设备」可配置；新增「Portal MAC 绑定」资源页（查看 / 解绑 / 删除），
-  对应 `/api/v1/portal-mac-bindings` 的 GET / PUT / DELETE。
+  管理后台「Portal 设备」可配置；「Portal MAC 绑定」资源页支持查看 / 真正解绑 / 删除登记记录，
+  对应 `/api/v1/portal-mac-bindings` 的 GET / PUT / DELETE。PUT disabled 是管理员 / 超级管理员专用的权威解绑：事务内核对登记 MAC 与 `radius_user.mac_addr` / `bind_mac`，清空权威字段、禁用登记并写 `sys_opr_log`；DELETE 只删除 Portal 登记历史，不修改 RADIUS 用户绑定。
 - **自助服务 API（`/api/v1/portal/web/*`，免管理 JWT 但受上述令牌保护）**：`bootstrap`、`login`、
   `session`、`logout`、`account`、`usage`、`plans`、`orders`、`card`、`password`、`device`、`device/unbind`。所有查询只按令牌中的用户名取数，
-  下单金额取 `billing_plan.price_fen`，支付渠道取 `payment.default_channel`，操作写入 `sys_opr_log`。
-- **用户设备管理（第二阶段）**：`GET /device` 只返回当前令牌账号的 `radius_user.mac_addr` / `bind_mac` 与令牌内当前会话 MAC；`POST /device/unbind` 不接受客户端账号、用户 ID 或 MAC，只允许解绑当前会话 MAC 与数据库实际绑定 MAC 规范化一致且 `bind_mac > 0` 的记录。事务内清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写入 `sys_opr_log`，并把同 MAC 的 `portal_mac_binding` 登记记录标为 disabled。Type 48 与 RADIUS `MacBindChecker` 共用 `RadiusUser` 权威字段，提交后不再按旧 MAC 命中/比较；不自动踢除现有在线会话，也不合成 Accounting 事件。
+  下单金额取 `billing_plan.price_fen`，支付渠道取 `payment.default_channel`，操作写入 `sys_opr_log`；`usage` 同时返回最近订单与账户资料。
+- **用户设备管理（第二阶段 / 第四阶段）**：`GET /device` 只按当前令牌账号读取权威绑定，并合并 `portal_mac_binding` 终端登记与 `radius_online` 在线会话形成设备列表；这些列表记录仅作展示。`POST /device/unbind` 不接受客户端账号、用户 ID 或 MAC，只允许解绑当前会话 MAC 与数据库实际绑定 MAC 规范化一致、`bind_mac > 0` 且由同账号 / IP / NAS 的 `radius_online` NAS Accounting 记录交叉确认的记录。事务内清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写入 `sys_opr_log`，并把对应 `portal_mac_binding` 登记记录标为 disabled。Type 48 与 RADIUS `MacBindChecker` 共用 `RadiusUser` 权威字段；不自动踢除现有在线会话，也不合成 Accounting 事件。
+- **用户自助服务完善（第四阶段）**：`usage` 返回资产流水、账单、订单及账户资料；充值记录按 `recharge` / `card_redeem` 资产流水展示。密码修改采用当前密码条件更新、确认密码前端校验、失败 / 成功审计；当前 `RadiusUser.Password` 仍为明文兼容字段，哈希迁移必须与 RADIUS 认证管线同步，不能 Portal 单独哈希。用户主动下线只发送 Portal `REQ_LOGOUT`，保留自助令牌以轮询 NAS Accounting Stop，不能将请求发送成功直接标记为离线。
 - **内置 Captive 表单（`internal/captive`）仍为边界外参考实现**：默认关闭、默认路径 `/captive/login`，
   托管登录页不依赖它；`captive` 中间件显式放行 `/portal`、`/index`、`/indexv*`，避免与 NAS 推送的 URL 冲突。
 
@@ -745,7 +746,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | Secret 生命周期 | 已接线，待部署验证 | 五类 Secret、`secret://TYPE/ref`、AES-GCM 完整性、版本轮换、审计表、生产明文拒绝开关（D9） | 外部 KMS/HSM、主密钥注入/备份/吊销流程 |
 | 运维商业化（新增） | 已实现，待部署验收 | `/live`、`/health`（DB Ping）、`/ready`、`/metrics`；`sys_config_release` draft/publish/rollback 事务化 + 校验；License 离线签名验签 + `cmd/genlicense` 签发工具 + opt-in 启动 fail-closed；Webhook 出站（HMAC-SHA256 + 投递账本 + 指数退避重试 + 支付事件源）；`sys_schema_migration` 版本记录 + 默认租户回填 | License 密钥注入与轮换、Webhook 接收端联调、多租户数据面强制 scope 接入、安装升级回滚演练 |
 | 租户隔离 | 部分实现 | `sys_tenant`、`radius_user`/`radius_online` 的 `tenant_id` 字段、`TenantScope` helper、租户管理 API | 数据面全部查询点强制 scope 尚未接入；跨租户唯一键语义待评估 |
-| 前端 / 小程序 / 用户 Portal | 已实现，待设备联调 | react-admin 32 个资源页（新增「Portal MAC 绑定」），商业化写操作全部有确认式 UI；Secret/日志/迁移/计费目录/开放API凭证页面；Portal 设备表单含 `port` / `login_path`；侧边栏五组全覆盖；通用 `ActionButton`；小程序登录；独立托管用户 Portal 页面（登录 + 自助服务五标签页：在线状态、用量、套餐、密码、设备管理；设备管理展示当前会话 MAC 与账号绑定 MAC，支持带确认的解绑） | 二开页面与用户 Portal 设备联调；设备解绑未做浏览器交互与 RADIUS 实际策略验收；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
+| 前端 / 小程序 / 用户 Portal | 已实现，待设备联调 | react-admin 32 个资源页（新增「Portal MAC 绑定」），商业化写操作全部有确认式 UI；Secret/日志/迁移/计费目录/开放API凭证页面；Portal 设备表单含 `port` / `login_path`；侧边栏五组全覆盖；通用 `ActionButton`；小程序登录；独立托管用户 Portal 页面（基础登录 + 自助服务五标签页：在线状态、账单用量、套餐充值、密码、设备管理；设备列表 / 当前设备解绑、账户资料 / 充值流水 / 订单记录、密码确认反馈、主动下线状态轮询） | 二开页面与用户 Portal 设备联调；用户设备列表、管理员权威解绑、密码反馈、订单/充值展示和下线轮询本轮未测试；密码哈希化仍待 AAA 整体迁移；`/api/v1/open/sign` 未实现（该前缀跳过 JWT，实现会成签名 oracle；小程序 `openApi()` 为未调用死代码，真实流程走已有 Portal auth_ticket） |
 | 等保材料 | 文档模板 + 证据框架 | `docs/compliance/README.md` 模板 + `EVIDENCE-FRAMEWORK.md` 可填写取证工作表（初始均 `未取证`） | 正式测评报告、制度落地证据、取证工件填写 |
 ---
 
@@ -793,6 +794,8 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 
 ## 20. 基线变更记录
+
+| 2026-12-04 | `a12c23d2`（Portal 自助服务第四阶段；未测试） | **完成 Portal 自助服务与管理员设备管理增强**：自助设备接口合并终端登记与 RADIUS 在线会话形成设备列表，保留仅解绑当前签名会话 MAC 的安全约束；管理员 Portal MAC 绑定 PUT disabled 改为事务性权威解绑，校验 `portal_mac_binding` 与同账号 `RadiusUser` MAC 一致后清空 `mac_addr` / `bind_mac`、禁用登记并记录管理员操作日志，DELETE 明确仅删除非权威登记历史；`usage` 增加当前账号订单与账户资料，前端展示充值流水（`recharge` / `card_redeem`）、资产流水、账单、订单和账户资料；密码修改增加确认密码、条件更新、失败审计和反馈，但明文存储仍受 RADIUS 兼容限制；用户主动下线保留自助令牌，轮询 NAS Accounting Stop 反映离线状态。登录页基础 Challenge/Auth 已存在，本轮增强的是认证后的自助服务。**按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调；密码哈希化、数据库方言 SQL 与实际 NAS 状态刷新待验证。** |
 
 | 2026-12-04 | `9a6f614a`（Portal 用户设备管理代码；未测试） | **完成第二阶段用户设备 MAC 管理**：新增 `GET /api/v1/portal/web/device` 与 `POST /api/v1/portal/web/device/unbind`；所有账号身份从签名会话令牌读取，不接受客户端 username / user ID / MAC；解绑要求令牌内当前会话 MAC 非空，且与 `radius_user.mac_addr` 规范化一致、`bind_mac > 0`，并由同账号 / 终端 IP / NAS 的 `radius_online` NAS Accounting MAC 记录交叉确认；通过条件更新防止并发旧状态误解绑；事务内清空 `mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写 `sys_opr_log`，并禁用对应 `portal_mac_binding` 终端登记行；托管页面增加设备管理标签、MAC 展示、解绑确认与结果反馈；修正刷新后成功/失败提示保留；为防止浏览器伪造 NAS 重定向 URL 的 MAC，解绑前额外要求同账号、终端 IP、NAS 地址的 `radius_online` NAS Accounting 记录上报相同 MAC。Type 48 只读 `radius_user.mac_addr` + `bind_mac`，RADIUS `MacBindChecker` 读取同一用户实体，解绑提交后均不再按旧 MAC 绑定；不自动踢在线会话、不生成 RADIUS Accounting。同步更新 Portal 对接指南与 M16 路线图。**按用户要求未运行测试、构建、lint、浏览器交互或真实设备联调；数据库方言 SQL、NAS Accounting 记录匹配与实际 RADIUS 策略效果待验证。** |
 
