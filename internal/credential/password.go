@@ -110,7 +110,7 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 		if plaintext == "" {
 			return fmt.Errorf("subscriber credential id=%d has hash metadata but no recoverable credential; reset password before startup", user.ID)
 		}
-		record, err := manager.SetPassword(ctx, user.ID, plaintext, "system:credential-migration", "")
+		record, err := manager.SetPasswordWithRef(ctx, user.ID, user.PasswordSecretRef, plaintext, "system:credential-migration", "")
 		if err != nil { return fmt.Errorf("migrate subscriber credential id=%d: %w", user.ID, err) }
 		result := db.WithContext(ctx).Model(&domain.RadiusUser{}).Where("id = ?", user.ID).
 			Updates(map[string]interface{}{
