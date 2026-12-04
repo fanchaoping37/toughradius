@@ -82,7 +82,13 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 		return fmt.Errorf("load OpenAPI credential references: %w", err)
 	}
 	for _, row := range openAPIRows {
-		if row.SecretRef == "" || row.SecretRef != row.AppKey {
+		if row.SecretRef == "" {
+			if row.Status == "active" {
+				return fmt.Errorf("active OpenAPI credential id=%d has no managed secret reference", row.ID)
+			}
+			continue
+		}
+		if row.SecretRef != row.AppKey {
 			return fmt.Errorf("OpenAPI credential id=%d has an invalid managed secret reference", row.ID)
 		}
 		if _, _, err := vault.Resolve(ctx, domain.SecretTypeOpenAPI, row.SecretRef); err != nil {
@@ -120,7 +126,12 @@ func migrateField(ctx context.Context, db *gorm.DB, vault *Provider, secretType,
 	if strings.TrimSpace(configured) == "" {
 		return nil
 	}
-	if actualType, actualRef, ok := ParseReference(strings.TrimSpace(configured)); ok {
+	normalized := strings.TrimSpace(configured)
+	if strings.HasPrefix(normalized, ReferencePrefix) {
+		actualType, actualRef, ok := ParseReference(normalized)
+		if !ok {
+			return ErrInvalidReference
+		}
 		if actualType != secretType {
 			return fmt.Errorf("secret reference type mismatch: expected %s, got %s", secretType, actualType)
 		}
