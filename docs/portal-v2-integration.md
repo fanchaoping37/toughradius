@@ -174,11 +174,11 @@ POST /api/v1/portal-nases
 
 2. GET  /api/v1/portal/web/session      Authorization: Bearer <token>   在线状态、账务摘要、在线会话
    POST /api/v1/portal/web/logout       Authorization: Bearer <token>   向 NAS 发送 REQ_LOGOUT，保留自助令牌用于状态轮询
-   GET  /api/v1/portal/web/usage        资产流水与账单
+   GET  /api/v1/portal/web/usage        账户资料、资产 / 充值流水、账单与最近订单
    GET  /api/v1/portal/web/plans        可用套餐
    POST /api/v1/portal/web/orders       下单（需 Idempotency-Key；金额取套餐价格）
    POST /api/v1/portal/web/card         充值卡充值
-   POST /api/v1/portal/web/password     修改 RADIUS 密码（需当前密码）
+   POST /api/v1/portal/web/password     修改 RADIUS 密码（需当前密码；密码字段当前仍为明文兼容存储）
    GET  /api/v1/portal/web/device       查询当前账号的设备列表、当前会话 MAC 与权威绑定
    POST /api/v1/portal/web/device/unbind 解绑当前会话对应的 MAC（不接收账号或 MAC 参数）
 ```
