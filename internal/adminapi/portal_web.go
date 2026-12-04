@@ -836,7 +836,7 @@ func PortalWebPassword(c echo.Context) error {
 		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=password_unchanged")
 		return fail(c, http.StatusBadRequest, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同", nil)
 	}
-	record, err := manager.SetPassword(c.Request().Context(), user.ID, payload.NewPassword, "portal-web:"+session.Username, c.RealIP())
+	record, err := manager.SetPasswordWithRef(c.Request().Context(), user.ID, user.PasswordSecretRef, payload.NewPassword, "portal-web:"+session.Username, c.RealIP())
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码安全存储失败", nil)
 	}
