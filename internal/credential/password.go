@@ -63,9 +63,6 @@ func (m *Manager) ResolvePassword(ctx context.Context, user *domain.RadiusUser) 
 		return "", ErrCredentialUnavailable
 	}
 	if user.PasswordHash == "" {
-		if user.Password != "" { // read-only compatibility during rolling migration
-			return user.Password, nil
-		}
 		return "", ErrCredentialUnavailable
 	}
 	if user.PasswordSecretRef == "" || m == nil || m.vault == nil {
@@ -87,7 +84,7 @@ func (m *Manager) VerifyPassword(user *domain.RadiusUser, candidate string) bool
 	if user.PasswordHash != "" {
 		return common.VerifyPassword(candidate, user.PasswordHash)
 	}
-	return user.Password != "" && common.ConstantTimeEquals(candidate, user.Password)
+	return false
 }
 
 // MigrateLegacyPasswords converts all legacy cleartext subscriber credentials.
