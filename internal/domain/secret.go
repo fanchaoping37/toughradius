@@ -13,6 +13,7 @@ const (
 	// SecretTypeOpenAPI is the northbound AppKey secret class. It must not be
 	// interchangeable with RADIUS/Portal/Web secrets.
 	SecretTypeOpenAPI = "OPEN_API"
+	SecretTypeRadiusUserPassword = "RADIUS_USER_PASSWORD"
 )
 
 // CredentialSecret stores one version of a managed secret. Plaintext is never
