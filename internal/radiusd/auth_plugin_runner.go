@@ -90,6 +90,11 @@ func (s *AuthService) validateCredential(
 		return backend.verifyRequestPAP(ctx, authCtx)
 	}
 
+	// PAP can verify the one-way bcrypt verifier directly. CHAP/MS-CHAP
+	// continue below and resolve the original password from the encrypted vault.
+	if user != nil && user.PasswordHash != "" && rfc2865.UserPassword_GetString(authCtx.Request.Packet) != "" {
+		return s.validatePasswordWithPlugins(ctx, authCtx, "")
+	}
 	password, err := s.GetLocalPassword(user, isMacAuth)
 	if err != nil {
 		return errors.WrapError("radus_reject_passwd_error", err)
