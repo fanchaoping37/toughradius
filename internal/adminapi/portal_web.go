@@ -440,7 +440,7 @@ func PortalWebSession(c echo.Context) error {
 	})
 }
 
-// PortalWebLogout sends REQ_LOGOUT to the NAS and revokes the bearer token.
+// PortalWebLogout sends REQ_LOGOUT to the NAS and keeps the self-service token for status polling.
 func PortalWebLogout(c echo.Context) error {
 	if !portalWebAllow(c, "logout") {
 		return portalWebRateLimited(c)
