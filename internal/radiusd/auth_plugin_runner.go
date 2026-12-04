@@ -9,6 +9,7 @@ import (
 	vendorparsers "github.com/talkincode/toughradius/v9/internal/radiusd/plugins/vendorparsers"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/registry"
 	"layeh.com/radius"
+	"layeh.com/radius/rfc2865"
 )
 
 // authPluginOptions defines optional settings for authentication plugins
