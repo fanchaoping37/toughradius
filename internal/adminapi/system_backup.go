@@ -69,6 +69,7 @@ type SystemBackup struct {
 	Upstreams []domain.RadiusUpstream `json:"upstreams,omitempty"`
 	RealmRoutes []domain.RadiusRealmRoute `json:"realm_routes,omitempty"`
 	PortalNas []domain.PortalNas `json:"portal_nas,omitempty"`
+	OpenAPICredentials []domain.OpenAPICredential `json:"openapi_credentials,omitempty"`
 	SecretRefs []SystemBackupSecretRef `json:"secret_refs,omitempty"`
 	Secrets []SystemBackupSecret `json:"credential_secrets,omitempty"`
 	SecretAudits []domain.CredentialSecretAudit `json:"credential_secret_audits,omitempty"`
@@ -208,6 +209,9 @@ func backupSystem(c echo.Context) error {
 	if err := db.Find(&backup.PortalNas).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export Portal NAS", err.Error())
 	}
+	if err := db.Find(&backup.OpenAPICredentials).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export OpenAPI credentials", err.Error())
+	}
 	addRef := func(entity string, id int64, configured, expectedType string) error {
 		if configured == "" { return nil }
 		secretType, ref, ok := secretvault.ParseReference(configured)
@@ -242,6 +246,14 @@ func backupSystem(c echo.Context) error {
 	for i := range backup.PortalNas {
 		if err := addRef("portal_nas", backup.PortalNas[i].ID, backup.PortalNas[i].Secret, domain.SecretTypePortalNAS); err != nil {
 			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged legacy Portal credential", err.Error())
+		}
+	}
+	for i := range backup.OpenAPICredentials {
+		row := backup.OpenAPICredentials[i]
+		if row.SecretRef != "" {
+			if err := addRef("openapi", row.ID, row.SecretRef, domain.SecretTypeOpenAPI); err != nil {
+				return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged OpenAPI credential", err.Error())
+			}
 		}
 	}
 	for i := range backup.Configs {
@@ -422,6 +434,8 @@ func restoreSystem(c echo.Context) error {
 			for i := range backup.Users { if backup.Users[i].ID == ref.ID { backup.Users[i].PasswordSecretRef = ref.Ref } }
 		case "portal_nas":
 			for i := range backup.PortalNas { if backup.PortalNas[i].ID == ref.ID { backup.PortalNas[i].Secret, _ = secretvault.Reference(ref.Type, ref.Ref) } }
+		case "openapi":
+			for i := range backup.OpenAPICredentials { if backup.OpenAPICredentials[i].ID == ref.ID { backup.OpenAPICredentials[i].SecretRef = ref.Ref } }
 		default:
 			if strings.HasPrefix(ref.Entity, "sys_config:") {
 				for i := range backup.Configs {
@@ -472,6 +486,9 @@ func restoreSystem(c echo.Context) error {
 		if len(backup.PortalNas) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.PortalNas).Error; err != nil { return err }
 			result.PortalNas = len(backup.PortalNas)
+		}
+		if len(backup.OpenAPICredentials) > 0 {
+			if err := tx.Clauses(upsert).Create(&backup.OpenAPICredentials).Error; err != nil { return err }
 		}
 		if len(backup.Nas) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.Nas).Error; err != nil {
@@ -547,6 +564,7 @@ func validateBackup(b *SystemBackup) error {
 		"upstreams": len(b.Upstreams),
 		"realm_routes": len(b.RealmRoutes),
 		"portal_nas": len(b.PortalNas),
+		"openapi_credentials": len(b.OpenAPICredentials),
 		"secret_refs": len(b.SecretRefs),
 		"secrets": len(b.Secrets),
 		"secret_audits": len(b.SecretAudits),
@@ -621,6 +639,11 @@ func validateBackup(b *SystemBackup) error {
 			return fmt.Errorf("portal_nas[%d]: id and name are required", i)
 		}
 	}
+	for i := range b.OpenAPICredentials {
+		if b.OpenAPICredentials[i].ID == 0 || strings.TrimSpace(b.OpenAPICredentials[i].AppKey) == "" {
+			return fmt.Errorf("openapi_credentials[%d]: id and app_key are required", i)
+		}
+	}
 	for i := range b.Configs {
 		if b.Configs[i].Type == "ldap" && b.Configs[i].Name == "SearchBindPassword" && b.Configs[i].Value != "" {
 			if _, _, ok := secretvault.ParseReference(b.Configs[i].Value); !ok {
@@ -648,6 +671,7 @@ func validateBackup(b *SystemBackup) error {
 			"realm_route": domain.SecretTypePPPoEPassword,
 			"radius_user": domain.SecretTypeRadiusUserPassword,
 			"portal_nas": domain.SecretTypePortalNAS,
+			"openapi": domain.SecretTypeOpenAPI,
 		}
 		if want, exists := expected[ref.Entity]; exists && ref.Type != want {
 			return fmt.Errorf("secret_refs[%d]: unexpected secret type for %s", i, ref.Entity)
@@ -677,6 +701,8 @@ func validateBackup(b *SystemBackup) error {
 				for _, row := range b.Users { if row.ID == ref.ID { found = true; break } }
 			case "portal_nas":
 				for _, row := range b.PortalNas { if row.ID == ref.ID { found = true; break } }
+			case "openapi":
+				for _, row := range b.OpenAPICredentials { if row.ID == ref.ID { found = true; break } }
 			default:
 				return fmt.Errorf("secret_refs[%d]: unknown entity %q", i, ref.Entity)
 			}
