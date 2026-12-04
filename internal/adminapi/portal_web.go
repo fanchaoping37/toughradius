@@ -448,6 +448,33 @@ func PortalWebLogout(c echo.Context) error {
 	return ok(c, map[string]interface{}{"message": "已下线"})
 }
 
+// portalWebVerifiedSessionMAC cross-checks the browser session's signed MAC
+// against the NAS-reported RADIUS Accounting online row. Redirect URL MAC
+// parameters alone are not treated as proof of the physical terminal identity.
+func portalWebVerifiedSessionMAC(db *gorm.DB, session *portalweb.Session) (string, bool, error) {
+	if db == nil || session == nil {
+		return "", false, errors.New("当前会话信息不可用")
+	}
+	sessionMAC := portal.NormalizeMACAddress(session.MAC)
+	if sessionMAC == "" {
+		return "", false, nil
+	}
+	var online []domain.RadiusOnline
+	err := db.Where("username = ? AND framed_ipaddr = ? AND nas_addr = ?",
+		session.Username, session.UserIP, portalNASHost(session.NASAddr)).
+		Order("id DESC").Limit(10).Find(&online).Error
+	if err != nil {
+		return "", false, err
+	}
+	for _, item := range online {
+		reportedMAC := portal.NormalizeMACAddress(item.MacAddr)
+		if reportedMAC != "" && reportedMAC == sessionMAC {
+			return reportedMAC, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // PortalWebDevice returns the authoritative MAC binding for the account in the
 // signed subscriber session. The browser never supplies a username or target MAC.
 func PortalWebDevice(c echo.Context) error {
@@ -467,13 +494,19 @@ func PortalWebDevice(c echo.Context) error {
 	}
 	boundMAC := portal.NormalizeMACAddress(user.MacAddr)
 	sessionMAC := portal.NormalizeMACAddress(session.MAC)
+	nasSessionMAC, sessionVerified, err := portalWebVerifiedSessionMAC(GetDB(c), session)
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "SESSION_LOOKUP_FAILED", "核验当前 NAS 会话 MAC 失败", nil)
+	}
 	isBound := user.BindMac > 0 && boundMAC != ""
 	return ok(c, map[string]interface{}{
 		"username": session.Username,
 		"mac_addr": boundMAC,
 		"current_session_mac": sessionMAC,
+		"nas_session_mac": nasSessionMAC,
+		"session_mac_verified": sessionVerified,
 		"bound": isBound,
-		"can_unbind": isBound && sessionMAC != "" && sessionMAC == boundMAC,
+		"can_unbind": isBound && sessionMAC != "" && sessionMAC == boundMAC && sessionVerified,
 	})
 }
 
@@ -508,6 +541,11 @@ func PortalWebUnbindDevice(c echo.Context) error {
 		if boundMAC != sessionMAC {
 			return errors.New("当前会话 MAC 与账号实际绑定 MAC 不一致")
 		}
+		if _, verified, verifyErr := portalWebVerifiedSessionMAC(tx, session); verifyErr != nil {
+			return verifyErr
+		} else if !verified {
+			return errors.New("NAS Accounting 尚未确认当前会话 MAC，拒绝解绑")
+		}
 		compactMAC := strings.ReplaceAll(sessionMAC, ":", "")
 		result := tx.Model(&domain.RadiusUser{}).
 			Where("id = ? AND username = ? AND bind_mac > ?", user.ID, session.Username, 0).
@@ -539,7 +577,7 @@ func PortalWebUnbindDevice(c echo.Context) error {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fail(c, http.StatusConflict, "MAC_NOT_BOUND", "当前账号没有有效的 MAC 绑定", nil)
 		}
-		if strings.Contains(err.Error(), "MAC 与账号实际绑定") || strings.Contains(err.Error(), "设备绑定已发生变化") {
+		if strings.Contains(err.Error(), "MAC 与账号实际绑定") || strings.Contains(err.Error(), "设备绑定已发生变化") || strings.Contains(err.Error(), "NAS Accounting 尚未确认") {
 			return fail(c, http.StatusConflict, "MAC_BINDING_MISMATCH", err.Error(), nil)
 		}
 		return fail(c, http.StatusInternalServerError, "UNBIND_FAILED", "设备解绑失败", nil)
