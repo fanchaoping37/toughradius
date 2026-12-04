@@ -282,7 +282,6 @@ type IPv6Config struct {
 // requests (fail-closed). Secrets are never returned by any API.
 type OpenAPIConfig struct {
 	Enabled        bool              `yaml:"enabled" json:"enabled"`
-	Credentials    map[string]string `yaml:"credentials" json:"credentials"`
 	QPS            int               `yaml:"qps" json:"qps"`
 	NonceTTL       int               `yaml:"nonce_ttl" json:"nonce_ttl"`
 	IdempotencyTTL int               `yaml:"idempotency_ttl" json:"idempotency_ttl"`
@@ -744,7 +743,6 @@ var DefaultAppConfig = &AppConfig{
 	IPv6:        IPv6Config{Enabled: false, BindAddr: ":547", Lease: 7200},
 	OpenAPI: OpenAPIConfig{
 		Enabled:        false,
-		Credentials:    map[string]string{},
 		QPS:            20,
 		NonceTTL:       300,
 		IdempotencyTTL: 86400,
@@ -914,9 +912,6 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvIntValue("TOUGHRADIUS_IPV6_LEASE", &cfg.IPv6.Lease)
 
 	setEnvBoolValue("TOUGHRADIUS_OPENAPI_ENABLED", &cfg.OpenAPI.Enabled)
-	if raw := os.Getenv("TOUGHRADIUS_OPENAPI_CREDENTIALS"); raw != "" {
-		cfg.OpenAPI.Credentials = parseAppCredentials(raw)
-	}
 	setEnvIntValue("TOUGHRADIUS_OPENAPI_QPS", &cfg.OpenAPI.QPS)
 	setEnvIntValue("TOUGHRADIUS_OPENAPI_NONCE_TTL", &cfg.OpenAPI.NonceTTL)
 	setEnvIntValue("TOUGHRADIUS_OPENAPI_IDEMPOTENCY_TTL", &cfg.OpenAPI.IdempotencyTTL)
@@ -951,14 +946,4 @@ func LoadConfig(cfile string) *AppConfig {
 	return cfg
 }
 
-// parseAppCredentials parses "key1:secret1,key2:secret2" into an AppKey map.
-func parseAppCredentials(raw string) map[string]string {
-	result := make(map[string]string)
-	for _, entry := range strings.Split(raw, ",") {
-		parts := strings.SplitN(strings.TrimSpace(entry), ":", 2)
-		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
-			result[parts[0]] = parts[1]
-		}
-	}
-	return result
-}
+
