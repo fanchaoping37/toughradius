@@ -410,22 +410,21 @@ func ParseReference(value string) (secretType, ref string, ok bool) {
 	return parts[0], parts[1], true
 }
 
-// ResolveConfigured resolves either a managed reference or legacy plaintext.
-// When managed secrets are required, plaintext is rejected fail-closed.
+// ResolveConfigured resolves a typed managed reference. Runtime protocol paths
+// never accept legacy plaintext: startup migration must convert legacy rows
+// before listeners start, so an unexpected cleartext value fails closed.
 func ResolveConfigured(ctx context.Context, p *Provider, configured, expectedType string) (string, error) {
 	configured = strings.TrimSpace(configured)
 	if configured == "" {
 		return "", errors.New("secretvault: empty secret")
 	}
-	if secretType, ref, ok := ParseReference(configured); ok {
-		if secretType != expectedType {
-			return "", fmt.Errorf("%w: expected %s, got %s", ErrInvalidType, expectedType, secretType)
-		}
-		value, _, err := p.Resolve(ctx, secretType, ref)
-		return value, err
-	}
-	if p != nil && p.requirePlaintext {
+	secretType, ref, ok := ParseReference(configured)
+	if !ok {
 		return "", ErrPlaintextDisabled
 	}
-	return configured, nil
+	if secretType != expectedType {
+		return "", fmt.Errorf("%w: expected %s, got %s", ErrInvalidType, expectedType, secretType)
+	}
+	value, _, err := p.Resolve(ctx, secretType, ref)
+	return value, err
 }
