@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
@@ -282,12 +283,73 @@ func isEmptyValue(v interface{}) bool {
 	return false
 }
 
+// unbindRadiusUserMAC clears the authoritative MAC policy for an explicitly
+// selected subscriber. This administrative action is distinct from deleting
+// Portal terminal-registration history.
+func unbindRadiusUserMAC(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_ID", "Invalid user ID", nil)
+	}
+	operator, err := resolveOperatorFromContext(c)
+	if err != nil {
+		return fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required", nil)
+	}
+	db := GetDB(c)
+	now := time.Now().UTC()
+	var unboundMAC string
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var user domain.RadiusUser
+		if err := tx.First(&user, id).Error; err != nil {
+			return err
+		}
+		unboundMAC = portal.NormalizeMACAddress(user.MacAddr)
+		if user.BindMac <= 0 || unboundMAC == "" {
+			return errors.New("该用户当前没有有效的 MAC 绑定")
+		}
+		compactMAC := strings.ReplaceAll(unboundMAC, ":", "")
+		res := tx.Model(&domain.RadiusUser{}).
+			Where("id = ? AND bind_mac > ?", user.ID, 0).
+			Where("UPPER(REPLACE(REPLACE(REPLACE(TRIM(mac_addr), ':', ''), '-', ''), '.', '')) = ?", compactMAC).
+			Updates(map[string]interface{}{"mac_addr": "", "bind_mac": 0, "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errors.New("用户 MAC 绑定已变化，请刷新后重试")
+		}
+		if err := tx.Model(&domain.PortalMacBinding{}).
+			Where("username = ?", user.Username).
+			Where("UPPER(REPLACE(REPLACE(REPLACE(TRIM(mac), ':', ''), '-', ''), '.', '')) = ?", compactMAC).
+			Updates(map[string]interface{}{"status": "disabled", "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&domain.SysOprLog{
+			ID: common.UUIDint64(), OprName: operator.Username, OprIp: c.RealIP(),
+			OptAction: "radius_user:mac_unbind",
+			OptDesc: "username=" + user.Username + " mac=" + unboundMAC,
+			OptTime: now,
+		}).Error
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "User not found", nil)
+		}
+		if strings.Contains(err.Error(), "没有有效的 MAC 绑定") || strings.Contains(err.Error(), "绑定已变化") {
+			return fail(c, http.StatusConflict, "MAC_UNBIND_CONFLICT", err.Error(), nil)
+		}
+		return fail(c, http.StatusInternalServerError, "MAC_UNBIND_FAILED", "解绑用户 MAC 失败", nil)
+	}
+	return ok(c, map[string]interface{}{"message": "MAC 已解绑", "mac_addr": unboundMAC})
+}
+
 func registerUserRoutes() {
 	webserver.ApiGET("/users", listRadiusUsers)
 	webserver.ApiGET("/users/:id", getRadiusUser)
 	webserver.ApiPOST("/users", createRadiusUser)
 	webserver.ApiPOST("/users/import", importRadiusUsers)
 	webserver.ApiPUT("/users/:id", updateRadiusUser)
+	webserver.ApiPOST("/users/:id/unbind-mac", unbindRadiusUserMAC, requireAdmin())
 	webserver.ApiDELETE("/users/:id", deleteRadiusUser)
 }
 
