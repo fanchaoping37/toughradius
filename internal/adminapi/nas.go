@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
 
@@ -214,7 +215,7 @@ func CreateNAS(c echo.Context) error {
 	if err := GetDB(c).Create(&device).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "CREATE_FAILED", "Failed to create NAS device", err.Error())
 	}
-	secretRef, err := storeManagedSecret(c, domain.SecretTypeNASRADIUS, "nas-"+strconv.FormatInt(device.ID, 10), payload.Secret)
+	secretRef, err := storeManagedSecret(c, domain.SecretTypeNASRADIUS, "nas-"+strconv.FormatInt(device.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), payload.Secret)
 	if err != nil {
 		_ = GetDB(c).Delete(&device).Error
 		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store NAS RADIUS secret", nil)
@@ -285,7 +286,7 @@ func UpdateNAS(c echo.Context) error {
 		device.Hostname = payload.Hostname
 	}
 	if payload.Secret != "" {
-		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeNASRADIUS, "nas-"+strconv.FormatInt(device.ID, 10), payload.Secret)
+		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeNASRADIUS, "nas-"+strconv.FormatInt(device.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), payload.Secret)
 		if storeErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to rotate NAS RADIUS secret", nil)
 		}
