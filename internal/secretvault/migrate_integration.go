@@ -55,6 +55,17 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 		}
 	}
 
+	var webhookRows []domain.WebhookSubscription
+	if err := db.WithContext(ctx).Where("secret <> ''").Find(&webhookRows).Error; err != nil {
+		return fmt.Errorf("load webhook signing credentials: %w", err)
+	}
+	for _, row := range webhookRows {
+		if err := migrateField(ctx, db, vault, domain.SecretTypeWebhookHMAC, fmt.Sprintf("webhook-%d", row.ID), row.Secret,
+			func(ref string) error { return db.WithContext(ctx).Model(&domain.WebhookSubscription{}).Where("id = ?", row.ID).Update("secret", ref).Error }); err != nil {
+			return fmt.Errorf("migrate webhook signing credential %d: %w", row.ID, err)
+		}
+	}
+
 	var ldapSetting domain.SysConfig
 	err = db.WithContext(ctx).Where("type = ? AND name = ?", "ldap", "SearchBindPassword").First(&ldapSetting).Error
 	if err == nil && strings.TrimSpace(ldapSetting.Value) != "" {
