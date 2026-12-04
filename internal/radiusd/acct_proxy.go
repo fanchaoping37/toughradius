@@ -10,6 +10,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/proxy"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"layeh.com/radius"
 	"layeh.com/radius/rfc2865"
@@ -130,7 +131,17 @@ func buildDialDisconnectPacket(orig *radius.Packet, secret string) (*radius.Pack
 // block or alter local accounting. Upstream dynauth relay counters are reused
 // because there is no dedicated PANABIT counter.
 func (s *AcctService) sendPanabitStopDisconnect(ctx context.Context, r *radius.Request, up *domain.RadiusUpstream, username string) {
-	packet, err := buildDialDisconnectPacket(r.Packet, up.Secret)
+	upstreamSecret, err := secretvault.ResolveConfigured(ctx, s.Secrets, up.Secret, domain.SecretTypeUpstreamRADIUS)
+	if err != nil || upstreamSecret == "" {
+		zap.L().Warn("radius dial panabit stop disconnect secret unavailable",
+			zap.String("namespace", "proxy"),
+			zap.String("upstream", up.Name),
+			zap.String("username", username),
+		)
+		app.IncRadiusMetric(app.MetricsRadiusProxyDynAuthRelayFail)
+		return
+	}
+	packet, err := buildDialDisconnectPacket(r.Packet, upstreamSecret)
 	if err != nil {
 		zap.L().Warn("radius dial panabit stop disconnect build failed",
 			zap.String("namespace", "proxy"),
