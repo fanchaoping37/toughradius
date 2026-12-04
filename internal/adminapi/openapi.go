@@ -177,15 +177,10 @@ func (k *keyedLocks) load(key string) *sync.Mutex {
 	return m
 }
 
-// resolveOpenAPISecret resolves an AppKey secret from two governed sources:
-// environment credentials (backwards compatible, take precedence) and the
-// managed credential table whose secret lives in the secret vault. A disabled
-// table row or a missing vault secret fails closed.
+// resolveOpenAPISecret resolves an AppSecret exclusively from the typed
+// SecretVault record. Legacy environment-map credentials are not an alternate
+// runtime path, preventing an untracked plaintext secret from bypassing rotation.
 func resolveOpenAPISecret(c echo.Context, appKey string) (string, bool) {
-	cfg := GetAppContext(c).Config().OpenAPI
-	if secret, ok := cfg.Credentials[appKey]; ok && secret != "" {
-		return secret, true
-	}
 	db := GetDB(c)
 	if db == nil || appKey == "" {
 		return "", false
