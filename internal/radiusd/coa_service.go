@@ -321,7 +321,11 @@ func (s *CoAService) resolveTargetSecret(ctx context.Context, target CoATarget) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	secret, err := secretvault.ResolveConfigured(ctx, s.Secrets, target.Secret, domain.SecretTypeNASRADIUS)
+	var vault *secretvault.Provider
+	if s.RadiusService != nil {
+		vault = s.RadiusService.Secrets
+	}
+	secret, err := secretvault.ResolveConfigured(ctx, vault, target.Secret, domain.SecretTypeNASRADIUS)
 	if err != nil {
 		return CoATarget{}, fmt.Errorf("coa: resolve NAS RADIUS secret: %w", err)
 	}
