@@ -27,7 +27,8 @@ type NetNas struct {
 	Identifier string    `json:"identifier" form:"identifier"`   // Device identifier - RADIUS
 	Hostname   string    `json:"hostname" form:"hostname"`       // Device host address
 	Ipaddr     string    `json:"ipaddr" form:"ipaddr"`           // Device IP
-	Secret     string    `json:"secret" form:"secret"`           // Device RADIUS Secret
+	Secret     string    `json:"-" form:"-"` // SecretVault reference; never exposed by the API
+	SecretConfigured bool `gorm:"-" json:"secret_configured"`
 	CoaPort    int       `json:"coa_port" form:"coa_port"`       // Device RADIUS COA Port
 	Model      string    `json:"model" form:"model"`             // Device model
 	VendorCode string    `json:"vendor_code" form:"vendor_code"` // Device vendor code
