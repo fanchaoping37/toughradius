@@ -109,11 +109,8 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 	if !manager.vault.Available() {
 		return secretvault.ErrNoMasterKey
 	}
-	return db.WithContext(ctx).Where("password <> ''").FindInBatches(&[]domain.RadiusUser{}, 100, func(tx *gorm.DB, batch int) error {
-		var users []domain.RadiusUser
-		if err := tx.Find(&users).Error; err != nil {
-			return err
-		}
+	var users []domain.RadiusUser
+	return db.WithContext(ctx).Where("password <> ''").FindInBatches(&users, 100, func(tx *gorm.DB, batch int) error {
 		for i := range users {
 			user := &users[i]
 			record, err := manager.SetPassword(ctx, user.ID, user.Password, "system:credential-migration", "")
