@@ -379,7 +379,9 @@ func restoreSystem(c echo.Context) error {
 		if decodeErr != nil { return fail(c, http.StatusBadRequest, "INVALID_SECRET_BACKUP", "Invalid encrypted credential record", fmt.Sprintf("credential_secrets[%d]: %v", i, decodeErr)) }
 		if err := vault.ValidateRecord(row); err != nil { return fail(c, http.StatusConflict, "SECRET_KEY_MISMATCH", "Backup credentials cannot be authenticated with the configured master-key ring", nil) }
 		key := row.Type + "/" + row.Ref
-		available[key] = true
+		if row.Status == secretvault.StatusActive {
+			available[key] = true
+		}
 		secretRows = append(secretRows, row)
 	}
 	for i := range backup.SecretRefs {
@@ -608,13 +610,18 @@ func validateBackup(b *SystemBackup) error {
 			}
 		}
 	}
+	seenRefs := make(map[string]bool, len(b.SecretRefs))
 	for i := range b.SecretRefs {
 		ref := b.SecretRefs[i]
 		if ref.ID <= 0 || ref.Ref == "" {
 			return fmt.Errorf("secret_refs[%d]: entity id and reference are required", i)
 		}
-		parsed, _, ok := secretvault.ParseReference(mustSecretReference(ref.Type, ref.Ref))
-		if !ok || parsed != ref.Type {
+		encoded, err := secretvault.Reference(ref.Type, ref.Ref)
+		if err != nil {
+			return fmt.Errorf("secret_refs[%d]: invalid managed reference", i)
+		}
+		parsed, parsedRef, ok := secretvault.ParseReference(encoded)
+		if !ok || parsed != ref.Type || parsedRef != ref.Ref {
 			return fmt.Errorf("secret_refs[%d]: invalid managed reference", i)
 		}
 		expected := map[string]string{
@@ -627,17 +634,43 @@ func validateBackup(b *SystemBackup) error {
 		if want, exists := expected[ref.Entity]; exists && ref.Type != want {
 			return fmt.Errorf("secret_refs[%d]: unexpected secret type for %s", i, ref.Entity)
 		}
-		if strings.HasPrefix(ref.Entity, "sys_config:") && ref.Entity != "sys_config:ldap/SearchBindPassword" {
-			return fmt.Errorf("secret_refs[%d]: unsupported sensitive configuration reference", i)
+		if strings.HasPrefix(ref.Entity, "sys_config:") {
+			if ref.Entity != "sys_config:ldap/SearchBindPassword" || ref.Type != domain.SecretTypeLDAPBindPassword {
+				return fmt.Errorf("secret_refs[%d]: unsupported sensitive configuration reference", i)
+			}
+			found := false
+			for _, setting := range b.Configs {
+				if setting.Type == "ldap" && setting.Name == "SearchBindPassword" && setting.ID == ref.ID {
+					found = true
+					break
+				}
+			}
+			if !found { return fmt.Errorf("secret_refs[%d]: configuration target does not exist", i) }
+		} else {
+			found := false
+			switch ref.Entity {
+			case "nas":
+				for _, row := range b.Nas { if row.ID == ref.ID { found = true; break } }
+			case "upstream":
+				for _, row := range b.Upstreams { if row.ID == ref.ID { found = true; break } }
+			case "realm_route":
+				for _, row := range b.RealmRoutes { if row.ID == ref.ID { found = true; break } }
+			case "radius_user":
+				for _, row := range b.Users { if row.ID == ref.ID { found = true; break } }
+			case "portal_nas":
+				for _, row := range b.PortalNas { if row.ID == ref.ID { found = true; break } }
+			default:
+				return fmt.Errorf("secret_refs[%d]: unknown entity %q", i, ref.Entity)
+			}
+			if !found { return fmt.Errorf("secret_refs[%d]: entity record does not exist", i) }
 		}
+		key := ref.Entity + "/" + fmt.Sprint(ref.ID)
+		if seenRefs[key] { return fmt.Errorf("secret_refs[%d]: duplicate entity reference", i) }
+		seenRefs[key] = true
 	}
 	return nil
 }
 
-func mustSecretReference(secretType, ref string) string {
-	value, _ := secretvault.Reference(secretType, ref)
-	return value
-}
 
 // isValidCertType reports whether t is a recognized managed certificate type,
 // matching the values accepted by the certificate admin API.
