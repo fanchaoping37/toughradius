@@ -89,7 +89,7 @@ func GetSecretAudit(c echo.Context) error {
 }
 
 func registerSecretRoutes() {
-	webserver.ApiGET("/system/secrets", ListSecrets)
+	webserver.ApiGET("/system/secrets", ListSecrets, requireAdmin())
 	webserver.ApiPOST("/system/secrets", StoreSecret, requireAdmin())
 	webserver.ApiGET("/system/secrets/:type/:ref/audit", GetSecretAudit, requireAdmin())
 }
