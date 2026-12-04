@@ -227,7 +227,7 @@ CoA / Disconnect 用 RFC 5176 对应规则。响应必须以原始请求上下�
 
 安全要求：
 
-- 配置发布/回滚、批量用户导入、系统备份/恢复不得绕过 SecretVault。配置版本 API 对托管引用脱敏；系统备份 9.1 只携带加密凭据记录与类型化引用，恢复前验证密钥环、GCM 完整性和目标引用，且完整备份/恢复仅限 super operator。旧 9.0 备份缺少 NAS/订户凭据引用时拒绝恢复，避免静默恢复出不可认证设备/用户。
+- 配置发布/回滚、批量用户导入、系统备份/恢复不得绕过 SecretVault。配置版本 API 对托管引用脱敏；系统备份 9.1 只携带加密凭据记录与类型化引用，恢复前验证密钥环、GCM 完整性和目标引用，且完整备份/恢复仅限 super operator；恢复成功返回 `restart_required=true`，必须重启清除运行时缓存。旧 9.0 备份缺少 NAS/订户凭据引用时拒绝恢复，避免静默恢复出不可认证设备/用户。
 - Webhook HMAC 使用独立 `WEBHOOK_HMAC` 类型，发送与重试时按操作解密；OpenAPI AppSecret 仅从 `OPEN_API` SecretVault 解析，不接受环境配置中的明文旁路。
 
 - Secret 由可信 NAS source identity 解析；**不能只用报文内 NAS-IP-Address / NAS-Identifier 选择 Secret**。
