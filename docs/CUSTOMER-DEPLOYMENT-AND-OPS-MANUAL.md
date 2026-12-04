@@ -361,6 +361,8 @@ Web JWT 密钥无法解析，管理面无法登录。正确顺序：
 | `PORTAL_MAC_TRIGGER` | 预留给独立私有 MAC-Trigger 对接；当前 Portal Type 48/49 查询不使用此类凭据，直接查询 `radius_user.mac_addr` 且要求 `bind_mac > 0` |
 | `WEB_JWT` | 管理后台 JWT 签名密钥 |
 | `OPEN_API` | 北向 AppKey 的 AppSecret（凭证页创建时自动写入） |
+| `RADIUS_USER_PASSWORD` | 本地 RADIUS 订户密码（用户创建、改密和启动迁移时自动写入） |
+| `PPPOE_ACCOUNT_PASSWORD` | 运营商 PPPoE / 代拨账号密码（Realm 路由配置时自动写入） |
 
 ---
 
