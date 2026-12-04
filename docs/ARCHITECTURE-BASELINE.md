@@ -248,7 +248,7 @@ NAS、上游、LDAP、订户、PPPoE、Portal 历史、OpenAPI、Webhook 字段�
 **D9 基础能力已接线（代码基准 `8f88b9d`）**：新增类型化 Secret 枚举、托管引用
 `secret://TYPE/ref`、`credential_secret` / `credential_secret_audit` 两张表，以及
 `internal/secretvault` 的 SM4-128-GCM 加密、AAD 绑定类型/引用/版本、SM3-HMAC 指纹、版本化轮换与管理 API；历史 AES-256-GCM 记录只允许解密并在迁移/轮换时升级。
-`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 时拒绝明文 Secret；主密钥环由
+运行时 resolver 无条件拒绝明文 Secret；`TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 额外要求启动时必须配置主密钥；主密钥环由
 `TOUGHRADIUS_SECRET_MASTER_KEYS` / `TOUGHRADIUS_SECRET_MASTER_KEY` 注入，属于本地 KeyRing 而非外部 KMS/HSM。
 外部 KMS/HSM 仍是部署期可替换点，不得据本节宣称已接入 HSM。
 
