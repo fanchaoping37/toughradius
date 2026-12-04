@@ -111,7 +111,7 @@ func (SchemaMigration) TableName() string { return "sys_schema_migration" }
 type OpenAPICredential struct {
 	ID        int64     `json:"id,string" gorm:"primaryKey"`
 	AppKey    string    `json:"app_key" gorm:"uniqueIndex;size:128"`
-	SecretRef string    `json:"secret_ref" gorm:"size:128"`
+	SecretRef string    `json:"-" gorm:"size:128"`
 	Status    string    `json:"status" gorm:"size:16;index"` // active | disabled
 	Remark    string    `json:"remark" gorm:"size:255"`
 	CreatedAt time.Time `json:"created_at"`
