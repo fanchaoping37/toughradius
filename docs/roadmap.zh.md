@@ -370,7 +370,7 @@
 - **登录页现状**：托管登录页的基础认证闭环已实现（NAS 推送 / 主动访问、多 NAS 选择、CHAP/PAP、认证结果和成功后的自助入口）；本里程碑补齐的是登录成功后的自助服务，不是重新实现 Portal Challenge/Auth。
 - **交付状态**：代码直接提交 `develop`；按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调。数据库事务 / 方言 SQL、管理权限、Accounting 轮询和前端展示待验证。支付订单目前展示创建与状态，不代表在线支付闭环完成。
 
-## M18：AAA 全局密码凭据与外部对接 Secret 安全迁移
+## M18：AAA 全局凭据、外部对接 Secret 与运维恢复安全收敛
 
 - [x] M18.1 SecretVault 新写入使用 SM4-128-GCM，SM3 域分离派生数据密钥；AAD 绑定 Secret 类型、引用与版本；历史 AES-256-GCM 记录只保留解密兼容。
 - [x] M18.2 `radius_user.password` 本地订户密码以 `RADIUS_USER_PASSWORD` 类型 SM4-GCM 密文托管，数据库仅存 `password_secret_ref`；不再保存 PAP bcrypt verifier，PAP / CHAP / MS-CHAP 均在认证管线内解析同一原始凭据。
@@ -382,10 +382,15 @@
 - [x] M18.8 LDAP `SearchBindPassword` 纳入独立 `LDAP_BIND_PASSWORD` SecretVault 类型；启动前迁移旧配置，ConfigManager 仅缓存引用，LDAP Bind 模块在单次验证时解密；设置 API 只返回配置状态。
 - [x] M18.9 NAS / 上游 RADIUS Shared Secret 纳入 `NAS_RADIUS` / `RADIUS_UPSTREAM` 类型；启动前迁移旧数据库明文，NAS / 上游 API 只返回 `secret_configured`；NAS 缓存、代理缓存只保留 SecretVault 引用，RADIUS / CoA / 代理协议操作内按需解密。
 - [x] M18.10 Portal 历史 `portal_nas.secret` 列迁入 `PORTAL_NAS` 托管类型并清理明文；Portal V2 不使用该 Secret 进行包级认证。
-- [ ] M18.11 EAP 按用户要求继续暂缓；未来恢复 EAP 时，统一改造 EAP password provider，禁止绕过凭据服务。
-- **部署前置**：升级前备份数据库；配置并异地备份 `TOUGHRADIUS_SECRET_MASTER_KEY` 或版本化 `TOUGHRADIUS_SECRET_MASTER_KEYS`。迁移旧订户、运营商、NAS、上游 RADIUS、LDAP、Portal 历史 Secret 的数据库时缺少主密钥会拒绝启动；丢失密钥会导致协议认证、动态授权或上游对接无法取得原始凭据。密钥轮换不得删除仍被密文引用的旧版本。
+- [x] M18.11 运行时 Secret resolver 无条件拒绝明文回退；NAS / 上游代理 / LDAP / CoA / DynAuth / Accounting 链路缺少 resolver、密钥或有效类型引用时 fail-closed；启动阶段校验所有 SecretVault 密文、KeyVersion 与每个 type/ref 唯一 active 版本。
+- [x] M18.12 OpenAPI AppSecret 仅从 `OPEN_API` SecretVault 读取；移除环境变量/配置 map 的明文认证旁路，管理 API 隐藏 SecretRef，启动前验证 active 凭据引用。
+- [x] M18.13 Webhook HMAC Secret 纳入独立 `WEBHOOK_HMAC` 类型；旧明文启动迁移，管理 API 只返回 `secret_configured`，发送与失败重试操作内按需解密。
+- [x] M18.14 配置版本发布/回滚校验 LDAP SecretVault 引用；配置版本查询脱敏引用；系统设置更新验证引用确实存在；批量用户导入继续使用统一 credential.Manager，禁止直接写入明文密码列。
+- [x] M18.15 系统备份升级至 9.1，完整包含 NAS / 上游 / Realm / Portal / OpenAPI / Webhook 记录、Secret 引用、加密密文和审计记录；恢复前验证密钥环、密文完整性、引用类型、active 版本唯一性；目标端同引用旧 active 版本先退役；完整备份/恢复仅允许 super operator；拒绝不包含 NAS/用户凭据的旧 9.0 备份。
+- [ ] M18.16 EAP 按用户要求继续暂缓；未来恢复 EAP 时，统一改造 EAP password provider，禁止绕过凭据服务。
+- **部署前置**：升级前备份数据库；配置并异地备份 `TOUGHRADIUS_SECRET_MASTER_KEY` 或版本化 `TOUGHRADIUS_SECRET_MASTER_KEYS`。迁移旧订户、运营商、NAS、上游 RADIUS、LDAP、Portal 历史、Webhook Secret 的数据库时缺少主密钥会拒绝启动；OpenAPI 和现存全部 Vault 记录也会在启动前验证；丢失密钥会导致协议认证、动态授权或上游对接无法取得原始凭据。密钥轮换不得删除仍被密文引用的旧版本。
 - **算法说明**：SM4-GCM 用于必须可逆的业务密码；管理员口令使用 PBKDF2-HMAC-SM3 单向派生，不可解密。使用国密算法不等于已经取得商用密码产品认证。
-- **验证状态**：按用户要求未运行测试、构建、lint、数据库升级演练或真实 NAS / LDAP / 上游 RADIUS 联调；代码尚未经过运行验证，不代表生产验收完成。
+- **验证状态**：本轮完成源码审查与代码提交；按用户要求未运行测试、构建、lint、数据库升级演练或真实 NAS / LDAP / 上游 RADIUS / Webhook 联调。代码尚未经过运行验证，不代表生产验收完成。
 ## Agent 排期约定
 
 - **开发入口**：开发任务按优先级选题 → 阅读架构基线与协议规范 → 直接在 develop 实施 → 更新代码与文档基线；测试/构建/lint 是否执行以用户当前指令为准。
