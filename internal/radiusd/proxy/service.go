@@ -112,10 +112,7 @@ func (s *Service) resolveUpstreamSecret(ctx context.Context, upstream *domain.Ra
 	}
 	resolved := *upstream
 	if s.resolveSecret == nil {
-		if strings.HasPrefix(upstream.Secret, "secret://") {
-			return nil, errors.New("proxy: managed upstream secret resolver is unavailable")
-		}
-		return &resolved, nil
+		return nil, errors.New("proxy: SecretVault upstream resolver is unavailable")
 	}
 	secret, err := s.resolveSecret(ctx, upstream.Secret, domain.SecretTypeUpstreamRADIUS)
 	if err != nil {
@@ -139,10 +136,7 @@ func (s *Service) resolveRoutePassword(ctx context.Context, route *domain.Radius
 		return &resolved, nil
 	}
 	if s.resolveSecret == nil {
-		if strings.HasPrefix(resolved.MappedPassword, "secret://") {
-			return nil, errors.New("proxy: managed mapped credential resolver is unavailable")
-		}
-		return &resolved, nil
+		return nil, errors.New("proxy: SecretVault mapped-credential resolver is unavailable")
 	}
 	password, err := s.resolveSecret(ctx, resolved.MappedPassword, domain.SecretTypePPPoEPassword)
 	if err != nil {
