@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"strconv"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -423,23 +424,39 @@ func restoreSystem(c echo.Context) error {
 	vault, err := secretvault.New(GetDB(c))
 	if err != nil { return fail(c, http.StatusInternalServerError, "SECRET_VAULT_ERROR", "SecretVault unavailable", nil) }
 	secretRows := make([]domain.CredentialSecret, 0, len(backup.Secrets))
-	available := make(map[string]bool, len(backup.Secrets))
+	importedRefs := make(map[string]bool, len(backup.Secrets))
+	activeRefs := make(map[string]bool, len(backup.Secrets))
+	seenVersions := make(map[string]bool, len(backup.Secrets))
 	for i, item := range backup.Secrets {
 		row, decodeErr := item.domainRecord()
 		if decodeErr != nil { return fail(c, http.StatusBadRequest, "INVALID_SECRET_BACKUP", "Invalid encrypted credential record", fmt.Sprintf("credential_secrets[%d]: %v", i, decodeErr)) }
 		if err := vault.ValidateRecord(row); err != nil { return fail(c, http.StatusConflict, "SECRET_KEY_MISMATCH", "Backup credentials cannot be authenticated with the configured master-key ring", nil) }
 		key := row.Type + "/" + row.Ref
+		versionKey := key + "/" + strconv.Itoa(row.Version)
+		if seenVersions[versionKey] {
+			return fail(c, http.StatusBadRequest, "DUPLICATE_SECRET_VERSION", "Backup contains a duplicate credential version", nil)
+		}
+		seenVersions[versionKey] = true
+		importedRefs[key] = true
 		if row.Status == secretvault.StatusActive {
-			available[key] = true
+			if activeRefs[key] {
+				return fail(c, http.StatusBadRequest, "DUPLICATE_ACTIVE_SECRET", "Backup contains multiple active versions of one credential", nil)
+			}
+			activeRefs[key] = true
 		}
 		secretRows = append(secretRows, row)
 	}
 	for i := range backup.SecretRefs {
 		ref := backup.SecretRefs[i]
-		if !available[ref.Type+"/"+ref.Ref] {
-			if _, _, err := vault.Resolve(c.Request().Context(), ref.Type, ref.Ref); err != nil {
-				return fail(c, http.StatusConflict, "SECRET_REFERENCE_MISSING", "Backup contains a credential reference without an available encrypted record", nil)
+		key := ref.Type + "/" + ref.Ref
+		if importedRefs[key] {
+			if !activeRefs[key] {
+				return fail(c, http.StatusConflict, "SECRET_REFERENCE_INACTIVE", "Backup credential reference has no active encrypted version", nil)
 			}
+			continue
+		}
+		if _, _, err := vault.Resolve(c.Request().Context(), ref.Type, ref.Ref); err != nil {
+			return fail(c, http.StatusConflict, "SECRET_REFERENCE_MISSING", "Backup contains a credential reference without an available encrypted record", nil)
 		}
 	}
 	for _, ref := range backup.SecretRefs {
@@ -476,6 +493,19 @@ func restoreSystem(c echo.Context) error {
 
 	err = GetDB(c).Transaction(func(tx *gorm.DB) error {
 		if len(secretRows) > 0 {
+			// The backup is authoritative for each imported type/ref pair. Retire
+			// any target-only active version before inserting the source versions.
+			rotated := make(map[string]bool)
+			for _, row := range secretRows {
+				key := row.Type + "/" + row.Ref
+				if rotated[key] { continue }
+				rotated[key] = true
+				if err := tx.Model(&domain.CredentialSecret{}).
+					Where("type = ? AND ref = ? AND status = ?", row.Type, row.Ref, secretvault.StatusActive).
+					Updates(map[string]interface{}{"status": secretvault.StatusRetired, "updated_at": time.Now().UTC()}).Error; err != nil {
+					return err
+				}
+			}
 			if err := tx.Omit("id").Clauses(clause.OnConflict{
 				Columns: []clause.Column{{Name:"type"},{Name:"ref"},{Name:"version"}},
 				UpdateAll: true,
