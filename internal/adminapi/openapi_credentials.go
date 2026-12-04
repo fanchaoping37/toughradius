@@ -13,9 +13,8 @@ import (
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
-// Managed northbound API credentials. AppSecrets are written to the secret
-// vault (type OPEN_API, ref=AppKey); this API only ever returns metadata.
-// Environment credentials continue to work and take precedence at auth time.
+// Managed northbound API credentials. AppSecrets are written to SecretVault
+// (type OPEN_API, ref=AppKey); management APIs only return metadata.
 
 func ListOpenAPICredentials(c echo.Context) error {
 	var rows []domain.OpenAPICredential
