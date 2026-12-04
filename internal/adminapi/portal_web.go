@@ -14,6 +14,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/billing"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/credential"
 	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
@@ -799,9 +800,9 @@ func PortalWebCard(c echo.Context) error {
 	return ok(c, map[string]interface{}{"message": "充值成功"})
 }
 
-// PortalWebPassword changes the subscriber's RADIUS password after checking
-// the current one. The RADIUS pipeline still uses legacy plaintext passwords,
-// so the value is written as-is to remain compatible with Access-Request.
+// PortalWebPassword changes the subscriber's RADIUS credential after
+// verifying the current password. PAP stores only a bcrypt verifier; CHAP
+// compatibility is maintained through an AES-GCM vault copy.
 func PortalWebPassword(c echo.Context) error {
 	if !portalWebAllow(c, "password") {
 		return portalWebRateLimited(c)
@@ -824,7 +825,11 @@ func PortalWebPassword(c echo.Context) error {
 	if err := GetDB(c).Where("username = ?", session.Username).First(&user).Error; err != nil {
 		return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在", nil)
 	}
-	if user.Password != payload.CurrentPassword {
+	manager, err := credential.New(GetDB(c))
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码服务暂不可用", nil)
+	}
+	if !manager.VerifyPassword(&user, payload.CurrentPassword) {
 		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=current_password_mismatch")
 		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
 	}
@@ -832,9 +837,14 @@ func PortalWebPassword(c echo.Context) error {
 		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=password_unchanged")
 		return fail(c, http.StatusBadRequest, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同", nil)
 	}
+	record, err := manager.SetPassword(c.Request().Context(), user.ID, payload.NewPassword, "portal-web:"+session.Username, c.RealIP())
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码安全存储失败", nil)
+	}
 	now := time.Now().UTC()
-	res := GetDB(c).Model(&domain.RadiusUser{}).Where("id = ? AND password = ?", user.ID, payload.CurrentPassword).
-		Updates(map[string]interface{}{"password": payload.NewPassword, "updated_at": now})
+	res := GetDB(c).Model(&domain.RadiusUser{}).
+		Where("id = ? AND password_hash = ? AND password_secret_ref = ?", user.ID, user.PasswordHash, user.PasswordSecretRef).
+		Updates(map[string]interface{}{"password_hash": record.Hash, "password_secret_ref": record.SecretRef, "password": "", "updated_at": now})
 	if res.Error != nil {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
 	}
