@@ -374,16 +374,16 @@
 
 - [x] M18.1 SecretVault 新写入使用 SM4-128-GCM，SM3 域分离派生数据密钥；AAD 绑定 Secret 类型、引用与版本；历史 AES-256-GCM 记录只保留解密兼容。
 - [x] M18.2 `radius_user.password` 本地订户密码以 `RADIUS_USER_PASSWORD` 类型 SM4-GCM 密文托管，数据库仅存 `password_secret_ref`；不再保存 PAP bcrypt verifier，PAP / CHAP / MS-CHAP 均在认证管线内解析同一原始凭据。
-- [x] M18.3 `radius_realm_route.mapped_password` 运营商 PPPoE / 代拨账户密码以独立 `PPPOE_ACCOUNT_PASSWORD` 类型 SM4-GCM 托管；代理缓存通过类型限定 resolver 解密，管理 API 不返回密码。
+- [x] M18.3 `radius_realm_route.mapped_password` 运营商 PPPoE / 代拨账户密码以独立 `PPPOE_ACCOUNT_PASSWORD` 类型 SM4-GCM 托管；代理路由缓存仅保存类型化 SecretVault 引用；出站协议处理前按需解密，管理 API 不返回密码。
 - [x] M18.4 `sys_opr.password` 新格式使用 PBKDF2-HMAC-SM3（独立随机盐、600000 次迭代）；管理员创建、改密、bootstrap 与 `cmd/reset-password` 统一使用该格式，不可逆。
 - [x] M18.5 旧管理员 bcrypt 无法离线转换；登录成功后验证旧 bcrypt 并即时升级为 SM3-PBKDF2。新密码不再写 bcrypt。
 - [x] M18.6 启动监听前迁移旧 `radius_user.password` 与 `radius_realm_route.mapped_password`，清空旧订户明文列；迁移具备幂等识别，缺少主密钥、密文损坏、引用类型错误或中间态不可恢复时启动失败关闭。
 - [x] M18.7 Portal 自助改密、管理员用户 CRUD、批量导入、Realm 路由配置统一写入 SM4-GCM 托管凭据；用户与运营商密码 API 不回显明文或密文。
 - [ ] M18.8 LDAP `SearchBindPassword` 纳入独立 SecretVault 类型并迁移配置；当前仍待实现。
 - [ ] M18.9 EAP 按用户要求继续暂缓；未来恢复 EAP 时，统一改造 EAP password provider，禁止绕过凭据服务。
-- **部署前置**：升级前备份数据库；配置并异地备份 `TOUGHRADIUS_SECRET_MASTER_KEY` 或版本化 `TOUGHRADIUS_SECRET_MASTER_KEYS`。迁移有旧订户 / 运营商密码的数据库时缺少主密钥会拒绝启动；丢失密钥会导致 PAP/CHAP 或上游代拨无法取得原始密码。密钥轮换不得删除仍被密文引用的旧版本。
+- **部署前置**：升级前备份数据库；配置并异地备份 `TOUGHRADIUS_SECRET_MASTER_KEY` 或版本化 `TOUGHRADIUS_SECRET_MASTER_KEYS`。迁移旧订户、运营商、NAS、上游 RADIUS、LDAP、Portal 历史 Secret 的数据库时缺少主密钥会拒绝启动；丢失密钥会导致协议认证、动态授权或上游对接无法取得原始凭据。密钥轮换不得删除仍被密文引用的旧版本。
 - **算法说明**：SM4-GCM 用于必须可逆的业务密码；管理员口令使用 PBKDF2-HMAC-SM3 单向派生，不可解密。使用国密算法不等于已经取得商用密码产品认证。
-- **验证状态**：按用户要求未运行测试、构建、lint、数据库升级演练或真实 NAS / 运营商联调；代码状态尚待验证，不能标记生产验收完成。
+- **验证状态**：按用户要求未运行测试、构建、lint、数据库升级演练或真实 NAS / 运营商联调；代码状态尚待验证，未标记生产验收完成；本轮未运行测试、构建、lint、数据库升级演练或真实 NAS / LDAP / 上游 RADIUS 联调。
 ## Agent 排期约定
 
 - **开发入口**：开发任务按优先级选题 → 阅读架构基线与协议规范 → 直接在 develop 实施 → 更新代码与文档基线；测试/构建/lint 是否执行以用户当前指令为准。
