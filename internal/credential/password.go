@@ -128,8 +128,18 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 			if !ok || typ != domain.SecretTypePPPoEPassword {
 				return fmt.Errorf("realm route id=%d has an invalid or unexpected managed secret reference", route.ID)
 			}
-			if _, _, err := manager.vault.Resolve(ctx, typ, ref); err != nil {
+			plaintext, _, err := manager.vault.Resolve(ctx, typ, ref)
+			if err != nil {
 				return fmt.Errorf("resolve realm route credential id=%d: %w", route.ID, err)
+			}
+			var active domain.CredentialSecret
+			if err := db.WithContext(ctx).Where("type = ? AND ref = ? AND status = ?", typ, ref, secretvault.StatusActive).First(&active).Error; err != nil {
+				return fmt.Errorf("load realm route credential metadata id=%d: %w", route.ID, err)
+			}
+			if active.Algorithm != secretvault.AlgorithmSM4GCM {
+				if _, _, err := manager.vault.Store(ctx, typ, ref, plaintext, "system:legacy-secret-upgrade", ""); err != nil {
+					return fmt.Errorf("upgrade realm route credential id=%d: %w", route.ID, err)
+				}
 			}
 			continue
 		}
