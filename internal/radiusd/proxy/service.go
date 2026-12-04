@@ -133,16 +133,23 @@ func (s *Service) refresh() {
 	}
 
 	// Resolve mapped operator credentials before publishing route cache entries.
+	resolvedRoutes := make([]*domain.RadiusRealmRoute, 0, len(routes))
 	for _, route := range routes {
-		if route.MappedPassword == "" || s.resolveSecret == nil { continue }
-		password, err := s.resolveSecret(context.Background(), route.MappedPassword, domain.SecretTypePPPoEPassword)
-		if err != nil {
-			zap.L().Warn("proxy: resolve PPPoE account password failed", zap.Int64("route_id", route.ID), zap.Error(err))
-			route.MappedPassword = ""
-			continue
+		if route.MappedPassword != "" {
+			if s.resolveSecret == nil {
+				zap.L().Warn("proxy: managed PPPoE credential resolver is unavailable", zap.Int64("route_id", route.ID))
+				continue
+			}
+			password, err := s.resolveSecret(context.Background(), route.MappedPassword, domain.SecretTypePPPoEPassword)
+			if err != nil {
+				zap.L().Warn("proxy: resolve PPPoE account password failed", zap.Int64("route_id", route.ID), zap.Error(err))
+				continue
+			}
+			route.MappedPassword = password
 		}
-		route.MappedPassword = password
+		resolvedRoutes = append(resolvedRoutes, route)
 	}
+	routes = resolvedRoutes
 
 	next := make(map[int64]*domain.RadiusUpstream, len(ups))
 	for _, u := range ups {
