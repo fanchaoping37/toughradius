@@ -55,7 +55,8 @@ type RadiusUpstream struct {
 	// DisconnectMode selects the upstream session-termination protocol.
 	// Empty is treated as "coa" for backward compatibility.
 	DisconnectMode string `gorm:"size:10" json:"disconnect_mode" form:"disconnect_mode"`
-	Secret         string `json:"secret" form:"secret"`
+	Secret         string `json:"-" form:"-"` // SecretVault reference; never exposed by the API
+	SecretConfigured bool `gorm:"-" json:"secret_configured"`
 	// Role selects the forwarding behavior: "proxy" (await upstream response
 	// and relay it back to the NAS) or "replicate" (send a copy and ignore the
 	// response). See UpstreamRoleProxy / UpstreamRoleReplicate.
