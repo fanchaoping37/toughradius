@@ -77,8 +77,8 @@ type RadiusService struct {
 	// analytics section is disabled; writes are a no-op in that case.
 	Archive *analytics.Archive
 
-	// Secrets resolves managed secret://TYPE/ref values and rejects plaintext
-	// when TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true.
+	// Secrets resolves typed SecretVault references. Runtime protocol paths
+	// reject plaintext unconditionally; legacy rows must be migrated at startup.
 	Secrets *secretvault.Provider
 
 	// New Repository Layer (v9 refactoring)
