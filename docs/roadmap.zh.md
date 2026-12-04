@@ -374,9 +374,9 @@
 
 - [x] M18.1 新增 `internal/credential`：统一生成 bcrypt verifier 与 `RADIUS_USER_PASSWORD` AES-256-GCM vault 凭据，按用户 ID + 密码版本生成不可变引用。
 - [x] M18.2 扩展 `radius_user` 的 `password_hash/password_secret_ref`；旧 `password` 列保留为迁移源，迁移后清空且不再通过 JSON 暴露。
-- [x] M18.3 RADIUS PAP 直接校验 bcrypt，不解密原口令；CHAP / MS-CHAP 仅在协议计算需要时通过 vault 解析明文；CHAP 响应使用常量时间比较。
+- [x] M18.3 RADIUS PAP 直接校验 bcrypt，不解密原口令；CHAP / MS-CHAP 仅在协议计算需要时通过 vault 解析明文；CHAP 响应使用常量时间比较；订户密码密文指纹使用主密钥 HMAC。
 - [x] M18.4 管理端用户创建/改密、批量导入、Portal 自助改密、demo-seed 统一走凭据管理器。
-- [x] M18.5 启动时在服务监听前迁移旧明文；缺少主密钥、hash/ref 元数据不完整或迁移失败时启动失败关闭。
+- [x] M18.5 启动时在服务监听前迁移旧明文；缺少主密钥、hash/ref 元数据不完整或迁移失败时启动失败关闭；认证运行时不再回退读取明文列。
 - [ ] M18.6 将 `radius_realm_route.mapped_password` 纳入独立托管凭据，代理 PAP 仅通过受控 resolver 获取明文；迁移现有配置并隐藏管理 API 回显。
 - [ ] M18.7 将 LDAP `SearchBindPassword` 纳入 SecretVault，配置读取时按类型解析，配置 API / 日志不得回显明文。
 - [ ] M18.8 按用户要求继续暂缓 EAP；未来恢复 EAP 时，统一改造 `eap.PasswordProvider`，确保 EAP-MD5 / MS-CHAPv2 / TTLS-PAP 不绕过凭据服务。
