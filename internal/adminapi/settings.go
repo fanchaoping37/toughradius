@@ -341,10 +341,13 @@ func protectSystemSettingValue(c echo.Context, typ, name, value string) (string,
 	if typ != "ldap" || name != "SearchBindPassword" || value == "" {
 		return value, nil
 	}
-	if secretType, _, ok := secretvault.ParseReference(value); ok {
+	if secretType, ref, ok := secretvault.ParseReference(value); ok {
 		if secretType != domain.SecretTypeLDAPBindPassword {
 			return "", secretvault.ErrInvalidType
 		}
+		vault, err := secretvault.New(GetDB(c))
+		if err != nil { return "", err }
+		if _, _, err := vault.Resolve(c.Request().Context(), secretType, ref); err != nil { return "", err }
 		return value, nil
 	}
 	return storeManagedSecret(c, domain.SecretTypeLDAPBindPassword, "ldap-search-bind", value)
