@@ -135,8 +135,18 @@ func migrateField(ctx context.Context, db *gorm.DB, vault *Provider, secretType,
 		if actualType != secretType {
 			return fmt.Errorf("secret reference type mismatch: expected %s, got %s", secretType, actualType)
 		}
-		if _, _, err := vault.Resolve(ctx, actualType, actualRef); err != nil {
+		plaintext, _, err := vault.Resolve(ctx, actualType, actualRef)
+		if err != nil {
 			return fmt.Errorf("referenced secret is unavailable: %w", err)
+		}
+		var active domain.CredentialSecret
+		if err := db.WithContext(ctx).Where("type = ? AND ref = ? AND status = ?", actualType, actualRef, StatusActive).First(&active).Error; err != nil {
+			return fmt.Errorf("load referenced secret metadata: %w", err)
+		}
+		if active.Algorithm != AlgorithmSM4GCM {
+			if _, _, err := vault.Store(ctx, actualType, actualRef, plaintext, "system:legacy-secret-upgrade", ""); err != nil {
+				return fmt.Errorf("upgrade legacy secret encryption: %w", err)
+			}
 		}
 		return nil
 	}
