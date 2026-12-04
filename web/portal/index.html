@@ -425,10 +425,14 @@
         '账号：<b>' + esc(data.username || '') + '</b><br>' +
         '账号绑定 MAC：<b>' + esc(data.mac_addr || '未绑定') + '</b><br>' +
         '当前会话 MAC：<b>' + esc(data.current_session_mac || '会话未携带 MAC') + '</b><br>' +
+        'NAS Accounting MAC：<b>' + esc(data.nas_session_mac || '尚未确认') + '</b><br>' +
+        'NAS 会话核验：<b>' + (data.session_mac_verified ? '已确认' : '未确认') + '</b><br>' +
         '绑定状态：<b>' + (bound ? '已绑定' : '未绑定') + '</b>';
       $('deviceUnbindBtn').disabled = !data.can_unbind;
       if (bound && !data.can_unbind) {
-        setMsg('deviceMsg', '当前会话 MAC 与账号绑定 MAC 不一致，出于安全考虑不能解绑。', 'err');
+        setMsg('deviceMsg', data.session_mac_verified
+          ? '当前会话 MAC 与账号绑定 MAC 不一致，出于安全考虑不能解绑。'
+          : '尚未从 NAS 的 RADIUS Accounting 在线记录确认当前设备 MAC，暂不能解绑。', 'err');
       } else {
         setMsg('deviceMsg', '', '');
       }
