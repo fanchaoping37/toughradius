@@ -12,6 +12,7 @@ import (
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"github.com/emmansun/gmsm/sm3"
 	"github.com/emmansun/gmsm/sm4"
 	"encoding/base64"
@@ -158,6 +159,16 @@ func (p *Provider) fingerprint(secretType string, keyVersion int, plaintext stri
 	_, _ = mac.Write([]byte(domain + "value:"))
 	_, _ = mac.Write([]byte(plaintext))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func legacyFingerprint(secretType string, key []byte, plaintext string) string {
+	if secretType == domain.SecretTypeRadiusUserPassword {
+		mac := hmac.New(sha256.New, key)
+		_, _ = mac.Write([]byte(plaintext))
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+	sum := sha256.Sum256([]byte(plaintext))
+	return hex.EncodeToString(sum[:])
 }
 
 func (p *Provider) encrypt(secretType, ref string, version int, plaintext string) (nonce, ciphertext []byte, keyVersion int, err error) {
@@ -307,8 +318,15 @@ func (p *Provider) Resolve(ctx context.Context, secretType, ref string) (string,
 			zap.Int("version", row.Version))
 		return "", 0, ErrIntegrityFailed
 	}
-	if p.fingerprint(secretType, row.KeyVersion, string(plaintext)) != row.Fingerprint {
-		return "", 0, ErrIntegrityFailed
+	fingerprint := p.fingerprint(secretType, row.KeyVersion, string(plaintext))
+	if !hmac.Equal([]byte(fingerprint), []byte(row.Fingerprint)) {
+		// Existing AES-GCM rows used SHA-256 (or HMAC-SHA256 for subscriber
+		// passwords). Accept that legacy digest only while decrypting legacy
+		// ciphertext; the next write rotates it to SM4-GCM + HMAC-SM3.
+		if row.Algorithm != AlgorithmAES256GCM ||
+			!hmac.Equal([]byte(legacyFingerprint(secretType, key, string(plaintext))), []byte(row.Fingerprint)) {
+			return "", 0, ErrIntegrityFailed
+		}
 	}
 	return string(plaintext), row.Version, nil
 }
