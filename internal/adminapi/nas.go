@@ -7,6 +7,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
 
@@ -121,6 +122,10 @@ func ListNAS(c echo.Context) error {
 
 	offset := (page - 1) * perPage
 	query.Order(sortField + " " + order).Limit(perPage).Offset(offset).Find(&devices)
+	for i := range devices {
+		devices[i].SecretConfigured = devices[i].Secret != ""
+		devices[i].Secret = ""
+	}
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"data":  devices,
@@ -149,6 +154,8 @@ func GetNAS(c echo.Context) error {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "NAS device not found", nil)
 	}
 
+	device.SecretConfigured = device.Secret != ""
+	device.Secret = ""
 	return ok(c, device)
 }
 
@@ -197,7 +204,6 @@ func CreateNAS(c echo.Context) error {
 		Identifier: payload.Identifier,
 		Hostname:   payload.Hostname,
 		Ipaddr:     payload.Ipaddr,
-		Secret:     payload.Secret,
 		CoaPort:    coaPort,
 		Model:      payload.Model,
 		VendorCode: payload.VendorCode,
@@ -209,7 +215,18 @@ func CreateNAS(c echo.Context) error {
 	if err := GetDB(c).Create(&device).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "CREATE_FAILED", "Failed to create NAS device", err.Error())
 	}
-
+	secretRef, err := storeManagedSecret(c, domain.SecretTypeNASRADIUS, "nas-"+strconv.FormatInt(device.ID, 10), payload.Secret)
+	if err != nil {
+		_ = GetDB(c).Delete(&device).Error
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store NAS RADIUS secret", nil)
+	}
+	device.Secret = secretRef
+	if err := GetDB(c).Model(&domain.NetNas{}).Where("id = ?", device.ID).Update("secret", secretRef).Error; err != nil {
+		_ = GetDB(c).Delete(&device).Error
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to attach NAS RADIUS secret", nil)
+	}
+	device.SecretConfigured = true
+	device.Secret = ""
 	return ok(c, device)
 }
 
@@ -269,7 +286,11 @@ func UpdateNAS(c echo.Context) error {
 		device.Hostname = payload.Hostname
 	}
 	if payload.Secret != "" {
-		device.Secret = payload.Secret
+		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeNASRADIUS, "nas-"+strconv.FormatInt(device.ID, 10), payload.Secret)
+		if storeErr != nil {
+			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to rotate NAS RADIUS secret", nil)
+		}
+		device.Secret = secretRef
 	}
 	if payload.CoaPort != nil {
 		device.CoaPort = *payload.CoaPort
@@ -297,6 +318,8 @@ func UpdateNAS(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "Failed to update NAS device", err.Error())
 	}
 
+	device.SecretConfigured = device.Secret != ""
+	device.Secret = ""
 	return ok(c, device)
 }
 
