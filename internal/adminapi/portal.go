@@ -10,10 +10,10 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
-	"github.com/talkincode/toughradius/v9/pkg/common"
-	"gorm.io/gorm"
 	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
+	"github.com/talkincode/toughradius/v9/pkg/common"
+	"gorm.io/gorm"
 )
 
 // Portal subsystem management API and the HTTP bridge for external login
