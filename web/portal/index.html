@@ -146,6 +146,7 @@
       <button type="button" data-tab="usage">账单与用量</button>
       <button type="button" data-tab="plans">套餐与充值</button>
       <button type="button" data-tab="password">修改密码</button>
+      <button type="button" data-tab="device">设备管理</button>
     </div>
 
     <div class="panel" id="panel-status">
@@ -173,6 +174,15 @@
         <div style="flex:0 0 auto"><button id="cardBtn" type="button">充值</button></div>
       </div>
       <div class="msg" id="planMsg"></div>
+    </div>
+
+    <div class="panel" id="panel-device" hidden>
+      <div class="section-title">当前登录设备</div>
+      <div id="deviceInfo" class="netinfo">正在读取设备绑定信息…</div>
+      <button class="ghost" id="deviceRefreshBtn" type="button">刷新设备信息</button>
+      <button id="deviceUnbindBtn" type="button" disabled>解绑当前设备 MAC</button>
+      <div class="msg" id="deviceMsg"></div>
+      <p class="empty">解绑只会清除当前账号的 MAC 绑定，不会代替 NAS 下线，也不会结束 RADIUS 在线会话。</p>
     </div>
 
     <div class="panel" id="panel-password" hidden>
@@ -406,17 +416,53 @@
     }).catch(function (err) { setMsg('planMsg', err.message, 'err'); });
   }
 
+  function loadDevice() {
+    $('deviceUnbindBtn').disabled = true;
+    $('deviceInfo').textContent = '正在读取设备绑定信息…';
+    return request('/device').then(function (data) {
+      var bound = data.bound && data.mac_addr;
+      $('deviceInfo').innerHTML =
+        '账号：<b>' + esc(data.username || '') + '</b><br>' +
+        '账号绑定 MAC：<b>' + esc(data.mac_addr || '未绑定') + '</b><br>' +
+        '当前会话 MAC：<b>' + esc(data.current_session_mac || '会话未携带 MAC') + '</b><br>' +
+        '绑定状态：<b>' + (bound ? '已绑定' : '未绑定') + '</b>';
+      $('deviceUnbindBtn').disabled = !data.can_unbind;
+      if (bound && !data.can_unbind) {
+        setMsg('deviceMsg', '当前会话 MAC 与账号绑定 MAC 不一致，出于安全考虑不能解绑。', 'err');
+      } else {
+        setMsg('deviceMsg', '', '');
+      }
+    }).catch(function (err) {
+      $('deviceInfo').textContent = '设备信息读取失败';
+      setMsg('deviceMsg', err.message, 'err');
+    });
+  }
+
+  function unbindCurrentDevice() {
+    if (!window.confirm('确定解绑当前设备 MAC 吗？解绑后 Type 48 查询和 RADIUS MAC 绑定策略将不再匹配该 MAC。')) return;
+    $('deviceUnbindBtn').disabled = true;
+    setMsg('deviceMsg', '正在校验并解绑当前设备…', '');
+    request('/device/unbind', { method: 'POST', body: {} }).then(function () {
+      setMsg('deviceMsg', '当前设备 MAC 已解绑。', 'ok');
+      return loadDevice();
+    }).catch(function (err) {
+      setMsg('deviceMsg', err.message, 'err');
+      loadDevice();
+    });
+  }
+
   function loadTab(tab) {
     currentTab = tab;
     Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
     });
-    ['status', 'usage', 'plans', 'password'].forEach(function (name) {
+    ['status', 'usage', 'plans', 'password', 'device'].forEach(function (name) {
       $('panel-' + name).hidden = name !== tab;
     });
     if (tab === 'status') loadStatus();
     if (tab === 'usage') loadUsage();
     if (tab === 'plans') loadPlans();
+    if (tab === 'device') loadDevice();
   }
 
   $('loginForm').addEventListener('submit', function (event) {
@@ -459,6 +505,8 @@
   });
 
   $('refreshBtn').addEventListener('click', function () { loadTab(currentTab); });
+  $('deviceRefreshBtn').addEventListener('click', loadDevice);
+  $('deviceUnbindBtn').addEventListener('click', unbindCurrentDevice);
   Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (btn) {
     btn.addEventListener('click', function () { loadTab(btn.getAttribute('data-tab')); });
   });
