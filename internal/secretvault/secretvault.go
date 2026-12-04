@@ -9,6 +9,7 @@ package secretvault
 import (
 	"context"
 	"crypto/aes"
+	"crypto/hmac"
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
@@ -148,9 +149,12 @@ func aadFor(secretType, ref string, version int) []byte {
 	return []byte(fmt.Sprintf("toughradius/v1/%s/%s/%d", secretType, ref, version))
 }
 
-func fingerprint(plaintext string) string {
-	sum := sha256.Sum256([]byte(plaintext))
-	return hex.EncodeToString(sum[:])
+func fingerprint(plaintext string, masterKey []byte) string {
+	derived := sm3.Sum(append([]byte("ToughRADIUS/secret-fingerprint/key/v1:"), masterKey...))
+	mac := hmac.New(sm3.New, derived[:])
+	_, _ = mac.Write([]byte("ToughRADIUS/secret-fingerprint/value/v1:"))
+	_, _ = mac.Write([]byte(plaintext))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // fingerprint uses a keyed digest for subscriber passwords so the audit
