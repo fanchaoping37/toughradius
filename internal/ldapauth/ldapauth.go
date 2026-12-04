@@ -155,8 +155,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%w: BindDNTemplate is empty", ErrNotConfigured)
 		}
 	case BindModeSearch:
-		if c.BaseDN == "" || c.UserFilter == "" {
-			return fmt.Errorf("%w: BaseDN and UserFilter are required for search mode", ErrNotConfigured)
+		if c.BaseDN == "" || c.UserFilter == "" || c.SearchBindDN == "" || c.SearchBindPassword == "" {
+			return fmt.Errorf("%w: BaseDN, UserFilter, SearchBindDN and SearchBindPassword are required for search mode", ErrNotConfigured)
 		}
 	default:
 		return fmt.Errorf("%w: unknown bind mode %q", ErrNotConfigured, c.BindMode)
