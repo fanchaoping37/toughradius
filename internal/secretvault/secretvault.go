@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"github.com/emmansun/gmsm/sm3"
@@ -151,6 +152,20 @@ func fingerprint(plaintext string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// fingerprint uses a keyed digest for subscriber passwords so the audit
+// fingerprint cannot become a fast offline password-guessing oracle after a
+// database-only disclosure. Existing non-password secret fingerprints retain
+// their historical SHA-256 representation.
+func (p *Provider) fingerprint(secretType string, keyVersion int, plaintext string) string {
+	if secretType != domain.SecretTypeRadiusUserPassword {
+		return fingerprint(plaintext)
+	}
+	key := p.keys[keyVersion]
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(plaintext))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (p *Provider) encrypt(secretType, ref string, version int, plaintext string) (nonce, ciphertext []byte, keyVersion int, err error) {
 	keyVersion, key, err := p.currentKeyVersion()
 	if err != nil {
@@ -214,7 +229,7 @@ func (p *Provider) Store(ctx context.Context, secretType, ref, plaintext, actor,
 		if err != nil {
 			return err
 		}
-		print := fingerprint(plaintext)
+		print := p.fingerprint(secretType, keyVersion, plaintext)
 		result = domain.CredentialSecret{
 			Type:        secretType,
 			Ref:         ref,
@@ -298,7 +313,7 @@ func (p *Provider) Resolve(ctx context.Context, secretType, ref string) (string,
 			zap.Int("version", row.Version))
 		return "", 0, ErrIntegrityFailed
 	}
-	if fingerprint(string(plaintext)) != row.Fingerprint {
+	if p.fingerprint(secretType, row.KeyVersion, string(plaintext)) != row.Fingerprint {
 		return "", 0, ErrIntegrityFailed
 	}
 	return string(plaintext), row.Version, nil
