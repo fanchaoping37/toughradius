@@ -800,9 +800,8 @@ func PortalWebCard(c echo.Context) error {
 	return ok(c, map[string]interface{}{"message": "充值成功"})
 }
 
-// PortalWebPassword changes the subscriber's RADIUS credential after
-// verifying the current password. PAP stores only a bcrypt verifier; CHAP
-// compatibility is maintained through an AES-GCM vault copy.
+// PortalWebPassword changes the subscriber credential after verifying the current password.
+// The new value is stored as an SM4-GCM managed secret for PAP/CHAP compatibility.
 func PortalWebPassword(c echo.Context) error {
 	if !portalWebAllow(c, "password") {
 		return portalWebRateLimited(c)
@@ -829,7 +828,7 @@ func PortalWebPassword(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码服务暂不可用", nil)
 	}
-	if !manager.VerifyPassword(&user, payload.CurrentPassword) {
+	if !manager.VerifyPassword(c.Request().Context(), &user, payload.CurrentPassword) {
 		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=current_password_mismatch")
 		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
 	}
@@ -843,8 +842,8 @@ func PortalWebPassword(c echo.Context) error {
 	}
 	now := time.Now().UTC()
 	res := GetDB(c).Model(&domain.RadiusUser{}).
-		Where("id = ? AND password_hash = ? AND password_secret_ref = ?", user.ID, user.PasswordHash, user.PasswordSecretRef).
-		Updates(map[string]interface{}{"password_hash": record.Hash, "password_secret_ref": record.SecretRef, "password": "", "updated_at": now})
+		Where("id = ? AND password = ? AND password_secret_ref = ?", user.ID, user.Password, user.PasswordSecretRef).
+		Updates(map[string]interface{}{"password_hash": "", "password_secret_ref": record.SecretRef, "password": "", "updated_at": now})
 	if res.Error != nil {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
 	}
