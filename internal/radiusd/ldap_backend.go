@@ -11,6 +11,7 @@ import (
 	radiuserrors "github.com/talkincode/toughradius/v9/internal/radiusd/errors"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/plugins/auth"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/plugins/eap"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"layeh.com/radius/rfc2865"
 )
 
@@ -39,6 +40,7 @@ import (
 // connection reuse and richer observability are deferred to M14.3.
 type ldapCredentialBackend struct {
 	settings ldapauth.Settings
+	resolveSecret func(context.Context, string, string) (string, error)
 }
 
 // Compile-time guarantees that the backend can stand in for the default EAP
@@ -83,7 +85,16 @@ func (b *ldapCredentialBackend) Active() bool {
 // user not in the directory, empty credential), and an AuthError tagged
 // radus_reject_ldap_error for a backend that is unreachable or misconfigured.
 func (b *ldapCredentialBackend) VerifyCleartext(ctx context.Context, username, password string) error {
-	return mapLDAPVerifyError(ldapauth.New(b.config()).Verify(ctx, username, password))
+	cfg := b.config()
+	if cfg.BindMode == ldapauth.BindModeSearch && cfg.SearchBindPassword != "" && b.resolveSecret != nil {
+		resolved, err := b.resolveSecret(ctx, cfg.SearchBindPassword, domain.SecretTypeLDAPBindPassword)
+		if err != nil {
+			return mapLDAPVerifyError(err)
+		}
+		cfg.SearchBindPassword = resolved
+	}
+	// The decrypted service credential exists only in this LDAP Bind operation.
+	return mapLDAPVerifyError(ldapauth.New(cfg).Verify(ctx, username, password))
 }
 
 // mapLDAPVerifyError translates an internal/ldapauth result into a pipeline
