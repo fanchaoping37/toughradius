@@ -17,6 +17,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/billing"
 	"github.com/talkincode/toughradius/v9/internal/cache"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/credential"
 	"github.com/talkincode/toughradius/v9/pkg/metrics"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -181,7 +182,7 @@ func (a *Application) Init(cfg *config.AppConfig) {
 
 	// Ensure database schema is migrated before loading configs
 	if err := a.MigrateDB(false); err != nil {
-		zap.S().Errorf("database migration failed: %v", err)
+		zap.L().Fatal("database migration failed", zap.Error(err))
 	}
 
 	// Create or rotate the bootstrap super-admin before the admin API listens
