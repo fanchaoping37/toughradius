@@ -33,6 +33,17 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 		}
 	}
 
+	var portalRows []domain.PortalNas
+	if err := db.WithContext(ctx).Where("secret <> ''").Find(&portalRows).Error; err != nil {
+		return fmt.Errorf("load legacy Portal NAS credentials: %w", err)
+	}
+	for _, row := range portalRows {
+		if err := migrateField(ctx, db, vault, domain.SecretTypePortalNAS, fmt.Sprintf("portal-nas-%d", row.ID), row.Secret,
+			func(ref string) error { return db.WithContext(ctx).Model(&domain.PortalNas{}).Where("id = ?", row.ID).Update("secret", ref).Error }); err != nil {
+			return fmt.Errorf("migrate legacy Portal NAS credential %d: %w", row.ID, err)
+		}
+	}
+
 	var upstreamRows []domain.RadiusUpstream
 	if err := db.WithContext(ctx).Where("secret <> ''").Find(&upstreamRows).Error; err != nil {
 		return fmt.Errorf("load upstream credentials: %w", err)
