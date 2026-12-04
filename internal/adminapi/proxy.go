@@ -190,7 +190,7 @@ func CreateUpstream(c echo.Context) error {
 	if err := GetDB(c).Create(&item).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "CREATE_FAILED", "Failed to create upstream", err.Error())
 	}
-	secretRef, err := storeManagedSecret(c, domain.SecretTypeUpstreamRADIUS, "upstream-"+strconv.FormatInt(item.ID, 10), payload.Secret)
+	secretRef, err := storeManagedSecret(c, domain.SecretTypeUpstreamRADIUS, "upstream-"+strconv.FormatInt(item.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), payload.Secret)
 	if err != nil {
 		_ = GetDB(c).Delete(&item).Error
 		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store upstream RADIUS secret", nil)
