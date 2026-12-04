@@ -33,10 +33,21 @@ func New(db *gorm.DB) (*Manager, error) {
 // SetPassword stores subscriber credentials as SM4-GCM ciphertext. RADIUS
 // PAP/CHAP/MS-CHAP validators resolve this value only inside the auth pipeline.
 func (m *Manager) SetPassword(ctx context.Context, userID int64, password, actor, sourceIP string) (PasswordRecord, error) {
+	return m.SetPasswordWithRef(ctx, userID, "", password, actor, sourceIP)
+}
+
+// SetPasswordWithRef rotates an existing subscriber credential in place when
+// a current reference is supplied; SecretVault retires its previous version.
+func (m *Manager) SetPasswordWithRef(ctx context.Context, userID int64, currentRef, password, actor, sourceIP string) (PasswordRecord, error) {
 	if m == nil || m.db == nil || m.vault == nil || userID <= 0 || password == "" {
 		return PasswordRecord{}, ErrCredentialUnavailable
 	}
-	ref := "radius-user-" + strconv.FormatInt(userID, 10) + "-" + strconv.FormatInt(common.UUIDint64(), 10)
+	ref := currentRef
+	if ref == "" {
+		ref = "radius-user-" + strconv.FormatInt(userID, 10) + "-" + strconv.FormatInt(common.UUIDint64(), 10)
+	} else if _, err := secretvault.Reference(domain.SecretTypeRadiusUserPassword, ref); err != nil {
+		return PasswordRecord{}, err
+	}
 	if _, _, err := m.vault.Store(ctx, domain.SecretTypeRadiusUserPassword, ref, password, actor, sourceIP); err != nil {
 		return PasswordRecord{}, err
 	}
