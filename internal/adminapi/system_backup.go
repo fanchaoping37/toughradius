@@ -407,18 +407,16 @@ func restoreSystem(c echo.Context) error {
 		return fail(c, http.StatusBadRequest, "INVALID_BACKUP", "Backup failed validation", err.Error())
 	}
 
-	// Restoring the operators table can rewrite admin password hashes and
-	// privilege levels, so it is a potential privilege-escalation vector.
-	// Restrict it to super operators even though admins may restore other tables.
-	if len(backup.Operators) > 0 || len(backup.Secrets) > 0 || len(backup.SecretRefs) > 0 {
-		current, err := resolveOperatorFromContext(c)
-		if err != nil {
-			return fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required", nil)
-		}
-		if !strings.EqualFold(current.Level, LevelSuper) {
-			return fail(c, http.StatusForbidden, "PERMISSION_DENIED",
-				"Only super operators may restore credential and operator records", nil)
-		}
+	// A full restore can replace NAS/upstream routing, managed credentials,
+	// certificate material, and administrator privileges. Match backup export:
+	// only a super operator may execute this recovery operation.
+	current, err := resolveOperatorFromContext(c)
+	if err != nil {
+		return fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required", nil)
+	}
+	if !strings.EqualFold(current.Level, LevelSuper) {
+		return fail(c, http.StatusForbidden, "PERMISSION_DENIED",
+			"Only super operators may restore a system backup", nil)
 	}
 
 	// Decode and authenticate every encrypted record before touching live tables.
