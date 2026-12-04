@@ -443,11 +443,13 @@
     $('deviceUnbindBtn').disabled = true;
     setMsg('deviceMsg', '正在校验并解绑当前设备…', '');
     request('/device/unbind', { method: 'POST', body: {} }).then(function () {
-      setMsg('deviceMsg', '当前设备 MAC 已解绑。', 'ok');
-      return loadDevice();
+      return loadDevice().then(function () {
+        setMsg('deviceMsg', '当前设备 MAC 已解绑。', 'ok');
+      });
     }).catch(function (err) {
-      setMsg('deviceMsg', err.message, 'err');
-      loadDevice();
+      loadDevice().then(function () {
+        setMsg('deviceMsg', err.message, 'err');
+      });
     });
   }
 
