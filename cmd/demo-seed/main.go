@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"time"
@@ -9,6 +11,8 @@ import (
 	"github.com/talkincode/toughradius/v9/config"
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/credential"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -239,7 +243,17 @@ func (s *demoSeeder) seedUsers(tx *gorm.DB) error {
 		if profile == nil || node == nil {
 			return fmt.Errorf("missing profile or node for user %s", spec.Username)
 		}
+		var existing domain.RadiusUser
+		findErr := tx.Where("username = ?", spec.Username).First(&existing).Error
+		if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
+			return findErr
+		}
+		userID := existing.ID
+		if userID == 0 {
+			userID = common.UUIDint64()
+		}
 		record := domain.RadiusUser{
+			ID:         userID,
 			NodeId:     node.ID,
 			ProfileId:  profile.ID,
 			Username:   spec.Username,
@@ -257,6 +271,17 @@ func (s *demoSeeder) seedUsers(tx *gorm.DB) error {
 			ExpireTime: s.now.AddDate(0, 0, spec.ExpireDays),
 			Remark:     demoMarker,
 		}
+		manager, err := credential.New(tx)
+		if err != nil {
+			return err
+		}
+		secured, err := manager.SetPassword(context.Background(), record.ID, "123456", "demo-seed", "")
+		if err != nil {
+			return err
+		}
+		record.PasswordHash = secured.Hash
+		record.PasswordSecretRef = secured.SecretRef
+		record.Password = ""
 		if err := tx.Where("username = ?", spec.Username).
 			Assign(record).
 			FirstOrCreate(&record).Error; err != nil {
