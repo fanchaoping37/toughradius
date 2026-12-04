@@ -1,9 +1,9 @@
 package validators
 
 import (
-	"bytes"
 	"context"
 	"crypto/md5"
+	"crypto/subtle"
 	"fmt"
 
 	"github.com/talkincode/toughradius/v9/internal/radiusd/errors"
@@ -42,7 +42,7 @@ func (v *CHAPValidator) Validate(ctx context.Context, authCtx *auth.AuthContext,
 	w.Write(chapChallenge)
 	md5r := w.Sum(nil)
 
-	if !bytes.Equal(md5r, chapPassword[1:17]) {
+	if subtle.ConstantTimeCompare(md5r, chapPassword[1:17]) != 1 {
 		return errors.NewPasswordMismatchError()
 	}
 
