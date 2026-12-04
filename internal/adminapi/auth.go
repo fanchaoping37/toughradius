@@ -83,6 +83,19 @@ func loginHandler(c echo.Context) error {
 		return fail(c, http.StatusUnauthorized, "INSECURE_DEFAULT_PASSWORD",
 			"The historical default password is disabled; set a unique password with cmd/reset-password or TOUGHRADIUS_ADMIN_PASSWORD", nil)
 	}
+	// Legacy bcrypt hashes cannot be transformed offline. Upgrade them only
+	// after the administrator proves the password at login.
+	if common.IsBcryptHash(operator.Password) {
+		upgraded, hashErr := common.HashPassword(req.Password)
+		if hashErr != nil {
+			return fail(c, http.StatusInternalServerError, "PASSWORD_UPGRADE_FAILED", "Unable to upgrade administrator password storage", nil)
+		}
+		if err := GetDB(c).Model(&domain.SysOpr{}).Where("id = ? AND password = ?", operator.ID, operator.Password).
+			Update("password", upgraded).Error; err != nil {
+			return fail(c, http.StatusInternalServerError, "PASSWORD_UPGRADE_FAILED", "Unable to upgrade administrator password storage", nil)
+		}
+		operator.Password = upgraded
+	}
 	if strings.EqualFold(operator.Status, common.DISABLED) {
 		return fail(c, http.StatusForbidden, "ACCOUNT_DISABLED", "Account has been disabled", nil)
 	}
