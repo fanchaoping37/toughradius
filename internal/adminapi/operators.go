@@ -280,7 +280,7 @@ func createOperator(c echo.Context) error {
 		return fail(c, http.StatusConflict, "USERNAME_EXISTS", "Username already exists", nil)
 	}
 
-	// PasswordEncrypt (using bcrypt + pepper)
+	// Store the administrator password as PBKDF2-HMAC-SM3 with a per-password salt.
 	hashedPassword, hashErr := common.HashPassword(payload.Password)
 	if hashErr != nil {
 		return fail(c, http.StatusInternalServerError, "HASH_PASSWORD_ERROR", "Failed to hash password", hashErr.Error())
