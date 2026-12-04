@@ -80,7 +80,7 @@ func (s *AuthService) sendProxiedAccept(ctx *AuthPipelineContext, upstreamPacket
 		}
 		resp.Add(attr.Type, attr.Attribute)
 	}
-	s.addResponseMessageAuthenticator(resp, ctx.NAS.Secret)
+	s.addResponseMessageAuthenticator(resp, string(ctx.Request.Secret))
 	s.SendAccept(ctx.Writer, ctx.Request, resp)
 
 	app.IncRadiusMetric(app.MetricsRadiusAccept)
@@ -115,7 +115,7 @@ func (s *AuthService) sendProxiedReject(ctx *AuthPipelineContext, upstream *radi
 		_ = rfc2865.ReplyMessage_SetString(resp, reason) //nolint:errcheck
 	}
 
-	s.addResponseMessageAuthenticator(resp, ctx.NAS.Secret)
+	s.addResponseMessageAuthenticator(resp, string(ctx.Request.Secret))
 	if err := ctx.Writer.Write(resp); err != nil {
 		zap.L().Error("radius proxy write reject error",
 			zap.String("namespace", "proxy"),
