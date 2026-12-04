@@ -65,6 +65,7 @@ var validTypes = map[string]bool{
 	domain.SecretTypeRadiusUserPassword: true,
 	domain.SecretTypePPPoEPassword: true,
 	domain.SecretTypeOpenAPI:          true,
+	domain.SecretTypeLDAPBindPassword: true,
 }
 
 // Provider stores and resolves managed secrets.
