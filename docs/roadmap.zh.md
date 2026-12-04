@@ -46,7 +46,8 @@
 | M14 | 认证后端扩展（LDAP / AD bind，PAP 族） | TR-F025 | P2 | 进行中 |
 | M15 | Portal V2 普通交互、通知与 MAC 绑定协议闭环 | TR-F006 / TR-F018 | P1 | 源码已修正，未测试 / 待设备验收 |
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
-| M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |\n| M18 | AAA 订户密码凭据安全迁移 | TR-F007 / TR-F022 | P1 | 本地 RADIUS 订户 PAP/CHAP/MS-CHAP 凭据已接线；未测试；EAP 按要求暂缓，Realm 映射密码与 LDAP bind 密码仍待迁移 |
+| M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
+| M18 | AAA 订户密码凭据安全迁移 | TR-F007 / TR-F022 | P1 | 本地 RADIUS 订户 PAP/CHAP/MS-CHAP 凭据已接线；未测试；EAP 按要求暂缓，Realm 映射密码与 LDAP bind 密码仍待迁移 |
 
 ---
 
