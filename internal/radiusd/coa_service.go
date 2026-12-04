@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"layeh.com/radius"
@@ -258,6 +259,11 @@ func (s *CoAService) Disconnect(ctx context.Context, target CoATarget, id Sessio
 	if target.Addr == "" {
 		return nil, ErrNoTarget
 	}
+	resolvedTarget, err := s.resolveTargetSecret(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	target = resolvedTarget
 	packet := radius.New(radius.CodeDisconnectRequest, []byte(target.Secret))
 	if s.fixedIdentifier != nil {
 		packet.Identifier = *s.fixedIdentifier
@@ -279,6 +285,11 @@ func (s *CoAService) CoA(ctx context.Context, target CoATarget, id SessionIdenti
 	if target.Addr == "" {
 		return nil, ErrNoTarget
 	}
+	resolvedTarget, err := s.resolveTargetSecret(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	target = resolvedTarget
 	packet := radius.New(radius.CodeCoARequest, []byte(target.Secret))
 	if s.fixedIdentifier != nil {
 		packet.Identifier = *s.fixedIdentifier
@@ -298,6 +309,23 @@ func (s *CoAService) CoA(ctx context.Context, target CoATarget, id SessionIdenti
 		return nil, fmt.Errorf("coa: sign coa request: %w", err)
 	}
 	return s.send(ctx, CoAActionCoA, target, id, packet), nil
+}
+
+// resolveTargetSecret decrypts the NAS shared secret for one outbound CoA/DM
+// exchange. CoATarget and session lookups retain only the SecretVault reference.
+func (s *CoAService) resolveTargetSecret(ctx context.Context, target CoATarget) (CoATarget, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	secret, err := secretvault.ResolveConfigured(ctx, s.Secrets, target.Secret, domain.SecretTypeNASRADIUS)
+	if err != nil {
+		return CoATarget{}, fmt.Errorf("coa: resolve NAS RADIUS secret: %w", err)
+	}
+	if secret == "" {
+		return CoATarget{}, ErrSecretEmpty
+	}
+	target.Secret = secret
+	return target, nil
 }
 
 // DisconnectSession resolves the online session identified by acctSessionID,
