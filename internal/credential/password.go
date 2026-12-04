@@ -3,11 +3,10 @@ package credential
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
+		"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
@@ -37,8 +36,7 @@ func (m *Manager) SetPassword(ctx context.Context, userID int64, password, actor
 	if m == nil || m.db == nil || m.vault == nil || userID <= 0 || password == "" {
 		return PasswordRecord{}, ErrCredentialUnavailable
 	}
-	sum := sha256.Sum256([]byte(password))
-	ref := "radius-user-" + strconv.FormatInt(userID, 10) + "-" + hex.EncodeToString(sum[:8])
+	ref := "radius-user-" + strconv.FormatInt(userID, 10) + "-" + strconv.FormatInt(common.UUIDint64(), 10)
 	if _, _, err := m.vault.Store(ctx, domain.SecretTypeRadiusUserPassword, ref, password, actor, sourceIP); err != nil {
 		return PasswordRecord{}, err
 	}
@@ -81,10 +79,19 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 	for i := range users {
 		user := &users[i]
 		plaintext := user.Password
+		needsMigration := plaintext != ""
 		if plaintext == "" && user.PasswordSecretRef != "" {
-			plaintext, _, err = manager.vault.Resolve(ctx, domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
-			if err != nil { return fmt.Errorf("resolve existing subscriber credential id=%d: %w", user.ID, err) }
+			var secret domain.CredentialSecret
+			if err := db.WithContext(ctx).Where("type = ? AND ref = ? AND status = ?", domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef, secretvault.StatusActive).First(&secret).Error; err != nil {
+				return fmt.Errorf("load subscriber credential metadata id=%d: %w", user.ID, err)
+			}
+			needsMigration = secret.Algorithm != secretvault.AlgorithmSM4GCM || user.PasswordHash != ""
+			if needsMigration {
+				plaintext, _, err = manager.vault.Resolve(ctx, domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
+				if err != nil { return fmt.Errorf("resolve existing subscriber credential id=%d: %w", user.ID, err) }
+			}
 		}
+		if !needsMigration { continue }
 		if plaintext == "" {
 			return fmt.Errorf("subscriber credential id=%d has hash metadata but no recoverable credential; reset password before startup", user.ID)
 		}
@@ -101,9 +108,10 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 
 	for i := range routes {
 		route := &routes[i]
-		if typ, _, ok := secretvault.ParseReference(route.MappedPassword); ok {
-			if typ != domain.SecretTypePPPoEPassword {
-				return fmt.Errorf("realm route id=%d references an unexpected secret type", route.ID)
+		if strings.HasPrefix(route.MappedPassword, secretvault.ReferencePrefix) {
+			typ, _, ok := secretvault.ParseReference(route.MappedPassword)
+			if !ok || typ != domain.SecretTypePPPoEPassword {
+				return fmt.Errorf("realm route id=%d has an invalid or unexpected managed secret reference", route.ID)
 			}
 			continue
 		}
