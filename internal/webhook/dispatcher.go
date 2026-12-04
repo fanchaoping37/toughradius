@@ -9,6 +9,7 @@ package webhook
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -48,13 +50,19 @@ type Dispatcher struct {
 	db     *gorm.DB
 	client *http.Client
 	now    func() time.Time
+	vault  *secretvault.Provider
 }
 
 func New(db *gorm.DB, client *http.Client) *Dispatcher {
 	if client == nil {
 		client = &http.Client{Timeout: defaultTimeout}
 	}
-	return &Dispatcher{db: db, client: client, now: time.Now}
+	vault, _ := secretvault.New(db)
+	return &Dispatcher{db: db, client: client, now: time.Now, vault: vault}
+}
+
+func (d *Dispatcher) resolveSecret(configured string) (string, error) {
+	return secretvault.ResolveConfigured(context.Background(), d.vault, configured, domain.SecretTypeWebhookHMAC)
 }
 
 func matches(events, event string) bool {
@@ -104,7 +112,12 @@ func (d *Dispatcher) Emit(event Event) error {
 			zap.L().Error("webhook delivery create failed", zap.Error(err))
 			continue
 		}
-		d.deliver(delivery, sub.URL, sub.Secret, body)
+		secret, err := d.resolveSecret(sub.Secret)
+		if err != nil {
+			d.fail(delivery, "webhook signing credential unavailable")
+			continue
+		}
+		d.deliver(delivery, sub.URL, secret, body)
 	}
 	return nil
 }
@@ -181,7 +194,12 @@ func (d *Dispatcher) RetryFailed(limit int) (int, error) {
 		if err != nil {
 			continue
 		}
-		d.deliver(row, sub.URL, sub.Secret, body)
+		secret, err := d.resolveSecret(sub.Secret)
+		if err != nil {
+			d.fail(row, "webhook signing credential unavailable")
+			continue
+		}
+		d.deliver(row, sub.URL, secret, body)
 		sent++
 	}
 	return sent, nil
