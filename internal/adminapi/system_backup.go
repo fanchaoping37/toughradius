@@ -344,6 +344,9 @@ type SystemRestoreResult struct {
 	Operators int `json:"operators"`
 	// Certs is the number of sys_cert records restored.
 	Certs int `json:"certs"`
+	OpenAPICredentials int `json:"openapi_credentials"`
+	WebhookSubscriptions int `json:"webhook_subscriptions"`
+	SecretAudits int `json:"credential_secret_audits"`
 	Upstreams int `json:"upstreams"`
 	RealmRoutes int `json:"realm_routes"`
 	PortalNas int `json:"portal_nas"`
@@ -371,6 +374,13 @@ func restoreSystem(c echo.Context) error {
 	var backup SystemBackup
 	if err := json.Unmarshal(bs, &backup); err != nil {
 		return fail(c, http.StatusBadRequest, "INVALID_BACKUP", "Invalid backup file format", err.Error())
+	}
+
+	// Version 9.0 did not serialize hidden NAS/user credential references or
+	// the SecretVault ciphertext set. Refuse restores that would silently create
+	// unusable accounts/devices; export a 9.1 backup after upgrading instead.
+	if backup.Version == "9.0" && (len(backup.Nas) > 0 || len(backup.Users) > 0) {
+		return fail(c, http.StatusConflict, "LEGACY_BACKUP_INCOMPLETE", "Version 9.0 backups do not contain managed NAS/user credentials; restore requires a 9.1 backup", nil)
 	}
 
 	// Normalize managed references from pre-9.1 config snapshots. Plaintext
@@ -503,9 +513,11 @@ func restoreSystem(c echo.Context) error {
 		}
 		if len(backup.OpenAPICredentials) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.OpenAPICredentials).Error; err != nil { return err }
+			result.OpenAPICredentials = len(backup.OpenAPICredentials)
 		}
 		if len(backup.WebhookSubscriptions) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.WebhookSubscriptions).Error; err != nil { return err }
+			result.WebhookSubscriptions = len(backup.WebhookSubscriptions)
 		}
 		if len(backup.Nas) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.Nas).Error; err != nil {
@@ -548,6 +560,7 @@ func restoreSystem(c echo.Context) error {
 			result.Certs = len(certs)
 		}
 		result.Secrets = len(secretRows)
+		result.SecretAudits = len(backup.SecretAudits)
 		return nil
 	})
 	if err != nil {
@@ -660,6 +673,9 @@ func validateBackup(b *SystemBackup) error {
 	for i := range b.OpenAPICredentials {
 		if b.OpenAPICredentials[i].ID == 0 || strings.TrimSpace(b.OpenAPICredentials[i].AppKey) == "" {
 			return fmt.Errorf("openapi_credentials[%d]: id and app_key are required", i)
+		}
+		if b.OpenAPICredentials[i].SecretRef != "" && b.OpenAPICredentials[i].SecretRef != b.OpenAPICredentials[i].AppKey {
+			return fmt.Errorf("openapi_credentials[%d]: SecretVault reference must match app_key", i)
 		}
 	}
 	for i := range b.WebhookSubscriptions {
