@@ -1,4 +1,4 @@
-// Package secretvault implements managed shared-secret storage with AES-GCM
+// Package secretvault implements managed shared-secret storage with SM4-GCM (and legacy AES-GCM decryption)
 // integrity, versioned rotation and an append-only audit ledger.
 //
 // It intentionally does not pretend to be an external KMS/HSM. The master key
