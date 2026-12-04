@@ -129,9 +129,9 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 
 	switch packet.Code {
 	case radius.CodeDisconnectRequest:
-		s.handleDisconnect(packet, client, remote)
+		s.handleDisconnect(packet, client, secret, remote)
 	case radius.CodeCoARequest:
-		s.handleCoA(packet, client, remote)
+		s.handleCoA(packet, client, secret, remote)
 	default:
 		zap.L().Warn("dynauth unsupported packet code dropped",
 			zap.String("namespace", "dynauth"),
@@ -143,7 +143,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 
 // handleDisconnect resolves the targeted session and relays a
 // Disconnect-Request to its NAS, replying ACK/NAK to the upstream.
-func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
+func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthClient, secret []byte, remote net.Addr) {
 	if !validateDynAuthAttributes(packet, false, false) {
 		s.reply(packet, secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
 		return
@@ -169,7 +169,7 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 
 // handleCoA resolves the targeted session and relays a CoA-Request with the
 // authorization-change attributes (Session-Timeout, Filter-Id) to its NAS.
-func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
+func (s *dynAuthServer) handleCoA(packet *radius.Packet, client dynAuthClient, secret []byte, remote net.Addr) {
 	if !validateDynAuthAttributes(packet, true, client.kind == "upstream") {
 		s.reply(packet, secret, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
 		return
