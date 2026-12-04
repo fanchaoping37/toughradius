@@ -12,6 +12,8 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"github.com/emmansun/gmsm/sm3"
+	"github.com/emmansun/gmsm/sm4"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -35,7 +37,8 @@ const (
 	// EnvRequireManaged rejects plain secrets when set to true.
 	EnvRequireManaged = "TOUGHRADIUS_REQUIRE_MANAGED_SECRETS"
 
-	AlgorithmAES256GCM = "AES-256-GCM"
+	AlgorithmSM4GCM     = "SM4-128-GCM"
+	AlgorithmAES256GCM = "AES-256-GCM" // legacy decrypt-only
 	StatusActive       = "active"
 	StatusRetired      = "retired"
 	ReferencePrefix    = "secret://"
@@ -153,7 +156,8 @@ func (p *Provider) encrypt(secretType, ref string, version int, plaintext string
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	block, err := aes.NewCipher(key)
+	derived := sm3.Sum(append([]byte("ToughRADIUS/SM4-GCM/key/v1:"), key...))
+	block, err := sm4.NewCipher(derived[:16])
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -216,7 +220,7 @@ func (p *Provider) Store(ctx context.Context, secretType, ref, plaintext, actor,
 			Ref:         ref,
 			Version:     version,
 			KeyVersion:  keyVersion,
-			Algorithm:   AlgorithmAES256GCM,
+			Algorithm:   AlgorithmSM4GCM,
 			Nonce:       nonce,
 			Ciphertext:  ciphertext,
 			Fingerprint: print,
@@ -266,7 +270,16 @@ func (p *Provider) Resolve(ctx context.Context, secretType, ref string) (string,
 	if !ok || len(key) != 32 {
 		return "", 0, ErrKeyVersionMissing
 	}
-	block, err := aes.NewCipher(key)
+	var block cipher.Block
+	switch row.Algorithm {
+	case AlgorithmSM4GCM:
+		derived := sm3.Sum(append([]byte("ToughRADIUS/SM4-GCM/key/v1:"), key...))
+		block, err = sm4.NewCipher(derived[:16])
+	case AlgorithmAES256GCM: // decrypt records written before the SM4 migration
+		block, err = aes.NewCipher(key)
+	default:
+		return "", 0, fmt.Errorf("secretvault: unsupported algorithm %q", row.Algorithm)
+	}
 	if err != nil {
 		return "", 0, err
 	}
