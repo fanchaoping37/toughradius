@@ -306,6 +306,9 @@ func UpdatePortalMacBinding(c echo.Context) error {
 	if err := c.Validate(&payload); err != nil {
 		return handleValidationError(c, err)
 	}
+	if payload.Status != "disabled" {
+		return fail(c, http.StatusBadRequest, "INVALID_OPERATION", "该接口仅执行 MAC 解绑，不支持重新启用登记记录", nil)
+	}
 	operator, err := resolveOperatorFromContext(c)
 	if err != nil {
 		return fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required", nil)
