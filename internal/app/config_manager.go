@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -235,6 +237,30 @@ func (cm *ConfigManager) Get(category, name string) string {
 func (cm *ConfigManager) Set(category, name, value string) error {
 	key := category + "." + name
 
+	// LDAP service-account credentials are stored as typed SecretVault
+	// references, never as plaintext in sys_config or the in-memory config cache.
+	if category == "ldap" && name == "SearchBindPassword" && value != "" {
+		if secretType, _, ok := secretvault.ParseReference(value); ok {
+			if secretType != domain.SecretTypeLDAPBindPassword {
+				return secretvault.ErrInvalidType
+			}
+		} else {
+			vault, err := secretvault.New(cm.app.gormDB)
+			if err != nil {
+				return err
+			}
+			if _, _, err := vault.Store(context.Background(), domain.SecretTypeLDAPBindPassword,
+				"ldap-search-bind", value, "system:config-manager", ""); err != nil {
+				return err
+			}
+			reference, err := secretvault.Reference(domain.SecretTypeLDAPBindPassword, "ldap-search-bind")
+			if err != nil {
+				return err
+			}
+			value = reference
+		}
+	}
+
 	// Validateconfiguration
 	schema, exists := cm.schemas[key]
 	if !exists {
@@ -279,7 +305,7 @@ func (cm *ConfigManager) Set(category, name, value string) error {
 		return fmt.Errorf("failed to save to database: %w", err)
 	}
 
-	zap.L().Info("config updated", zap.String("key", key), zap.String("new", value))
+	zap.L().Info("config updated", zap.String("key", key))
 	return nil
 }
 
