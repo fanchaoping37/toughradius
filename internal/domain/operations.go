@@ -67,6 +67,7 @@ type WebhookSubscription struct {
 	URL       string    `json:"url" gorm:"size:512"`
 	Events    string    `json:"events" gorm:"size:512"` // comma separated event names or *
 	Secret    string    `json:"-" gorm:"size:256"`
+	SecretConfigured bool `json:"secret_configured" gorm:"-"`
 	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
