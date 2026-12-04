@@ -349,11 +349,11 @@
 - **关联编号**：`TR-F006` / `TR-F018`
 - **目标**：让当前 Portal 登录用户查看自己的设备 MAC，并且只能解绑当前签名会话对应、仍与账号权威绑定一致的 MAC。
 - [x] M16.1 增加当前会话设备 MAC 查询 API；账号只从签名会话令牌取得，不接受客户端 username。
-- [x] M16.2 增加当前设备 MAC 解绑 API；令牌 MAC 必须非空，且规范化后与 `radius_user.mac_addr` 一致，并要求 `bind_mac > 0`。
+- [x] M16.2 增加当前设备 MAC 解绑 API；令牌 MAC 必须非空，且规范化后与 `radius_user.mac_addr` 一致、要求 `bind_mac > 0`，并由相同账号 / 终端 IP / NAS 的 `radius_online` NAS Accounting 记录交叉确认 MAC。
 - [x] M16.3 在单一数据库事务中清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新修改时间并写 `sys_opr_log`；同步禁用非权威的 `portal_mac_binding` 终端登记记录。
 - [x] M16.4 托管 Portal 页面新增「设备管理」标签、MAC 展示、解绑确认和结果反馈。
-- [x] M16.5 明确 Type 48 与 RADIUS MAC 绑定策略共享 `radius_user` 权威字段；解绑提交后 Type 48 不再命中，RADIUS `MacBindChecker` 不再使用旧 MAC 进行绑定比较。
-- **交付状态**：代码与页面直接提交 `develop`；按用户要求未运行测试、构建、lint 或真实 NAS 联调，需后续验证数据库事务、各数据库方言的 MAC 规范化 SQL 与 RADIUS 策略实际效果。
+- [x] M16.5 明确 Type 48 与 RADIUS MAC 绑定策略共享 `radius_user` 权威字段；解绑提交后 Type 48 不再命中，RADIUS `MacBindChecker` 不再使用旧 MAC 进行绑定比较。浏览器重定向 URL 中的 MAC 不单独视为可信身份，解绑必须再与 NAS Accounting 在线记录核对。
+- **交付状态**：代码与页面直接提交 `develop`；按用户要求未运行测试、构建、lint 或真实 NAS 联调，需后续验证数据库事务、各数据库方言的 MAC 规范化 SQL、NAS Accounting 记录匹配与 RADIUS 策略实际效果。
 
 ## Agent 排期约定
 
