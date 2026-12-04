@@ -278,8 +278,8 @@ type IPv6Config struct {
 }
 
 // OpenAPIConfig configures the northbound REST API security layer.
-// Credentials maps AppKey to AppSecret; an empty map disables all open API
-// requests (fail-closed). Secrets are never returned by any API.
+// AppSecrets are managed exclusively by SecretVault records; this config only
+// controls whether the signed API is enabled and its replay/rate-limit policy.
 type OpenAPIConfig struct {
 	Enabled        bool              `yaml:"enabled" json:"enabled"`
 	QPS            int               `yaml:"qps" json:"qps"`
