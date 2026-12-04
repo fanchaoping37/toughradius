@@ -91,11 +91,9 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 			if err := db.WithContext(ctx).Where("type = ? AND ref = ? AND status = ?", domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef, secretvault.StatusActive).First(&secret).Error; err != nil {
 				return fmt.Errorf("load subscriber credential metadata id=%d: %w", user.ID, err)
 			}
+			plaintext, _, err = manager.vault.Resolve(ctx, domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
+			if err != nil { return fmt.Errorf("resolve existing subscriber credential id=%d: %w", user.ID, err) }
 			needsMigration = secret.Algorithm != secretvault.AlgorithmSM4GCM || user.PasswordHash != ""
-			if needsMigration {
-				plaintext, _, err = manager.vault.Resolve(ctx, domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef)
-				if err != nil { return fmt.Errorf("resolve existing subscriber credential id=%d: %w", user.ID, err) }
-			}
 		}
 		if !needsMigration { continue }
 		if plaintext == "" {
@@ -118,6 +116,9 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 			typ, _, ok := secretvault.ParseReference(route.MappedPassword)
 			if !ok || typ != domain.SecretTypePPPoEPassword {
 				return fmt.Errorf("realm route id=%d has an invalid or unexpected managed secret reference", route.ID)
+			}
+			if _, _, err := manager.vault.Resolve(ctx, typ, strings.TrimPrefix(route.MappedPassword, secretvault.ReferencePrefix+typ+"/")); err != nil {
+				return fmt.Errorf("resolve realm route credential id=%d: %w", route.ID, err)
 			}
 			continue
 		}
