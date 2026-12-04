@@ -73,11 +73,27 @@ func migrateField(ctx context.Context, db *gorm.DB, vault *Provider, secretType,
 	if configured == "" {
 		return nil
 	}
-	if actualType, _, ok := ParseReference(configured); ok {
+	if actualType, actualRef, ok := ParseReference(configured); ok {
 		if actualType != secretType {
 			return fmt.Errorf("secret reference type mismatch: expected %s, got %s", secretType, actualType)
 		}
+		if _, _, err := vault.Resolve(ctx, actualType, actualRef); err != nil {
+			return fmt.Errorf("referenced secret is unavailable: %w", err)
+		}
 		return nil
+	}
+
+	// Recover cleanly if a previous startup stored the secret but failed before
+	// replacing the legacy row. Reuse an identical active value instead of
+	// creating another version on every restart.
+	if existing, _, err := vault.Resolve(ctx, secretType, ref); err == nil && existing == configured {
+		reference, refErr := Reference(secretType, ref)
+		if refErr != nil {
+			return refErr
+		}
+		return persist(reference)
+	} else if err != nil && !errors.Is(err, ErrSecretNotFound) {
+		return err
 	}
 	if _, _, err := vault.Store(ctx, secretType, ref, configured, "system:migration", ""); err != nil {
 		return err
