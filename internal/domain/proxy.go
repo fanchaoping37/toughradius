@@ -94,7 +94,7 @@ type RadiusRealmRoute struct {
 	// Empty values pass the original credentials through.
 	UserPrefix     string `json:"user_prefix" form:"user_prefix"`
 	UserSuffix     string `json:"user_suffix" form:"user_suffix"`
-	MappedPassword string `json:"mapped_password" form:"mapped_password"`
+	MappedPassword string `json:"-" form:"-"` // legacy cleartext or managed secret:// reference; never serialized
 	// AcctMode controls accounting handling for proxied sessions:
 	// both (default) / forward / local. See AcctMode* constants.
 	AcctMode string `json:"acct_mode" form:"acct_mode"`
