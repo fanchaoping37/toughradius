@@ -61,6 +61,7 @@ interface ConfigValue {
   type: string;
   name: string;
   value: string;
+  secret_configured?: boolean;
   sort?: number;
   remark?: string;
   updated_at?: string;
@@ -230,6 +231,22 @@ export const SystemConfigPage: React.FC = () => {
   const renderConfigInput = (schema: ConfigSchema, label: string, description: string) => {
     const value = getConfigValue(schema);
 
+    if (schema.key === 'ldap.SearchBindPassword') {
+      const configured = configs[schema.key]?.secret_configured === true;
+      return (
+        <TextField
+          fullWidth
+          type="password"
+          label={label}
+          value={value}
+          placeholder={configured ? '已配置；留空保持当前凭据不变' : ''}
+          autoComplete="new-password"
+          onChange={(e) => updateConfigValue(schema.key, e.target.value)}
+          helperText={description || undefined}
+        />
+      );
+    }
+
     // EAP certificate references are selected from the managed certificate store
     // (Certificates page) rather than typed as file paths, satisfying the
     // "select a certificate, don't write a path" requirement.
@@ -346,6 +363,12 @@ export const SystemConfigPage: React.FC = () => {
         schemaList.map(async schema => {
           const [type, name] = schema.key.split('.');
           const currentConfig = draft[schema.key];
+          // A redacted managed secret comes back with value="" and
+          // secret_configured=true. Do not overwrite it when the operator
+          // saves unrelated settings; a non-empty password explicitly rotates it.
+          if (schema.key === 'ldap.SearchBindPassword' && currentConfig?.secret_configured && !currentConfig?.value) {
+            return;
+          }
           const payload = {
             type,
             name,
