@@ -370,7 +370,7 @@
 - **登录页现状**：托管登录页的基础认证闭环已实现（NAS 推送 / 主动访问、多 NAS 选择、CHAP/PAP、认证结果和成功后的自助入口）；本里程碑补齐的是登录成功后的自助服务，不是重新实现 Portal Challenge/Auth。
 - **交付状态**：代码直接提交 `develop`；按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调。数据库事务 / 方言 SQL、管理权限、Accounting 轮询和前端展示待验证。支付订单目前展示创建与状态，不代表在线支付闭环完成。
 
-## M18：AAA 全局密码凭据国密迁移
+## M18：AAA 全局密码凭据与外部对接 Secret 安全迁移
 
 - [x] M18.1 SecretVault 新写入使用 SM4-128-GCM，SM3 域分离派生数据密钥；AAD 绑定 Secret 类型、引用与版本；历史 AES-256-GCM 记录只保留解密兼容。
 - [x] M18.2 `radius_user.password` 本地订户密码以 `RADIUS_USER_PASSWORD` 类型 SM4-GCM 密文托管，数据库仅存 `password_secret_ref`；不再保存 PAP bcrypt verifier，PAP / CHAP / MS-CHAP 均在认证管线内解析同一原始凭据。
