@@ -4,11 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"context"
+	"strings"
 	"fmt"
 	"sort"
 	"time"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -23,6 +26,36 @@ type configEntry struct {
 	Type  string `json:"type"`
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+// validateManagedConfigEntries prevents release import/publish/rollback from
+// bypassing the dedicated credential write path. LDAP bind values must already
+// be typed SecretVault references and must resolve before any settings change.
+func validateManagedConfigEntries(db *gorm.DB, entries []configEntry) error {
+	var vault *secretvault.Provider
+	for _, entry := range entries {
+		if entry.Type != "ldap" || entry.Name != "SearchBindPassword" || strings.TrimSpace(entry.Value) == "" {
+			continue
+		}
+		secretType, ref, ok := secretvault.ParseReference(entry.Value)
+		if !ok {
+			return secretvault.ErrPlaintextDisabled
+		}
+		if secretType != domain.SecretTypeLDAPBindPassword {
+			return secretvault.ErrInvalidType
+		}
+		if vault == nil {
+			var err error
+			vault, err = secretvault.New(db)
+			if err != nil {
+				return err
+			}
+		}
+		if _, _, err := vault.Resolve(context.Background(), secretType, ref); err != nil {
+			return fmt.Errorf("LDAP Search Bind SecretVault reference is unavailable: %w", err)
+		}
+	}
+	return nil
 }
 
 func releaseChecksum(entries []configEntry) string {
@@ -50,6 +83,9 @@ func (a *Application) SnapshotConfig(remark, operator string) (*domain.ConfigRel
 			return nil, fmt.Errorf("invalid stored config %s.%s: %w", row.Type, row.Name, err)
 		}
 		rows = append(rows, configEntry{Type: row.Type, Name: row.Name, Value: row.Value})
+	}
+	if err := validateManagedConfigEntries(a.gormDB, rows); err != nil {
+		return nil, err
 	}
 	payload, err := json.Marshal(rows)
 	if err != nil {
@@ -104,6 +140,9 @@ func (a *Application) PublishConfig(version int64, operator string) error {
 			return fmt.Errorf("invalid config %s.%s: %w", e.Type, e.Name, err)
 		}
 	}
+	if err := validateManagedConfigEntries(a.gormDB, entries); err != nil {
+		return err
+	}
 	err := a.gormDB.Transaction(func(tx *gorm.DB) error {
 		for _, e := range entries {
 			var row domain.SysConfig
@@ -157,6 +196,9 @@ func (a *Application) RollbackConfig(version int64, operator string) error {
 		if err := cm.ValidateValue(e.Type, e.Name, e.Value); err != nil {
 			return fmt.Errorf("invalid config %s.%s: %w", e.Type, e.Name, err)
 		}
+	}
+	if err := validateManagedConfigEntries(a.gormDB, entries); err != nil {
+		return err
 	}
 	var maxVersion int64
 	_ = a.gormDB.Model(&domain.ConfigRelease{}).Select("COALESCE(MAX(version),0)").Scan(&maxVersion).Error
