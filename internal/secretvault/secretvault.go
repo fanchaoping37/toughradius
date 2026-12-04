@@ -9,11 +9,9 @@ package secretvault
 import (
 	"context"
 	"crypto/aes"
-	"crypto/hmac"
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"github.com/emmansun/gmsm/sm3"
 	"github.com/emmansun/gmsm/sm4"
 	"encoding/base64"
@@ -149,24 +147,15 @@ func aadFor(secretType, ref string, version int) []byte {
 	return []byte(fmt.Sprintf("toughradius/v1/%s/%s/%d", secretType, ref, version))
 }
 
-func fingerprint(plaintext string, masterKey []byte) string {
-	derived := sm3.Sum(append([]byte("ToughRADIUS/secret-fingerprint/key/v1:"), masterKey...))
-	mac := hmac.New(sm3.New, derived[:])
-	_, _ = mac.Write([]byte("ToughRADIUS/secret-fingerprint/value/v1:"))
-	_, _ = mac.Write([]byte(plaintext))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// fingerprint uses a keyed digest for subscriber passwords so the audit
-// fingerprint cannot become a fast offline password-guessing oracle after a
-// database-only disclosure. Existing non-password secret fingerprints retain
-// their historical SHA-256 representation.
+// fingerprint is a keyed SM3-HMAC. A database-only disclosure cannot be
+// used to test guessed subscriber or operator passwords offline.
 func (p *Provider) fingerprint(secretType string, keyVersion int, plaintext string) string {
-	if secretType != domain.SecretTypeRadiusUserPassword {
-		return fingerprint(plaintext)
-	}
 	key := p.keys[keyVersion]
-	mac := hmac.New(sha256.New, key)
+	if len(key) == 0 { return "" }
+	domain := "ToughRADIUS/secret-fingerprint/" + secretType + "/v1:"
+	derived := sm3.Sum(append([]byte(domain+"key:"), key...))
+	mac := hmac.New(sm3.New, derived[:])
+	_, _ = mac.Write([]byte(domain + "value:"))
 	_, _ = mac.Write([]byte(plaintext))
 	return hex.EncodeToString(mac.Sum(nil))
 }
