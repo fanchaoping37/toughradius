@@ -381,7 +381,7 @@
   function loadUsage() {
     return request('/usage').then(function (data) {
       var accountInfo = $('usageAccountInfo');
-      var profile = (window.portalAccountProfile || {});
+      var profile = ((data.account || {}).profile || window.portalAccountProfile || {});
       if (accountInfo) {
         accountInfo.textContent = [
           '账户状态：' + (profile.status || '未知'),
@@ -455,6 +455,7 @@
     }).then(function (data) {
       setMsg('planMsg', '订单已创建：' + data.order_no + '，状态 ' + data.status + '。请按商户渠道完成支付。', 'ok');
       loadStatus();
+      loadUsage();
     }).catch(function (err) { setMsg('planMsg', err.message, 'err'); });
   }
 
@@ -591,7 +592,7 @@
     var cardNo = $('cardNo').value.trim(), code = $('cardCode').value.trim();
     if (!cardNo || !code) { setMsg('planMsg', '请填写卡号与卡密。', 'err'); return; }
     request('/card', { method: 'POST', body: { card_no: cardNo, code: code } })
-      .then(function () { setMsg('planMsg', '充值成功。', 'ok'); $('cardCode').value = ''; loadTab('status'); })
+      .then(function () { setMsg('planMsg', '充值成功。', 'ok'); $('cardCode').value = ''; loadUsage(); loadTab('status'); })
       .catch(function (err) { setMsg('planMsg', err.message, 'err'); });
   });
 
