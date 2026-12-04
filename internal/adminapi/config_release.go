@@ -2,6 +2,8 @@ package adminapi
 
 import (
 	"net/http"
+	"encoding/json"
+	"strings"
 	"strconv"
 
 	"github.com/labstack/echo/v4"
@@ -27,6 +29,39 @@ func releaseOperator(c echo.Context) string {
 	return "admin"
 }
 
+// redactConfigRelease hides SecretVault references from management API responses.
+// The stored release payload remains intact for the server-side publish/rollback path.
+func redactConfigRelease(row *domain.ConfigRelease) {
+	if row == nil || row.PayloadJSON == "" {
+		return
+	}
+	var entries []struct {
+		Type  string `json:"type"`
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	if json.Unmarshal([]byte(row.PayloadJSON), &entries) != nil {
+		row.PayloadJSON = ""
+		return
+	}
+	changed := false
+	for i := range entries {
+		if (entries[i].Type == "ldap" && entries[i].Name == "SearchBindPassword") ||
+			strings.HasPrefix(strings.TrimSpace(entries[i].Value), "secret://") {
+			entries[i].Value = ""
+			changed = true
+		}
+	}
+	if changed {
+		encoded, err := json.Marshal(entries)
+		if err != nil {
+			row.PayloadJSON = ""
+			return
+		}
+		row.PayloadJSON = string(encoded)
+	}
+}
+
 func ListConfigReleases(c echo.Context) error {
 	page, size := pageParams(c)
 	db := GetDB(c)
@@ -37,6 +72,9 @@ func ListConfigReleases(c echo.Context) error {
 	var rows []domain.ConfigRelease
 	if err := db.Order("version DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to list releases", err.Error())
+	}
+	for i := range rows {
+		redactConfigRelease(&rows[i])
 	}
 	return paged(c, rows, total, page, size)
 }
@@ -50,6 +88,7 @@ func GetConfigRelease(c echo.Context) error {
 	if err := GetDB(c).Where("version = ?", version).First(&row).Error; err != nil {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Release not found", nil)
 	}
+	redactConfigRelease(&row)
 	return ok(c, row)
 }
 
@@ -73,6 +112,7 @@ func CreateConfigRelease(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "SNAPSHOT_FAILED", "Failed to snapshot config", err.Error())
 	}
+	redactConfigRelease(row)
 	return ok(c, row)
 }
 
