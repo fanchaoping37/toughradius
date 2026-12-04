@@ -63,6 +63,7 @@ var validTypes = map[string]bool{
 	domain.SecretTypePortalMACTrigger: true,
 	domain.SecretTypeWebJWT:           true,
 	domain.SecretTypeRadiusUserPassword: true,
+	domain.SecretTypePPPoEPassword: true,
 	domain.SecretTypeOpenAPI:          true,
 }
 
