@@ -358,5 +358,10 @@ func sanitizeSystemSetting(setting *domain.SysConfig) {
 	if setting.Type == "ldap" && setting.Name == "SearchBindPassword" {
 		setting.SecretConfigured = setting.Value != ""
 		setting.Value = ""
+		return
+	}
+	if _, _, ok := secretvault.ParseReference(setting.Value); ok {
+		setting.SecretConfigured = true
+		setting.Value = ""
 	}
 }
