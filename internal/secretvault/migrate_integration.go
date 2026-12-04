@@ -98,10 +98,19 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 	if err := db.WithContext(ctx).Find(&managedRows).Error; err != nil {
 		return fmt.Errorf("load managed credential records: %w", err)
 	}
+	activeVersions := make(map[string]int)
 	for i := range managedRows {
 		if err := vault.ValidateRecord(managedRows[i]); err != nil {
 			return fmt.Errorf("validate managed credential type=%s ref=%s version=%d: %w",
 				managedRows[i].Type, managedRows[i].Ref, managedRows[i].Version, err)
+		}
+		if managedRows[i].Status == StatusActive {
+			key := managedRows[i].Type + "/" + managedRows[i].Ref
+			activeVersions[key]++
+			if activeVersions[key] > 1 {
+				return fmt.Errorf("multiple active SecretVault versions exist for type=%s ref=%s",
+					managedRows[i].Type, managedRows[i].Ref)
+			}
 		}
 	}
 	return nil
