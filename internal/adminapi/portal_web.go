@@ -673,7 +673,7 @@ func PortalWebUsage(c echo.Context) error {
 	var account domain.BillingAccount
 	if err := GetDB(c).Where("username = ?", session.Username).First(&account).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}, "orders": []interface{}{}})
+			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}, "orders": []interface{}{}, "account": portalAccountSummary(c, session.Username)})
 		}
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询账户失败", nil)
 	}
@@ -689,7 +689,7 @@ func PortalWebUsage(c echo.Context) error {
 	if err := GetDB(c).Where("account_id = ?", account.ID).Order("created_at DESC").Limit(20).Find(&orders).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询订单失败", nil)
 	}
-	return ok(c, map[string]interface{}{"flows": flows, "charges": charges, "orders": orders})
+	return ok(c, map[string]interface{}{"flows": flows, "charges": charges, "orders": orders, "account": portalAccountSummary(c, session.Username)})
 }
 
 // PortalWebPlans lists only enabled plans; pricing rules are not exposed.
