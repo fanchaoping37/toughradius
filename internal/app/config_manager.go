@@ -240,15 +240,18 @@ func (cm *ConfigManager) Set(category, name, value string) error {
 	// LDAP service-account credentials are stored as typed SecretVault
 	// references, never as plaintext in sys_config or the in-memory config cache.
 	if category == "ldap" && name == "SearchBindPassword" && value != "" {
-		if secretType, _, ok := secretvault.ParseReference(value); ok {
+		vault, err := secretvault.New(cm.app.gormDB)
+		if err != nil {
+			return err
+		}
+		if secretType, ref, ok := secretvault.ParseReference(value); ok {
 			if secretType != domain.SecretTypeLDAPBindPassword {
 				return secretvault.ErrInvalidType
 			}
-		} else {
-			vault, err := secretvault.New(cm.app.gormDB)
-			if err != nil {
+			if _, _, err := vault.Resolve(context.Background(), secretType, ref); err != nil {
 				return err
 			}
+		} else {
 			if _, _, err := vault.Store(context.Background(), domain.SecretTypeLDAPBindPassword,
 				"ldap-search-bind", value, "system:config-manager", ""); err != nil {
 				return err
