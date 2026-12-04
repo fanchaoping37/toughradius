@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/credential"
 	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
@@ -402,6 +403,24 @@ func getRadiusUser(c echo.Context) error {
 	return ok(c, user)
 }
 
+
+// setRadiusUserCredential stores a bcrypt verifier and a vault-encrypted
+// recoverable credential. Plaintext is never written to radius_user.
+func setRadiusUserCredential(c echo.Context, user *domain.RadiusUser, password string) error {
+	manager, err := credential.New(GetDB(c))
+	if err != nil {
+		return err
+	}
+	record, err := manager.SetPassword(c.Request().Context(), user.ID, password, "admin-api", c.RealIP())
+	if err != nil {
+		return err
+	}
+	user.PasswordHash = record.Hash
+	user.PasswordSecretRef = record.SecretRef
+	user.Password = ""
+	return nil
+}
+
 func createRadiusUser(c echo.Context) error {
 	var req UserRequest
 	if err := c.Bind(&req); err != nil {
@@ -476,6 +495,9 @@ func createRadiusUser(c echo.Context) error {
 	user.CreatedAt = time.Now()
 	user.UpdatedAt = time.Now()
 
+	if err := setRadiusUserCredential(c, user, req.Password); err != nil {
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to secure subscriber credential", nil)
+	}
 	if err := GetDB(c).Create(&user).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to create user", err.Error())
 	}
@@ -564,7 +586,17 @@ func updateRadiusUser(c echo.Context) error {
 		updates["username"] = updateData.Username
 	}
 	if req.Password != "" {
-		updates["password"] = req.Password
+		recordManager, managerErr := credential.New(GetDB(c))
+		if managerErr != nil {
+			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to secure subscriber credential", nil)
+		}
+		record, storeErr := recordManager.SetPassword(c.Request().Context(), user.ID, req.Password, "admin-api", c.RealIP())
+		if storeErr != nil {
+			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to secure subscriber credential", nil)
+		}
+		updates["password_hash"] = record.Hash
+		updates["password_secret_ref"] = record.SecretRef
+		updates["password"] = ""
 	}
 	if updateData.AddrPool != "" {
 		updates["addr_pool"] = updateData.AddrPool
