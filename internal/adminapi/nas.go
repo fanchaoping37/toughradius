@@ -286,7 +286,7 @@ func UpdateNAS(c echo.Context) error {
 		device.Hostname = payload.Hostname
 	}
 	if payload.Secret != "" {
-		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeNASRADIUS, "nas-"+strconv.FormatInt(device.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), payload.Secret)
+		secretRef, storeErr := rotateManagedSecret(c, domain.SecretTypeNASRADIUS, device.Secret, "nas-"+strconv.FormatInt(device.ID, 10)+"-"+strconv.FormatInt(common.UUIDint64(), 10), payload.Secret)
 		if storeErr != nil {
 			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to rotate NAS RADIUS secret", nil)
 		}
