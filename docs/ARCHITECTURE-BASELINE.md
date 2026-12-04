@@ -4,7 +4,7 @@
 > 更新日期：2026-12-04
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`a12c23d2660613fbc05e23d4b1fbc9fab8785989`（Portal 自助服务第四阶段：设备列表、订单/充值/账户展示、密码修改反馈与审计、主动下线状态轮询；管理员 MAC 解绑同步清除 radius_user 权威绑定并审计；本轮未运行测试/构建/lint）
+> 基准提交：`67bf820fbc5aea3f05f111d272453130891b8e69`（Portal 自助服务第四阶段：设备列表、订单/充值/账户展示、密码修改反馈与审计、主动下线状态轮询；管理员 MAC 解绑同步清除 radius_user 权威绑定并审计；本轮未运行测试/构建/lint）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -795,7 +795,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 ## 20. 基线变更记录
 
-| 2026-12-04 | `a12c23d2`（Portal 自助服务第四阶段；未测试） | **完成 Portal 自助服务与管理员设备管理增强**：自助设备接口合并终端登记与 RADIUS 在线会话形成设备列表，保留仅解绑当前签名会话 MAC 的安全约束；管理员 Portal MAC 绑定 PUT disabled 改为事务性权威解绑，校验 `portal_mac_binding` 与同账号 `RadiusUser` MAC 一致后清空 `mac_addr` / `bind_mac`、禁用登记并记录管理员操作日志，DELETE 明确仅删除非权威登记历史；`usage` 增加当前账号订单与账户资料，前端展示充值流水（`recharge` / `card_redeem`）、资产流水、账单、订单和账户资料；密码修改增加确认密码、条件更新、失败审计和反馈，但明文存储仍受 RADIUS 兼容限制；用户主动下线保留自助令牌，轮询 NAS Accounting Stop 反映离线状态。登录页基础 Challenge/Auth 已存在，本轮增强的是认证后的自助服务。**按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调；密码哈希化、数据库方言 SQL 与实际 NAS 状态刷新待验证。** |
+| 2026-12-04 | `67bf820f`（Portal 自助服务第四阶段；未测试） | **完成 Portal 自助服务与管理员设备管理增强**：自助设备接口合并终端登记与 RADIUS 在线会话形成设备列表，保留仅解绑当前签名会话 MAC 的安全约束；管理员 Portal MAC 绑定 PUT disabled 改为事务性权威解绑，校验 `portal_mac_binding` 与同账号 `RadiusUser` MAC 一致后清空 `mac_addr` / `bind_mac`、禁用登记并记录管理员操作日志，DELETE 明确仅删除非权威登记历史；`usage` 增加当前账号订单与账户资料，前端展示充值流水（`recharge` / `card_redeem`）、资产流水、账单、订单和账户资料；密码修改增加确认密码、条件更新、失败审计和反馈，但明文存储仍受 RADIUS 兼容限制；用户主动下线保留自助令牌，轮询 NAS Accounting Stop 反映离线状态。登录页基础 Challenge/Auth 已存在，本轮增强的是认证后的自助服务。**按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调；密码哈希化、数据库方言 SQL 与实际 NAS 状态刷新待验证。** |
 
 | 2026-12-04 | `9a6f614a`（Portal 用户设备管理代码；未测试） | **完成第二阶段用户设备 MAC 管理**：新增 `GET /api/v1/portal/web/device` 与 `POST /api/v1/portal/web/device/unbind`；所有账号身份从签名会话令牌读取，不接受客户端 username / user ID / MAC；解绑要求令牌内当前会话 MAC 非空，且与 `radius_user.mac_addr` 规范化一致、`bind_mac > 0`，并由同账号 / 终端 IP / NAS 的 `radius_online` NAS Accounting MAC 记录交叉确认；通过条件更新防止并发旧状态误解绑；事务内清空 `mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写 `sys_opr_log`，并禁用对应 `portal_mac_binding` 终端登记行；托管页面增加设备管理标签、MAC 展示、解绑确认与结果反馈；修正刷新后成功/失败提示保留；为防止浏览器伪造 NAS 重定向 URL 的 MAC，解绑前额外要求同账号、终端 IP、NAS 地址的 `radius_online` NAS Accounting 记录上报相同 MAC。Type 48 只读 `radius_user.mac_addr` + `bind_mac`，RADIUS `MacBindChecker` 读取同一用户实体，解绑提交后均不再按旧 MAC 绑定；不自动踢在线会话、不生成 RADIUS Accounting。同步更新 Portal 对接指南与 M16 路线图。**按用户要求未运行测试、构建、lint、浏览器交互或真实设备联调；数据库方言 SQL、NAS Accounting 记录匹配与实际 RADIUS 策略效果待验证。** |
 
