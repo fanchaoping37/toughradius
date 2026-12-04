@@ -555,6 +555,11 @@ func PortalWebDevice(c echo.Context) error {
 		dev.UserIP, dev.NASAddr = item.FramedIpaddr, item.NasAddr
 		if item.LastUpdate.After(dev.LastSeen) { dev.LastSeen = item.LastUpdate }
 	}
+	if sessionMAC != "" && devicesByMAC[sessionMAC] == nil {
+		devicesByMAC[sessionMAC] = &portalDeviceView{
+			MAC: sessionMAC, Status: "current_session", UserIP: session.UserIP, NASAddr: session.NASAddr,
+		}
+	}
 	devices := make([]portalDeviceView, 0, len(devicesByMAC))
 	for _, dev := range devicesByMAC {
 		dev.Current = sessionMAC != "" && dev.MAC == sessionMAC
