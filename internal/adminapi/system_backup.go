@@ -251,7 +251,11 @@ func backupSystem(c echo.Context) error {
 	for i := range backup.OpenAPICredentials {
 		row := backup.OpenAPICredentials[i]
 		if row.SecretRef != "" {
-			if err := addRef("openapi", row.ID, row.SecretRef, domain.SecretTypeOpenAPI); err != nil {
+			configured, refErr := secretvault.Reference(domain.SecretTypeOpenAPI, row.SecretRef)
+			if refErr != nil {
+				return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: invalid OpenAPI credential reference", nil)
+			}
+			if err := addRef("openapi", row.ID, configured, domain.SecretTypeOpenAPI); err != nil {
 				return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged OpenAPI credential", err.Error())
 			}
 		}
