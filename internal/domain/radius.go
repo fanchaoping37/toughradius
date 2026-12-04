@@ -50,7 +50,9 @@ type RadiusUser struct {
 	Mobile         string `json:"mobile" form:"mobile"`                                     // Contact phone
 	Address        string `json:"address" form:"address"`                                   // Contact address
 	Username       string `json:"username" gorm:"uniqueIndex" form:"username"`              // Account name
-	Password       string `json:"password" form:"password"`                                 // Password
+	Password       string `json:"-" form:"-"`                                                     // Legacy plaintext column; migration only, never exposed by APIs
+	PasswordHash   string `json:"-" gorm:"size:100"`                                              // bcrypt verifier for PAP
+	PasswordSecretRef string `json:"-" gorm:"size:191"`                                          // AES-GCM vault reference for CHAP/MS-CHAP
 	AddrPool       string `json:"addr_pool" form:"addr_pool"`                               // Address pool
 	ActiveNum      int    `gorm:"index" json:"active_num" form:"active_num"`                // Concurrent sessions
 	UpRate         int    `json:"up_rate" form:"up_rate"`                                   // Upload rate
