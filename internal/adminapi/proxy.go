@@ -122,6 +122,10 @@ func ListUpstreams(c echo.Context) error {
 	}
 	query.Count(&total)
 	query.Order("id DESC").Limit(perPage).Offset((page - 1) * perPage).Find(&items)
+	for i := range items {
+		items[i].SecretConfigured = items[i].Secret != ""
+		items[i].Secret = ""
+	}
 
 	return c.JSON(http.StatusOK, map[string]interface{}{"data": items, "total": total})
 }
@@ -142,6 +146,8 @@ func GetUpstream(c echo.Context) error {
 	if err := GetDB(c).First(&item, id).Error; err != nil {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Upstream not found", nil)
 	}
+	item.SecretConfigured = item.Secret != ""
+	item.Secret = ""
 	return ok(c, item)
 }
 
@@ -169,7 +175,6 @@ func CreateUpstream(c echo.Context) error {
 		AcctPort:       intOrDefault(payload.AcctPort, 1813),
 		CoaPort:        intOrDefault(payload.CoaPort, 3799),
 		DisconnectMode: domain.UpstreamDisconnectCoA,
-		Secret:         payload.Secret,
 		Role:           domain.UpstreamRoleProxy,
 		Weight:         intOrDefault(payload.Weight, 1),
 		Status:         "enabled",
@@ -185,6 +190,18 @@ func CreateUpstream(c echo.Context) error {
 	if err := GetDB(c).Create(&item).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "CREATE_FAILED", "Failed to create upstream", err.Error())
 	}
+	secretRef, err := storeManagedSecret(c, domain.SecretTypeUpstreamRADIUS, "upstream-"+strconv.FormatInt(item.ID, 10), payload.Secret)
+	if err != nil {
+		_ = GetDB(c).Delete(&item).Error
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store upstream RADIUS secret", nil)
+	}
+	item.Secret = secretRef
+	if err := GetDB(c).Model(&domain.RadiusUpstream{}).Where("id = ?", item.ID).Update("secret", secretRef).Error; err != nil {
+		_ = GetDB(c).Delete(&item).Error
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to attach upstream RADIUS secret", nil)
+	}
+	item.SecretConfigured = true
+	item.Secret = ""
 	return ok(c, item)
 }
 
@@ -233,7 +250,11 @@ func UpdateUpstream(c echo.Context) error {
 		item.DisconnectMode = payload.DisconnectMode
 	}
 	if payload.Secret != "" {
-		item.Secret = payload.Secret
+		secretRef, storeErr := storeManagedSecret(c, domain.SecretTypeUpstreamRADIUS, "upstream-"+strconv.FormatInt(item.ID, 10), payload.Secret)
+		if storeErr != nil {
+			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to rotate upstream RADIUS secret", nil)
+		}
+		item.Secret = secretRef
 	}
 	if payload.Role != "" {
 		item.Role = payload.Role
@@ -254,6 +275,8 @@ func UpdateUpstream(c echo.Context) error {
 	if err := GetDB(c).Save(&item).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "Failed to update upstream", err.Error())
 	}
+	item.SecretConfigured = item.Secret != ""
+	item.Secret = ""
 	return ok(c, item)
 }
 
