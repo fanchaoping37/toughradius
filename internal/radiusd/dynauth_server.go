@@ -30,7 +30,8 @@ type dynAuthClient struct {
 	sourceIP   string
 	upstreamID int64
 	nasID      int64
-	secret     []byte
+	secretRef  string
+	secretType string
 }
 
 type DynAuthService struct {
@@ -95,7 +96,16 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 		return
 	}
 
-	packet, err := radius.Parse(data, client.secret)
+	secretValue, err := secretvault.ResolveConfigured(context.Background(), s.service.Secrets, client.secretRef, client.secretType)
+	if err != nil || secretValue == "" {
+		zap.L().Warn("dynauth client secret unavailable",
+			zap.String("namespace", "dynauth"),
+			zap.String("remote", remoteAddrHost(remote)),
+		)
+		return
+	}
+	secret := []byte(secretValue)
+	packet, err := radius.Parse(data, secret)
 	if err != nil {
 		zap.L().Warn("dynauth packet parse failed",
 			zap.String("namespace", "dynauth"),
@@ -105,7 +115,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 		return
 	}
 
-	if result := s.service.verifyMessageAuthenticator(packet, client.secret); result != msgAuthValid {
+	if result := s.service.verifyMessageAuthenticator(packet, secret); result != msgAuthValid {
 		// RFC 5176 §3.4: a request with an invalid Message-Authenticator MUST
 		// be silently discarded. An absent attribute is also rejected here so
 		// only signed requests reach the session relay.
@@ -135,7 +145,7 @@ func (s *dynAuthServer) handlePacket(data []byte, remote net.Addr) {
 // Disconnect-Request to its NAS, replying ACK/NAK to the upstream.
 func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthClient, remote net.Addr) {
 	if !validateDynAuthAttributes(packet, false, false) {
-		s.reply(packet, client.secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
+		s.reply(packet, secret, radius.CodeDisconnectNAK, rfc3576.ErrorCause_Value_UnsupportedAttribute, remote)
 		return
 	}
 	target, id, nakCause, ok := s.service.resolveTarget(packet, client)
@@ -154,7 +164,7 @@ func (s *dynAuthServer) handleDisconnect(packet *radius.Packet, client dynAuthCl
 		return
 	}
 	result, err := s.service.coa.Disconnect(context.Background(), target, id)
-	s.relayResult(packet, client.secret, radius.CodeDisconnectACK, radius.CodeDisconnectNAK, result, err, remote)
+	s.relayResult(packet, secret, radius.CodeDisconnectACK, radius.CodeDisconnectNAK, result, err, remote)
 }
 
 // handleCoA resolves the targeted session and relays a CoA-Request with the
@@ -343,19 +353,19 @@ func (s *DynAuthService) resolveClient(host string) (dynAuthClient, bool) {
 	}
 	if len(upstreams) == 1 {
 		up := upstreams[0]
-		secret, err := secretvault.ResolveConfigured(context.Background(), s.Secrets, up.Secret, domain.SecretTypeUpstreamRADIUS)
-		if err != nil || secret == "" {
+		if up.Secret == "" {
 			return dynAuthClient{}, false
 		}
-		return dynAuthClient{kind: "upstream", sourceIP: host, upstreamID: up.ID, secret: []byte(secret)}, true
+		return dynAuthClient{kind: "upstream", sourceIP: host, upstreamID: up.ID,
+			secretRef: up.Secret, secretType: domain.SecretTypeUpstreamRADIUS}, true
 	}
 	if len(nasList) == 1 {
 		nas := nasList[0]
-		secret, err := secretvault.ResolveConfigured(context.Background(), s.Secrets, nas.Secret, domain.SecretTypeNASRADIUS)
-		if err != nil || secret == "" {
+		if nas.Secret == "" {
 			return dynAuthClient{}, false
 		}
-		return dynAuthClient{kind: "nas", sourceIP: host, nasID: nas.ID, secret: []byte(secret)}, true
+		return dynAuthClient{kind: "nas", sourceIP: host, nasID: nas.ID,
+			secretRef: nas.Secret, secretType: domain.SecretTypeNASRADIUS}, true
 	}
 	return dynAuthClient{}, false
 }
