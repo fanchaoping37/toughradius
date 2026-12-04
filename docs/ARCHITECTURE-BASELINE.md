@@ -242,20 +242,33 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 
 **D9 已接线（代码基准 `8f88b9d`）**：新增五类 Secret 类型枚举、托管引用
 `secret://TYPE/ref`、`credential_secret` / `credential_secret_audit` 两张表，以及
-`internal/secretvault` 的 AES-256-GCM 加密、AAD 绑定类型/引用/版本、指纹校验、版本化轮换与管理 API。
+`internal/secretvault` 的 SM4-128-GCM 加密、AAD 绑定类型/引用/版本、SM3-HMAC 指纹、版本化轮换与管理 API；历史 AES-256-GCM 记录只允许解密并在迁移/轮换时升级。
 `TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 时拒绝明文 Secret；主密钥环由
 `TOUGHRADIUS_SECRET_MASTER_KEYS` / `TOUGHRADIUS_SECRET_MASTER_KEY` 注入，属于本地 KeyRing 而非外部 KMS/HSM。
 外部 KMS/HSM 仍是部署期可替换点，不得据本节宣称已接入 HSM。
 
-### 4.4 RADIUS 订户密码凭据（M18）
+### 4.4 AAA 全局密码凭据安全策略（M18）
 
-- `radius_user.password_hash` 保存 bcrypt verifier，供 PAP 直接校验；PAP 认证不解密原始密码；订户密码审计指纹采用主密钥 HMAC，避免数据库泄漏后形成快速离线猜测口令的 SHA-256 oracle。
-- `radius_user.password_secret_ref` 指向 `credential_secret` 中的 `RADIUS_USER_PASSWORD` 类型 AES-256-GCM 密文，只有 CHAP / MS-CHAP 等挑战响应算法需要时才解析原始口令；密文 AAD 绑定类型、引用和版本。
-- 旧 `radius_user.password` 列仅作为升级迁移源保留，迁移完成后清空，模型 JSON 不再暴露该列。启动 `MigrateDB` 在监听服务前批量迁移旧记录；只要仍有旧明文但未配置主密钥，或 hash/ref 元数据不完整，启动即失败关闭。
-- 管理端新建/改密、批量导入、Portal 自助改密、`demo-seed` 共用 `internal/credential`；不会再把订户明文写入 `radius_user.password`。操作员 `sys_opr.password` 原本已使用 bcrypt，本轮保持既有验证方式。
-- `TOUGHRADIUS_SECRET_MASTER_KEY` / `TOUGHRADIUS_SECRET_MASTER_KEYS` 必须持久化备份；密钥环需保留仍被历史密文引用的旧版本。丢失主密钥将使 CHAP/MS-CHAP 本地认证不可用，不能通过 bcrypt verifier 反推出原口令。
-- **范围限制**：EAP 按用户要求暂缓，本轮不改造 EAP password provider；`radius_realm_route.mapped_password` 与 LDAP `SearchBindPassword` 尚未纳入此轮订户凭据迁移，不能宣称所有业务配置密码已全部密文化。
+凭据按用途分为两类，不得混用存储方案：
 
+1. **必须可逆的业务凭据**：
+   - `radius_user.password`：本地订户认证账号密码，PAP / CHAP / MS-CHAP 需要原始密码参与协议验证，数据库只保存 `RADIUS_USER_PASSWORD` 类型的 `secret://` 引用，密文由 SM4-GCM 托管。
+   - `radius_realm_route.mapped_password`：运营商 PPPoE / 上游代拨账号密码，数据库只保存 `PPPOE_ACCOUNT_PASSWORD` 类型的托管引用；代理运行时通过限定类型的 resolver 解析，API 不返回密文或明文。
+   - 其他 NAS / 上游 RADIUS Shared Secret 继续按各自 Secret 类型隔离；新写入统一使用 SM4-GCM，旧 AES-GCM 记录仅兼容解密。
+2. **不可逆的管理员凭据**：
+   - `sys_opr.password` 使用 PBKDF2-HMAC-SM3（每条记录独立随机盐、迭代派生、固定长度输出）保存，不提供解密能力。
+   - 历史 bcrypt 管理员哈希无法离线转换；用户首次成功登录后立即重新派生为 SM3-PBKDF2。管理员新建、改密、`cmd/reset-password` 与 bootstrap 初始化全部写入新格式。
+3. **密码库算法与密钥管理**：
+   - 新托管密文使用 `SM4-128-GCM`；SM3 对外部主密钥做域分离派生，得到 SM4 数据密钥；AAD 绑定 Secret 类型、引用与版本。
+   - Secret 指纹采用主密钥派生的 HMAC-SM3，数据库泄漏不能形成密码离线猜测 oracle；审计日志不记录明文、密文或可逆密码。
+   - `TOUGHRADIUS_SECRET_MASTER_KEY` / `TOUGHRADIUS_SECRET_MASTER_KEYS` 通过进程环境注入，数据库只保存密文；密钥环必须独立备份并保留所有仍被引用的历史 KeyVersion。
+   - 历史 AES-256-GCM 记录仍可按 Algorithm 解密，后续凭据更新或迁移写入 SM4-GCM + HMAC-SM3。
+4. **迁移与运行时边界**：
+   - 启动时、监听服务前迁移 `radius_user.password` 和 `radius_realm_route.mapped_password` 旧明文；已完成 SM4 迁移的引用识别后跳过，保证重复启动幂等。
+   - 迁移需要可用主密钥；旧明文存在而主密钥缺失、密文无法解密、引用类型错误或历史中间态无法恢复时，启动失败关闭，必须先备份并按提示重置不可恢复账号。
+   - 运行时 RADIUS 本地 PAP / CHAP / MS-CHAP 统一在认证管线内部解析订户密码；MAC 认证继续使用 MAC 凭据路径。Portal 自助改密、管理端用户 CRUD、批量导入使用同一 SM4 凭据管理器。
+   - EAP 按用户要求暂缓，未来恢复时必须接入统一凭据解析服务；LDAP SearchBindPassword 尚未迁移，不能宣称 LDAP bind 凭据已完成国密化。
+5. **运维要求**：升级前完整备份数据库与密钥环；不得在数据库恢复后丢失对应 KeyVersion；密钥轮换先配置新旧双 Key，再逐步重加密并确认无旧版本引用后才能退役旧 Key。生产部署还需结合密码模块合规认证要求评估商用密码产品与密钥托管设施，不能仅凭使用 SM 算法宣称已通过商密认证。
 ---
 
 ## 5. Access 认证与授权
