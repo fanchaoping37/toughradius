@@ -279,7 +279,6 @@ func (s *demoSeeder) seedUsers(tx *gorm.DB) error {
 		if err != nil {
 			return err
 		}
-		record.PasswordHash = secured.Hash
 		record.PasswordSecretRef = secured.SecretRef
 		record.Password = ""
 		if err := tx.Where("username = ?", spec.Username).
