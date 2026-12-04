@@ -15,6 +15,7 @@ const (
 	SecretTypeOpenAPI = "OPEN_API"
 	SecretTypeRadiusUserPassword = "RADIUS_USER_PASSWORD"
 	SecretTypePPPoEPassword = "PPPOE_ACCOUNT_PASSWORD"
+	SecretTypeLDAPBindPassword = "LDAP_BIND_PASSWORD"
 )
 
 // CredentialSecret stores one version of a managed secret. Plaintext is never
