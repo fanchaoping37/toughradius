@@ -14,6 +14,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -108,6 +109,9 @@ func (s *Service) resolveUpstreamSecret(ctx context.Context, upstream *domain.Ra
 	}
 	resolved := *upstream
 	if s.resolveSecret == nil {
+		if strings.HasPrefix(upstream.Secret, "secret://") {
+			return nil, errors.New("proxy: managed upstream secret resolver is unavailable")
+		}
 		return &resolved, nil
 	}
 	secret, err := s.resolveSecret(ctx, upstream.Secret, domain.SecretTypeUpstreamRADIUS)
@@ -125,7 +129,13 @@ func (s *Service) resolveRoutePassword(ctx context.Context, route *domain.Radius
 		return nil, ErrNoUpstream
 	}
 	resolved := *route
-	if resolved.MappedPassword == "" || s.resolveSecret == nil {
+	if resolved.MappedPassword == "" {
+		return &resolved, nil
+	}
+	if s.resolveSecret == nil {
+		if strings.HasPrefix(resolved.MappedPassword, "secret://") {
+			return nil, errors.New("proxy: managed mapped credential resolver is unavailable")
+		}
 		return &resolved, nil
 	}
 	password, err := s.resolveSecret(ctx, resolved.MappedPassword, domain.SecretTypePPPoEPassword)
