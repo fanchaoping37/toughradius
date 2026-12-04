@@ -274,6 +274,7 @@ export TOUGHRADIUS_WEB_SECRET="$(openssl rand -hex 32)"
 
 # 2) 托管密钥主密钥（base64 的 32 字节；建议保留版本号以便轮换）
 export TOUGHRADIUS_SECRET_MASTER_KEYS="1:$(openssl rand -base64 32)"
+# 此密钥同时保护 RADIUS 订户 CHAP/MS-CHAP 可恢复凭据；必须持久备份，禁止丢失或随意删除旧版本。
 
 # 3) 首个管理员口令（可选；不设置则生成随机口令写入 private/admin-bootstrap-password）
 export TOUGHRADIUS_ADMIN_PASSWORD='<仅首次启动使用，随后请立即修改>'
@@ -281,6 +282,16 @@ export TOUGHRADIUS_ADMIN_PASSWORD='<仅首次启动使用，随后请立即修�
 
 生产模式（`system.debug=false` 或 `logger.mode=production`）在检测到占位或空
 JWT 密钥时会**拒绝启动**。
+
+### 4.4 订户密码凭据迁移要求
+
+升级已有数据库前先完成数据库备份，并在启动 ToughRADIUS 前配置持久化的 SecretVault 主密钥。启动迁移会把旧 `radius_user.password` 转为 bcrypt PAP verifier 与 AES-256-GCM CHAP/MS-CHAP 密文引用，然后清空旧明文列；如果数据库仍有旧明文但未配置主密钥，程序会拒绝启动，不能临时关闭安全检查继续上线。
+
+- 主密钥必须备份到部署主机以外的安全位置；密钥丢失后无法从 bcrypt verifier 还原 CHAP/MS-CHAP 所需原口令。
+- 使用版本化密钥环轮换时，必须保留仍被历史密文引用的旧密钥版本；不要只保留最新版本。
+- 新建、导入、后台改密和 Portal 自助改密都要求主密钥可用；没有密钥时写入会失败关闭。
+- 操作员控制台密码本来就使用 bcrypt；本次迁移主要覆盖 `radius_user` 本地订户密码。
+- 当前未覆盖 `radius_realm_route.mapped_password` 与 LDAP `SearchBindPassword`；EAP 按项目要求暂缓，不得把本轮描述为所有配置型密码均已密文化。
 
 ### 4.4 商业化功能开关（按需启用）
 
