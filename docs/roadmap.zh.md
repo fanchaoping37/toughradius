@@ -379,8 +379,10 @@
 - [x] M18.5 旧管理员 bcrypt 无法离线转换；登录成功后验证旧 bcrypt 并即时升级为 SM3-PBKDF2。新密码不再写 bcrypt。
 - [x] M18.6 启动监听前迁移旧 `radius_user.password` 与 `radius_realm_route.mapped_password`，清空旧订户明文列；迁移具备幂等识别，缺少主密钥、密文损坏、引用类型错误或中间态不可恢复时启动失败关闭。
 - [x] M18.7 Portal 自助改密、管理员用户 CRUD、批量导入、Realm 路由配置统一写入 SM4-GCM 托管凭据；用户与运营商密码 API 不回显明文或密文。
-- [ ] M18.8 LDAP `SearchBindPassword` 纳入独立 SecretVault 类型并迁移配置；当前仍待实现。
-- [ ] M18.9 EAP 按用户要求继续暂缓；未来恢复 EAP 时，统一改造 EAP password provider，禁止绕过凭据服务。
+- [x] M18.8 LDAP `SearchBindPassword` 纳入独立 `LDAP_BIND_PASSWORD` SecretVault 类型；启动前迁移旧配置，ConfigManager 仅缓存引用，LDAP Bind 模块在单次验证时解密；设置 API 只返回配置状态。
+- [x] M18.9 NAS / 上游 RADIUS Shared Secret 纳入 `NAS_RADIUS` / `RADIUS_UPSTREAM` 类型；启动前迁移旧数据库明文，NAS / 上游 API 只返回 `secret_configured`；NAS 缓存、代理缓存只保留 SecretVault 引用，RADIUS / CoA / 代理协议操作内按需解密。
+- [x] M18.10 Portal 历史 `portal_nas.secret` 列迁入 `PORTAL_NAS` 托管类型并清理明文；Portal V2 不使用该 Secret 进行包级认证。
+- [ ] M18.11 EAP 按用户要求继续暂缓；未来恢复 EAP 时，统一改造 EAP password provider，禁止绕过凭据服务。
 - **部署前置**：升级前备份数据库；配置并异地备份 `TOUGHRADIUS_SECRET_MASTER_KEY` 或版本化 `TOUGHRADIUS_SECRET_MASTER_KEYS`。迁移旧订户、运营商、NAS、上游 RADIUS、LDAP、Portal 历史 Secret 的数据库时缺少主密钥会拒绝启动；丢失密钥会导致协议认证、动态授权或上游对接无法取得原始凭据。密钥轮换不得删除仍被密文引用的旧版本。
 - **算法说明**：SM4-GCM 用于必须可逆的业务密码；管理员口令使用 PBKDF2-HMAC-SM3 单向派生，不可解密。使用国密算法不等于已经取得商用密码产品认证。
 - **验证状态**：按用户要求未运行测试、构建、lint、数据库升级演练或真实 NAS / 运营商联调；代码状态尚待验证，未标记生产验收完成；本轮未运行测试、构建、lint、数据库升级演练或真实 NAS / LDAP / 上游 RADIUS 联调。
