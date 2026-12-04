@@ -383,11 +383,16 @@
       var accountInfo = $('usageAccountInfo');
       var profile = ((data.account || {}).profile || window.portalAccountProfile || {});
       if (accountInfo) {
+        var account = data.account || {};
         accountInfo.textContent = [
-          '账户状态：' + (profile.status || '未知'),
+          '账户状态：' + (account.status || profile.status || '未知'),
           '姓名：' + (profile.realname || '-'),
           '联系电话：' + (profile.mobile || '-'),
-          '邮箱：' + (profile.email || '-')
+          '邮箱：' + (profile.email || '-'),
+          '余额：' + money(account.cash_fen),
+          '剩余时长：' + duration(Number(account.time_seconds || 0) + Number(account.gift_time_seconds || 0)),
+          '剩余流量：' + bytes(Number(account.bytes_quota || 0) + Number(account.gift_bytes || 0)),
+          '到期时间：' + (account.expire_at || profile.expire_time || '不限')
         ].join('　');
       }
       var flows = data.flows || [];
