@@ -157,10 +157,16 @@
     </div>
 
     <div class="panel" id="panel-usage" hidden>
+      <div class="section-title">账户信息</div>
+      <div id="usageAccountInfo" class="netinfo"></div>
+      <div class="section-title">充值记录</div>
+      <div id="rechargeList"></div>
       <div class="section-title">资产流水</div>
       <div id="flowList"></div>
       <div class="section-title">账单</div>
       <div id="chargeList"></div>
+      <div class="section-title">订单记录</div>
+      <div id="orderList"></div>
       <div class="msg" id="usageMsg"></div>
     </div>
 
@@ -179,6 +185,8 @@
     <div class="panel" id="panel-device" hidden>
       <div class="section-title">当前登录设备</div>
       <div id="deviceInfo" class="netinfo">正在读取设备绑定信息…</div>
+      <div class="section-title">设备列表</div>
+      <div id="deviceList"></div>
       <button class="ghost" id="deviceRefreshBtn" type="button">刷新设备信息</button>
       <button id="deviceUnbindBtn" type="button" disabled>解绑当前设备 MAC</button>
       <div class="msg" id="deviceMsg"></div>
@@ -188,10 +196,12 @@
     <div class="panel" id="panel-password" hidden>
       <div class="row">
         <div><label for="oldPassword">当前密码</label><input id="oldPassword" type="password" autocomplete="current-password"></div>
-        <div><label for="newPassword">新密码</label><input id="newPassword" type="password" autocomplete="new-password"></div>
+        <div><label for="newPassword">新密码（至少 6 位）</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6"></div>
+        <div><label for="confirmPassword">确认新密码</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="6"></div>
         <div style="flex:0 0 auto"><button id="passwordBtn" type="button">确认修改</button></div>
       </div>
       <div class="msg" id="passwordMsg"></div>
+      <p class="empty">修改后新密码用于后续 Portal / RADIUS 认证；当前在线连接不会自动断开。请使用 HTTPS 访问本页面，不要在公共网络中提交密码。</p>
     </div>
   </section>
 
@@ -342,7 +352,9 @@
     return request('/session').then(function (data) {
       var account = data.account || {};
       var session = data.session || {};
+      var profile = account.profile || {};
       $('accountLine').textContent = '账号：' + (data.username || '') +
+        (profile.realname ? '　姓名：' + profile.realname : '') +
         (account.status ? '　账户状态：' + account.status : '');
       var cards = [
         ['认证状态', session.online ? '已上线' : '未上线'],
@@ -350,6 +362,7 @@
         ['剩余时长', duration((Number(account.time_seconds || 0) + Number(account.gift_time_seconds || 0)))],
         ['剩余流量', bytes((Number(account.bytes_quota || 0) + Number(account.gift_bytes || 0)))]
       ];
+      window.portalAccountProfile = profile;
       $('statGrid').innerHTML = cards.map(function (c) {
         return '<div class="stat"><div class="k">' + esc(c[0]) + '</div><div class="v">' + esc(c[1]) + '</div></div>';
       }).join('');
@@ -367,7 +380,25 @@
 
   function loadUsage() {
     return request('/usage').then(function (data) {
+      var accountInfo = $('usageAccountInfo');
+      var profile = (window.portalAccountProfile || {});
+      if (accountInfo) {
+        accountInfo.textContent = [
+          '账户状态：' + (profile.status || '未知'),
+          '姓名：' + (profile.realname || '-'),
+          '联系电话：' + (profile.mobile || '-'),
+          '邮箱：' + (profile.email || '-')
+        ].join('　');
+      }
       var flows = data.flows || [];
+      var rechargeRows = flows.filter(function (r) { return String(r.biz_type || '').toLowerCase() === 'recharge'; });
+      $('rechargeList').innerHTML = rechargeRows.length
+        ? '<table><thead><tr><th>时间</th><th>资产</th><th>金额</th><th>说明</th></tr></thead><tbody>' +
+          rechargeRows.map(function (r) {
+            return '<tr><td>' + esc(r.created_at) + '</td><td>' + esc(r.asset_type) + '</td><td>' +
+              (r.direction === 'IN' ? '+' : '-') + esc(r.amount) + '</td><td>' + esc(r.remark || r.ref_id) + '</td></tr>';
+          }).join('') + '</tbody></table>'
+        : '<div class="empty">暂无充值记录。</div>';
       $('flowList').innerHTML = flows.length
         ? '<table><thead><tr><th>时间</th><th>类型</th><th>说明</th><th>金额</th></tr></thead><tbody>' +
           flows.map(function (r) {
@@ -383,6 +414,14 @@
               money(r.amount_fen) + '</td><td>' + esc(r.status) + '</td></tr>';
           }).join('') + '</tbody></table>'
         : '<div class="empty">暂无账单。</div>';
+      var orders = data.orders || [];
+      $('orderList').innerHTML = orders.length
+        ? '<table><thead><tr><th>订单号</th><th>金额</th><th>渠道</th><th>状态</th><th>创建时间</th></tr></thead><tbody>' +
+          orders.map(function (r) {
+            return '<tr><td>' + esc(r.order_no) + '</td><td>' + money(r.amount_fen) + '</td><td>' +
+              esc(r.channel) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.created_at) + '</td></tr>';
+          }).join('') + '</tbody></table>'
+        : '<div class="empty">暂无订单记录。</div>';
     }).catch(function (err) { setMsg('usageMsg', err.message, 'err'); });
   }
 
@@ -428,6 +467,15 @@
         'NAS Accounting MAC：<b>' + esc(data.nas_session_mac || '尚未确认') + '</b><br>' +
         'NAS 会话核验：<b>' + (data.session_mac_verified ? '已确认' : '未确认') + '</b><br>' +
         '绑定状态：<b>' + (bound ? '已绑定' : '未绑定') + '</b>';
+      var devices = data.devices || [];
+      $('deviceList').innerHTML = devices.length
+        ? '<table><thead><tr><th>MAC</th><th>终端 IP</th><th>NAS</th><th>状态</th><th>最近活动</th></tr></thead><tbody>' +
+          devices.map(function (d) {
+            return '<tr><td>' + esc(d.mac) + (d.current ? '（当前）' : '') + '</td><td>' + esc(d.user_ip || '-') +
+              '</td><td>' + esc(d.nas_addr || '-') + '</td><td>' + (d.online ? '在线' : esc(d.status || '离线')) +
+              '</td><td>' + esc(d.last_seen || '-') + '</td></tr>';
+          }).join('') + '</tbody></table>'
+        : '<div class="empty">暂无设备记录。</div>';
       $('deviceUnbindBtn').disabled = !data.can_unbind;
       if (bound && !data.can_unbind) {
         setMsg('deviceMsg', data.session_mac_verified
@@ -500,14 +548,33 @@
       .then(function () { $('loginBtn').disabled = false; });
   });
 
+  function refreshAfterLogout(remaining) {
+    window.setTimeout(function () {
+      loadStatus().then(function () {
+        request('/session').then(function (data) {
+          var online = !!(data.session && data.session.online);
+          if (!online) {
+            setMsg('statusMsg', 'NAS Accounting 已确认当前账号离线。', 'ok');
+          } else if (remaining > 0) {
+            setMsg('statusMsg', '下线请求已发送，等待 NAS Accounting Stop；正在刷新状态…', '');
+            refreshAfterLogout(remaining - 1);
+          } else {
+            setMsg('statusMsg', '下线请求已发送，但 NAS Accounting 尚未确认离线。可稍后手动刷新。', 'err');
+          }
+        }).catch(function (err) { setMsg('statusMsg', err.message, 'err'); });
+      });
+    }, 2000);
+  }
+
   $('logoutBtn').addEventListener('click', function () {
+    $('logoutBtn').disabled = true;
     setMsg('statusMsg', '正在通知 NAS 下线…', '');
     request('/logout', { method: 'POST', body: {} }).then(function () {
-      sessionStorage.removeItem(TOKEN_KEY);
-      sessionToken = '';
-      showApp(false);
-      setMsg('loginMsg', '已下线，可重新登录。', 'ok');
-    }).catch(function (err) { setMsg('statusMsg', err.message, 'err'); });
+      setMsg('statusMsg', '下线请求已发送，等待 NAS Accounting 更新…', '');
+      refreshAfterLogout(5);
+    }).catch(function (err) {
+      setMsg('statusMsg', err.message, 'err');
+    }).then(function () { $('logoutBtn').disabled = false; });
   });
 
   $('refreshBtn').addEventListener('click', function () { loadTab(currentTab); });
@@ -526,13 +593,29 @@
   });
 
   $('passwordBtn').addEventListener('click', function () {
-    var oldPassword = $('oldPassword').value, newPassword = $('newPassword').value;
-    if (!oldPassword || !newPassword) { setMsg('passwordMsg', '请填写当前密码与新密码。', 'err'); return; }
+    var oldPassword = $('oldPassword').value;
+    var newPassword = $('newPassword').value;
+    var confirmPassword = $('confirmPassword').value;
+    if (!oldPassword || !newPassword || !confirmPassword) {
+      setMsg('passwordMsg', '请填写当前密码、新密码和确认密码。', 'err'); return;
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      setMsg('passwordMsg', '新密码长度必须为 6 到 128 位。', 'err'); return;
+    }
+    if (newPassword !== confirmPassword) {
+      setMsg('passwordMsg', '两次输入的新密码不一致。', 'err'); return;
+    }
+    if (newPassword === oldPassword) {
+      setMsg('passwordMsg', '新密码不能与当前密码相同。', 'err'); return;
+    }
+    $('passwordBtn').disabled = true;
     request('/password', { method: 'POST', body: { current_password: oldPassword, new_password: newPassword } })
       .then(function () {
-        setMsg('passwordMsg', '密码修改成功，下次认证请使用新密码。', 'ok');
-        $('oldPassword').value = ''; $('newPassword').value = '';
-      }).catch(function (err) { setMsg('passwordMsg', err.message, 'err'); });
+        setMsg('passwordMsg', '密码修改成功。新密码用于后续 Portal / RADIUS 认证，当前在线连接不会自动下线。', 'ok');
+        $('oldPassword').value = ''; $('newPassword').value = ''; $('confirmPassword').value = '';
+      }).catch(function (err) {
+        setMsg('passwordMsg', err.message, 'err');
+      }).then(function () { $('passwordBtn').disabled = false; });
   });
 
   $('nasSelect').addEventListener('change', function () {
