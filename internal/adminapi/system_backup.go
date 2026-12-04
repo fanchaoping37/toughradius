@@ -70,6 +70,7 @@ type SystemBackup struct {
 	RealmRoutes []domain.RadiusRealmRoute `json:"realm_routes,omitempty"`
 	PortalNas []domain.PortalNas `json:"portal_nas,omitempty"`
 	OpenAPICredentials []domain.OpenAPICredential `json:"openapi_credentials,omitempty"`
+	WebhookSubscriptions []domain.WebhookSubscription `json:"webhook_subscriptions,omitempty"`
 	SecretRefs []SystemBackupSecretRef `json:"secret_refs,omitempty"`
 	Secrets []SystemBackupSecret `json:"credential_secrets,omitempty"`
 	SecretAudits []domain.CredentialSecretAudit `json:"credential_secret_audits,omitempty"`
@@ -212,6 +213,9 @@ func backupSystem(c echo.Context) error {
 	if err := db.Find(&backup.OpenAPICredentials).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export OpenAPI credentials", err.Error())
 	}
+	if err := db.Find(&backup.WebhookSubscriptions).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to export webhook subscriptions", err.Error())
+	}
 	addRef := func(entity string, id int64, configured, expectedType string) error {
 		if configured == "" { return nil }
 		secretType, ref, ok := secretvault.ParseReference(configured)
@@ -258,6 +262,11 @@ func backupSystem(c echo.Context) error {
 			if err := addRef("openapi", row.ID, configured, domain.SecretTypeOpenAPI); err != nil {
 				return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged OpenAPI credential", err.Error())
 			}
+		}
+	}
+	for i := range backup.WebhookSubscriptions {
+		if err := addRef("webhook", backup.WebhookSubscriptions[i].ID, backup.WebhookSubscriptions[i].Secret, domain.SecretTypeWebhookHMAC); err != nil {
+			return fail(c, http.StatusConflict, "LEGACY_SECRET", "Backup refused: unmanaged webhook signing credential", err.Error())
 		}
 	}
 	for i := range backup.Configs {
@@ -440,6 +449,8 @@ func restoreSystem(c echo.Context) error {
 			for i := range backup.PortalNas { if backup.PortalNas[i].ID == ref.ID { backup.PortalNas[i].Secret, _ = secretvault.Reference(ref.Type, ref.Ref) } }
 		case "openapi":
 			for i := range backup.OpenAPICredentials { if backup.OpenAPICredentials[i].ID == ref.ID { backup.OpenAPICredentials[i].SecretRef = ref.Ref } }
+		case "webhook":
+			for i := range backup.WebhookSubscriptions { if backup.WebhookSubscriptions[i].ID == ref.ID { backup.WebhookSubscriptions[i].Secret, _ = secretvault.Reference(ref.Type, ref.Ref) } }
 		default:
 			if strings.HasPrefix(ref.Entity, "sys_config:") {
 				for i := range backup.Configs {
@@ -493,6 +504,9 @@ func restoreSystem(c echo.Context) error {
 		}
 		if len(backup.OpenAPICredentials) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.OpenAPICredentials).Error; err != nil { return err }
+		}
+		if len(backup.WebhookSubscriptions) > 0 {
+			if err := tx.Clauses(upsert).Create(&backup.WebhookSubscriptions).Error; err != nil { return err }
 		}
 		if len(backup.Nas) > 0 {
 			if err := tx.Clauses(upsert).Create(&backup.Nas).Error; err != nil {
@@ -569,6 +583,7 @@ func validateBackup(b *SystemBackup) error {
 		"realm_routes": len(b.RealmRoutes),
 		"portal_nas": len(b.PortalNas),
 		"openapi_credentials": len(b.OpenAPICredentials),
+		"webhook_subscriptions": len(b.WebhookSubscriptions),
 		"secret_refs": len(b.SecretRefs),
 		"secrets": len(b.Secrets),
 		"secret_audits": len(b.SecretAudits),
@@ -648,6 +663,11 @@ func validateBackup(b *SystemBackup) error {
 			return fmt.Errorf("openapi_credentials[%d]: id and app_key are required", i)
 		}
 	}
+	for i := range b.WebhookSubscriptions {
+		if b.WebhookSubscriptions[i].ID == 0 || strings.TrimSpace(b.WebhookSubscriptions[i].Name) == "" {
+			return fmt.Errorf("webhook_subscriptions[%d]: id and name are required", i)
+		}
+	}
 	for i := range b.Configs {
 		if b.Configs[i].Type == "ldap" && b.Configs[i].Name == "SearchBindPassword" && b.Configs[i].Value != "" {
 			if _, _, ok := secretvault.ParseReference(b.Configs[i].Value); !ok {
@@ -676,6 +696,7 @@ func validateBackup(b *SystemBackup) error {
 			"radius_user": domain.SecretTypeRadiusUserPassword,
 			"portal_nas": domain.SecretTypePortalNAS,
 			"openapi": domain.SecretTypeOpenAPI,
+			"webhook": domain.SecretTypeWebhookHMAC,
 		}
 		if want, exists := expected[ref.Entity]; exists && ref.Type != want {
 			return fmt.Errorf("secret_refs[%d]: unexpected secret type for %s", i, ref.Entity)
@@ -707,6 +728,8 @@ func validateBackup(b *SystemBackup) error {
 				for _, row := range b.PortalNas { if row.ID == ref.ID { found = true; break } }
 			case "openapi":
 				for _, row := range b.OpenAPICredentials { if row.ID == ref.ID { found = true; break } }
+			case "webhook":
+				for _, row := range b.WebhookSubscriptions { if row.ID == ref.ID { found = true; break } }
 			default:
 				return fmt.Errorf("secret_refs[%d]: unknown entity %q", i, ref.Entity)
 			}
