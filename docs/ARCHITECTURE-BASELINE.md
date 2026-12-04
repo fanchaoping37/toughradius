@@ -239,7 +239,9 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 3. LDAP/AD Search Bind 服务账号密码（`ldap.SearchBindPassword`，`LDAP_BIND_PASSWORD`）；
 4. 本地订户账号密码（`radius_user.password`，`RADIUS_USER_PASSWORD`）；
 5. 运营商 PPPoE / 代拨账号密码（`radius_realm_route.mapped_password`，`PPPOE_ACCOUNT_PASSWORD`）；
-6. Portal NAS 历史 Secret 列（`portal_nas.secret`，`PORTAL_NAS`）仅为兼容清理并迁入托管库；普通 Portal V2 没有共享密钥认证，不会读取它参与报文认证；\n7. OpenAPI AppSecret（`sys_openapi_credential.secret_ref`，`OPEN_API`）；\n8. 出站 Webhook HMAC Secret（`sys_webhook_subscription.secret`，`WEBHOOK_HMAC`）。
+6. Portal NAS 历史 Secret 列（`portal_nas.secret`，`PORTAL_NAS`）仅为兼容清理并迁入托管库；普通 Portal V2 没有共享密钥认证，不会读取它参与报文认证；
+7. OpenAPI AppSecret（`sys_openapi_credential.secret_ref`，`OPEN_API`）；
+8. 出站 Webhook HMAC Secret（`sys_webhook_subscription.secret`，`WEBHOOK_HMAC`）。
 
 NAS、上游、LDAP、订户、PPPoE、Portal 历史、OpenAPI、Webhook 字段均不得互换 Secret 类型。Web JWT 等其他类型继续独立管理。
 
@@ -276,7 +278,8 @@ NAS、上游、LDAP、订户、PPPoE、Portal 历史、OpenAPI、Webhook 字段�
    - Portal Challenge/Auth 只执行 Portal 协议定义的 PAP / CHAP 计算；Portal V2 无独立包级 MD5 Authenticator。PPPoE 凭据由外部代拨网关在 PPP PAP / CHAP 模块中按 PPP 规范处理。
    - 解密后的值只传给对应协议处理模块，生命周期限于当前认证 / 报文操作；NAS、上游、Realm 与配置缓存只保存 SecretVault 引用，不缓存解密明文。不得写入日志、API 响应、持久化缓存或诊断报文。
    - 系统设置 API 对 LDAP 密码只返回是否已配置；NAS / 上游 / Webhook API 只返回 `secret_configured`；OpenAPI 凭据 API 不返回 SecretRef；配置版本查询脱敏 SecretVault 引用。配置更新日志不输出配置值。
-   - EAP 按用户要求暂缓，未来恢复时必须接入统一凭据解析服务。\n   - 当前未纳入本轮的独立高敏材料：`sys_cert.private_key` 仍以 PEM 形式存储并随 super operator 备份导出；支付渠道配置凭据仍由 YAML / 环境变量提供。两者需作为证书与支付集成 SecretVault 专项继续审查，不应误认为已纳入 M18。
+   - EAP 按用户要求暂缓，未来恢复时必须接入统一凭据解析服务。
+   - 当前未纳入本轮的独立高敏材料：`sys_cert.private_key` 仍以 PEM 形式存储并随 super operator 备份导出；支付渠道配置凭据仍由 YAML / 环境变量提供。两者需作为证书与支付集成 SecretVault 专项继续审查，不应误认为已纳入 M18。
 5. **运维要求**：升级前完整备份数据库与密钥环；不得在数据库恢复后丢失对应 KeyVersion；密钥轮换先配置新旧双 Key，再逐步重加密并确认无旧版本引用后才能退役旧 Key。生产部署还需结合密码模块合规认证要求评估商用密码产品与密钥托管设施，不能仅凭使用 SM 算法宣称已通过商密认证。
 ---
 
@@ -857,4 +860,4 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 | 2026-12-04 | `7ae35b0b`（M18 外部对接凭据收敛，未测试） | NAS / 上游 RADIUS / LDAP Search Bind / Portal 历史 Secret 纳入 SecretVault 独立类型；启动监听前迁移旧明文，引用类型校验并验证现存密文；NAS / 上游管理 API 只返回配置状态；NAS 与代理缓存只保存引用，协议操作内按需解密；ConfigManager 不缓存 LDAP 明文，系统设置 API 对敏感配置脱敏且不再记录配置值。新增 LDAP Search Bind 凭据解密入口；Portal V2 不使用历史 Portal Secret。同步前端密码字段留空保持现有凭据、Secret 类型选项与协议算法边界说明。RADIUS PAP / CHAP / MS-CHAPv2 与 Portal CHAP 严格分开，SM4/SM3 不参与线上协议计算。**按用户要求未运行测试、构建、lint、数据库迁移演练或真实设备联调；不得视为生产验收。** |
 | 2026-12-04 | `d3f39255`（M18 AAA 全局凭据国密迁移，未测试） | `internal/secretvault` 新写入改为 SM4-128-GCM，SM3 派生数据密钥，AAD 绑定类型/引用/版本，指纹统一改为主密钥派生 HMAC-SM3；保留旧 AES-256-GCM 解密和旧指纹校验。`radius_user.password` 与 `radius_realm_route.mapped_password` 分别迁移为 `RADIUS_USER_PASSWORD` / `PPPOE_ACCOUNT_PASSWORD` 类型 SM4-GCM 引用，启动时幂等迁移并清空订户明文列；旧中间态缺少可恢复密文时启动失败关闭，代理只通过类型限定 resolver 获取运营商密码，API 不回显。RADIUS 本地 PAP/CHAP/MS-CHAP 统一使用解密后的订户口令完成协议校验。`sys_opr.password` 新格式改为 PBKDF2-HMAC-SM3（600000 次迭代、独立随机盐）；历史 bcrypt 在成功登录后以条件更新方式升级，防止并发改密覆盖；重置工具与管理端创建/改密共用新格式。demo-seed 已改为只写 SM4 Secret 引用，不再写旧 hash 字段。**LDAP SearchBindPassword 仍待迁移；EAP 按用户要求暂缓；未运行测试/构建/lint/数据库迁移演练/设备联调。**
-| 2026-12-04 | `61f905a9`（全链路 SecretVault 入口审查与运维恢复加固；未测试） | 运行时统一拒绝明文 Secret fallback；LDAP ConfigManager 与配置发布/回滚验证引用；OpenAPI 去除环境明文凭据旁路；Webhook HMAC 纳入 `WEBHOOK_HMAC` 并在发送/重试时按操作解密；启动前验证所有 Vault 记录与 active 版本唯一性；系统备份 9.1 加入 NAS / 上游 / Realm / Portal / OpenAPI / Webhook 引用、密文与审计记录，恢复前校验 KeyRing、GCM 与目标引用，冲突 active 版本先退役；完整备份/恢复限 super operator；拒绝无法携带凭据的旧 9.0 NAS/用户备份。用户批量导入继续走统一 credential.Manager；NAS / 上游 / PPPoE / 用户 / Webhook 凭据轮换复用同一类型化引用写入新版本并自动退役旧 active。另记录 `sys_cert.private_key` 与支付渠道配置仍需独立 SecretVault 专项。按要求未运行测试/构建/lint/数据库演练/联调。 |\n
+| 2026-12-04 | `61f905a9`（全链路 SecretVault 入口审查与运维恢复加固；未测试） | 运行时统一拒绝明文 Secret fallback；LDAP ConfigManager 与配置发布/回滚验证引用；OpenAPI 去除环境明文凭据旁路；Webhook HMAC 纳入 `WEBHOOK_HMAC` 并在发送/重试时按操作解密；启动前验证所有 Vault 记录与 active 版本唯一性；系统备份 9.1 加入 NAS / 上游 / Realm / Portal / OpenAPI / Webhook 引用、密文与审计记录，恢复前校验 KeyRing、GCM 与目标引用，冲突 active 版本先退役；完整备份/恢复限 super operator；拒绝无法携带凭据的旧 9.0 NAS/用户备份。用户批量导入继续走统一 credential.Manager；NAS / 上游 / PPPoE / 用户 / Webhook 凭据轮换复用同一类型化引用写入新版本并自动退役旧 active。另记录 `sys_cert.private_key` 与支付渠道配置仍需独立 SecretVault 专项。按要求未运行测试/构建/lint/数据库演练/联调。 |
