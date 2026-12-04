@@ -348,6 +348,7 @@ type SystemRestoreResult struct {
 	OpenAPICredentials int `json:"openapi_credentials"`
 	WebhookSubscriptions int `json:"webhook_subscriptions"`
 	SecretAudits int `json:"credential_secret_audits"`
+	RestartRequired bool `json:"restart_required"`
 	Upstreams int `json:"upstreams"`
 	RealmRoutes int `json:"realm_routes"`
 	PortalNas int `json:"portal_nas"`
@@ -589,6 +590,7 @@ func restoreSystem(c echo.Context) error {
 		}
 		result.Secrets = len(secretRows)
 		result.SecretAudits = len(backup.SecretAudits)
+		result.RestartRequired = true
 		return nil
 	})
 	if err != nil {
