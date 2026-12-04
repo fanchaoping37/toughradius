@@ -221,7 +221,7 @@ func (m *CoATaskManager) Execute(ctx context.Context, task *domain.RadiusCoATask
 		}
 		secret = resolved
 	}
-	target := CoATarget{Addr: task.NasAddr, Port: task.NasPort, Secret: secret}
+	target := CoATarget{Addr: task.NasAddr, Port: task.NasPort, Secret: secret, secretResolved: secret != ""}
 	var result *CoAResult
 	var err error
 	switch task.Action {
