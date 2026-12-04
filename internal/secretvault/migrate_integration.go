@@ -77,6 +77,19 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 		return fmt.Errorf("load LDAP search bind credential: %w", err)
 	}
 
+	var openAPIRows []domain.OpenAPICredential
+	if err := db.WithContext(ctx).Where("status = ?", "active").Find(&openAPIRows).Error; err != nil {
+		return fmt.Errorf("load OpenAPI credential references: %w", err)
+	}
+	for _, row := range openAPIRows {
+		if row.SecretRef == "" || row.SecretRef != row.AppKey {
+			return fmt.Errorf("OpenAPI credential id=%d has an invalid managed secret reference", row.ID)
+		}
+		if _, _, err := vault.Resolve(ctx, domain.SecretTypeOpenAPI, row.SecretRef); err != nil {
+			return fmt.Errorf("resolve OpenAPI credential id=%d: %w", row.ID, err)
+		}
+	}
+
 	// Validate every stored version, including credentials not represented by
 	// the NAS/LDAP/Realm models (for example OpenAPI client secrets). This makes
 	// missing master-key versions and damaged ciphertext a startup failure
