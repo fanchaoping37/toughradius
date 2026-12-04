@@ -26,7 +26,7 @@ type SysOpr struct {
 	Mobile    string    `json:"mobile" form:"mobile"`
 	Email     string    `json:"email" form:"email"`
 	Username  string    `json:"username" form:"username"`
-	Password  string    `json:"password" form:"password"`
+	Password  string    `json:"-" form:"-"`
 	Level     string    `json:"level" form:"level"`
 	Status    string    `json:"status" form:"status"`
 	Remark    string    `json:"remark" form:"remark"`
