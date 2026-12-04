@@ -343,11 +343,11 @@ func (s *RadiusService) CheckRequestSecret(r *radius.Packet, secret []byte) erro
 }
 
 func (s *AuthService) GetLocalPassword(user *domain.RadiusUser, isMacAuth bool) (string, error) {
-	if isMacAuth {
-		return user.MacAddr, nil
-	}
 	if user == nil {
 		return "", errors.New("subscriber credential is unavailable")
+	}
+	if isMacAuth {
+		return user.MacAddr, nil
 	}
 	if user.PasswordSecretRef != "" {
 		if s.Secrets == nil {
@@ -360,7 +360,7 @@ func (s *AuthService) GetLocalPassword(user *domain.RadiusUser, isMacAuth bool) 
 		return password, nil
 	}
 	// Plaintext is migration-only. Runtime authentication fails closed if a
-	// user has no verifier and vault reference.
+	// user has no managed vault reference.
 	return "", errors.New("managed subscriber credential is unavailable")
 }
 
