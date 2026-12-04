@@ -71,6 +71,7 @@ type CoATarget struct {
 	// Port is the NAS CoA/Disconnect UDP port. When zero or negative,
 	// DefaultCoAPort (3799) is used.
 	Port int
+	secretResolved bool // true only for a request-scoped value resolved by the durable task worker
 }
 
 // endpoint renders the "host:port" destination, applying the default CoA port
@@ -314,6 +315,9 @@ func (s *CoAService) CoA(ctx context.Context, target CoATarget, id SessionIdenti
 // resolveTargetSecret decrypts the NAS shared secret for one outbound CoA/DM
 // exchange. CoATarget and session lookups retain only the SecretVault reference.
 func (s *CoAService) resolveTargetSecret(ctx context.Context, target CoATarget) (CoATarget, error) {
+	if target.secretResolved {
+		return target, nil
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
