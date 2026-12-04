@@ -78,7 +78,7 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 	}
 
 	var openAPIRows []domain.OpenAPICredential
-	if err := db.WithContext(ctx).Where("status = ?", "active").Find(&openAPIRows).Error; err != nil {
+	if err := db.WithContext(ctx).Find(&openAPIRows).Error; err != nil {
 		return fmt.Errorf("load OpenAPI credential references: %w", err)
 	}
 	for _, row := range openAPIRows {
