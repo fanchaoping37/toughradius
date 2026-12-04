@@ -70,10 +70,14 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 	if err := db.WithContext(ctx).
 		Where("password <> '' OR password_hash <> '' OR password_secret_ref <> ''").
 		Order("id ASC").Find(&users).Error; err != nil { return err }
-	if len(users) == 0 { return nil }
+	var routes []domain.RadiusRealmRoute
+	if err := db.WithContext(ctx).Where("mapped_password <> ''").Order("id ASC").Find(&routes).Error; err != nil { return err }
+	if len(users) == 0 && len(routes) == 0 { return nil }
+
 	manager, err := New(db)
 	if err != nil { return err }
 	if !manager.vault.Available() { return secretvault.ErrNoMasterKey }
+
 	for i := range users {
 		user := &users[i]
 		plaintext := user.Password
@@ -86,14 +90,33 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 		}
 		record, err := manager.SetPassword(ctx, user.ID, plaintext, "system:credential-migration", "")
 		if err != nil { return fmt.Errorf("migrate subscriber credential id=%d: %w", user.ID, err) }
-		result := db.WithContext(ctx).Model(&domain.RadiusUser{}).
-			Where("id = ?", user.ID).
+		result := db.WithContext(ctx).Model(&domain.RadiusUser{}).Where("id = ?", user.ID).
 			Updates(map[string]interface{}{
 				"password": "", "password_hash": "", "password_secret_ref": record.SecretRef,
 				"updated_at": time.Now().UTC(),
 			})
 		if result.Error != nil { return result.Error }
 		if result.RowsAffected != 1 { return fmt.Errorf("migrate subscriber credential id=%d: row not updated", user.ID) }
+	}
+
+	for i := range routes {
+		route := &routes[i]
+		if typ, _, ok := secretvault.ParseReference(route.MappedPassword); ok {
+			if typ != domain.SecretTypePPPoEPassword {
+				return fmt.Errorf("realm route id=%d references an unexpected secret type", route.ID)
+			}
+			continue
+		}
+		ref := "realm-route-pppoe-" + strconv.FormatInt(route.ID, 10) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		if _, _, err := manager.vault.Store(ctx, domain.SecretTypePPPoEPassword, ref, route.MappedPassword, "system:credential-migration", ""); err != nil {
+			return fmt.Errorf("migrate PPPoE account credential route_id=%d: %w", route.ID, err)
+		}
+		managedRef, err := secretvault.Reference(domain.SecretTypePPPoEPassword, ref)
+		if err != nil { return err }
+		result := db.WithContext(ctx).Model(&domain.RadiusRealmRoute{}).Where("id = ?", route.ID).
+			Update("mapped_password", managedRef)
+		if result.Error != nil { return result.Error }
+		if result.RowsAffected != 1 { return fmt.Errorf("migrate PPPoE account credential route_id=%d: row not updated", route.ID) }
 	}
 	return nil
 }
