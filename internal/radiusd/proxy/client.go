@@ -42,8 +42,16 @@ func (s *Service) ForwardAuth(ctx context.Context, orig *radius.Request, route *
 	if up == nil {
 		return &forwardResult{Err: ErrNoUpstream}
 	}
+	resolvedUp, err := s.resolveUpstreamSecret(ctx, up)
+	if err != nil {
+		return &forwardResult{Err: err, Upstream: up}
+	}
+	resolvedRoute, err := s.resolveRoutePassword(ctx, route)
+	if err != nil {
+		return &forwardResult{Err: err, Upstream: up}
+	}
 
-	packet, err := buildUpstreamPacket(orig.Packet, up, route, username)
+	packet, err := buildUpstreamPacket(orig.Packet, resolvedUp, resolvedRoute, username)
 	if err != nil {
 		return &forwardResult{Err: err, Upstream: up}
 	}
@@ -51,7 +59,7 @@ func (s *Service) ForwardAuth(ctx context.Context, orig *radius.Request, route *
 		return &forwardResult{Err: ErrEAPNotSupported, Upstream: up}
 	}
 
-	resp, err := s.send(ctx, packet, fmt.Sprintf("%s:%d", up.Addr, authPortOf(up)))
+	resp, err := s.send(ctx, packet, fmt.Sprintf("%s:%d", resolvedUp.Addr, authPortOf(resolvedUp)))
 	if err != nil {
 		app.IncRadiusMetric(app.MetricsRadiusProxyAuthFail)
 		zap.L().Warn("radius proxy auth forward failed",
@@ -63,7 +71,7 @@ func (s *Service) ForwardAuth(ctx context.Context, orig *radius.Request, route *
 		)
 		return &forwardResult{Err: err, Upstream: up}
 	}
-	if err := verifyUpstreamMessageAuthenticator(resp, []byte(up.Secret)); err != nil {
+	if err := verifyUpstreamMessageAuthenticator(resp, []byte(resolvedUp.Secret)); err != nil {
 		app.IncRadiusMetric(app.MetricsRadiusProxyAuthFail)
 		zap.L().Warn("radius proxy upstream response message-authenticator invalid",
 			zap.String("namespace", "proxy"),
@@ -108,13 +116,18 @@ func (s *Service) ForwardAcctTo(ctx context.Context, orig *radius.Request, route
 		return
 	}
 
-	packet, err := buildUpstreamPacket(orig.Packet, up, route, username)
+	resolvedUp, err := s.resolveUpstreamSecret(ctx, up)
+	if err != nil {
+		app.IncRadiusMetric(app.MetricsRadiusProxyAcctFail)
+		return
+	}
+	packet, err := buildUpstreamPacket(orig.Packet, resolvedUp, route, username)
 	if err != nil || hasEAPMessage(packet) {
 		app.IncRadiusMetric(app.MetricsRadiusProxyAcctFail)
 		return
 	}
 
-	if _, err := s.send(ctx, packet, fmt.Sprintf("%s:%d", up.Addr, acctPortOf(up))); err != nil {
+	if _, err := s.send(ctx, packet, fmt.Sprintf("%s:%d", resolvedUp.Addr, acctPortOf(resolvedUp))); err != nil {
 		app.IncRadiusMetric(app.MetricsRadiusProxyAcctFail)
 		zap.L().Warn("radius proxy acct forward failed",
 			zap.String("namespace", "proxy"),
@@ -142,12 +155,17 @@ func (s *Service) ReplicatePacket(orig *radius.Packet, enrichClass string) {
 		return
 	}
 	for _, up := range targets {
-		packet, err := buildReplicaPacket(orig, up, enrichClass)
+		resolvedUp, resolveErr := s.resolveUpstreamSecret(context.Background(), up)
+		if resolveErr != nil {
+			app.IncRadiusMetric(app.MetricsRadiusProxyReplicateFail)
+			continue
+		}
+		packet, err := buildReplicaPacket(orig, resolvedUp, enrichClass)
 		if err != nil {
 			app.IncRadiusMetric(app.MetricsRadiusProxyReplicateFail)
 			continue
 		}
-		target := fmt.Sprintf("%s:%d", up.Addr, authPortOf(up))
+		target := fmt.Sprintf("%s:%d", resolvedUp.Addr, authPortOf(resolvedUp))
 		go func(p *radius.Packet, name, addr string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
