@@ -69,11 +69,10 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 }
 
 func migrateField(ctx context.Context, db *gorm.DB, vault *Provider, secretType, ref, configured string, persist func(string) error) error {
-	configured = strings.TrimSpace(configured)
-	if configured == "" {
+	if strings.TrimSpace(configured) == "" {
 		return nil
 	}
-	if actualType, actualRef, ok := ParseReference(configured); ok {
+	if actualType, actualRef, ok := ParseReference(strings.TrimSpace(configured)); ok {
 		if actualType != secretType {
 			return fmt.Errorf("secret reference type mismatch: expected %s, got %s", secretType, actualType)
 		}
