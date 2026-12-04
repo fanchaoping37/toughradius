@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"crypto/hmac"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"gorm.io/gorm"
 )
 
@@ -53,8 +55,14 @@ func enableOpenAPI(t *testing.T) (*echo.Echo, app.AppContext) {
 	idempotencyData = newTTLCache(24 * time.Hour)
 	cfg := appCtx.Config()
 	cfg.OpenAPI.Enabled = true
-	cfg.OpenAPI.Credentials = map[string]string{"test-app": "test-app-secret"}
 	cfg.OpenAPI.QPS = 100
+	vault, err := secretvault.New(db)
+	require.NoError(t, err)
+	_, _, err = vault.Store(context.Background(), domain.SecretTypeOpenAPI, "test-app", "test-app-secret", "test", "")
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&domain.OpenAPICredential{
+		ID: 1, AppKey: "test-app", SecretRef: "test-app", Status: "active",
+	}).Error)
 	openTestDB, openTestApp = db, appCtx
 	return setupTestEcho(), appCtx
 }
