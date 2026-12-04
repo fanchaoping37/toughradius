@@ -2,8 +2,8 @@ package domain
 
 import "time"
 
-// Managed secret types. RADIUS NAS, upstream RADIUS, Portal client,
-// Portal MAC-Trigger and Web JWT secrets must never be interchangeable.
+// Managed secret types are purpose-separated. NAS/upstream/Portal secrets,
+// subscriber credentials and PPPoE operator credentials must never be interchangeable.
 const (
 	SecretTypeNASRADIUS        = "NAS_RADIUS"
 	SecretTypeUpstreamRADIUS   = "RADIUS_UPSTREAM"
