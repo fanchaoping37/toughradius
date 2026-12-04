@@ -288,7 +288,7 @@ const macBindingShowActions = (
       method="DELETE"
       useRecord
       color="error"
-      confirmText="删除后该 MAC 绑定记录不可恢复。"
+      confirmText="只删除 Portal 终端登记历史记录，不会清除 radius_user 的权威 MAC 绑定；如需真正解绑，请使用上方“解绑用户 MAC”。删除后该登记记录不可恢复。"
     />
   </TopToolbar>
 );
