@@ -164,7 +164,7 @@ POST /api/v1/portal-nases
 页面加载时调用 `GET /api/v1/portal/web/bootstrap?<原查询串>&profile=<页面路径>`，服务端解析
 重定向参数 / 请求源 IP、确定目标 NAS；当 MAC 绑定查询启用且终端 MAC 有唯一有效绑定时，服务端把 `RadiusUser.Username` 写入签名 `binding_token` 并返回 `bound_username`，登录页预填且锁定账号字段，用户输入密码后仍由 Portal Challenge/Auth 完成 Web 认证。
 无法确定 NAS 时返回 `need_selection=true` 与 `nas_options`，页面让用户选择。
-所有 `/api/v1/portal/web/*` 均免管理 JWT，但受绑定令牌 / 会话令牌保护并做限流。
+所有 `/api/v1/portal/web/*` 均免管理 JWT，但受绑定令牌 / 会话令牌保护并做限流。 生产环境必须通过 HTTPS 提供登录页和自助 API：浏览器会把账号密码提交给本系统，Portal CHAP 只保护 Portal Auth 属性，不会加密浏览器到本系统的 HTTP 链路。
 
 ```text
 1. POST /api/v1/portal/web/login
