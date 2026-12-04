@@ -115,3 +115,25 @@ func storeManagedSecret(c echo.Context, secretType, ref, value string) (string, 
 	}
 	return reference, nil
 }
+
+
+// rotateManagedSecret writes a new version under the existing typed reference,
+// so SecretVault retires the previous active version instead of leaving an
+// orphaned active credential after every admin update.
+func rotateManagedSecret(c echo.Context, secretType, currentReference, fallbackRef, value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	ref := fallbackRef
+	if currentReference != "" {
+		actualType, actualRef, ok := secretvault.ParseReference(currentReference)
+		if !ok {
+			return "", secretvault.ErrInvalidReference
+		}
+		if actualType != secretType {
+			return "", secretvault.ErrInvalidType
+		}
+		ref = actualRef
+	}
+	return storeManagedSecret(c, secretType, ref, value)
+}
