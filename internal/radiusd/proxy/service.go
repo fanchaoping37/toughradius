@@ -87,8 +87,8 @@ func NewService(provider Provider, timeout time.Duration, retry int) *Service {
 }
 
 // SetSecretResolver enables managed secret references for upstreams. It must
-// be set before the first route match; the cache is invalidated to force a
-// refresh with resolved credentials.
+// be set before the first route match; the cache is invalidated so only typed
+// references are reloaded. Plaintext is never published into the cache.
 func (s *Service) SetSecretResolver(resolver SecretResolver) {
 	if s == nil {
 		return
@@ -106,6 +106,9 @@ const cacheTTL = 30 * time.Second
 func (s *Service) resolveUpstreamSecret(ctx context.Context, upstream *domain.RadiusUpstream) (*domain.RadiusUpstream, error) {
 	if upstream == nil {
 		return nil, ErrNoUpstream
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	resolved := *upstream
 	if s.resolveSecret == nil {
@@ -127,6 +130,9 @@ func (s *Service) resolveUpstreamSecret(ctx context.Context, upstream *domain.Ra
 func (s *Service) resolveRoutePassword(ctx context.Context, route *domain.RadiusRealmRoute) (*domain.RadiusRealmRoute, error) {
 	if route == nil {
 		return nil, ErrNoUpstream
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	resolved := *route
 	if resolved.MappedPassword == "" {
