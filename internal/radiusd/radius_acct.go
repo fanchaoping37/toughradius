@@ -69,9 +69,14 @@ func (s *AcctService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
 		return
 	}
 
-	// Reset packet secret
-	r.Secret = []byte(nas.Secret)
-	r.Secret = []byte(nas.Secret) //nolint:staticcheck
+	// Resolve the NAS secret for this Accounting protocol operation only.
+	nasSecret, err := s.ResolveNASSecret(r.Context(), nas)
+	if err != nil {
+		s.logAcctError("resolve_nas_secret", nasrip, "", err)
+		return
+	}
+	r.Secret = nasSecret
+	r.Secret = nasSecret //nolint:staticcheck
 
 	statusType := rfc2866.AcctStatusType_Get(r.Packet)
 
@@ -93,7 +98,7 @@ func (s *AcctService) ServeRADIUS(w radius.ResponseWriter, r *radius.Request) {
 	// packets are signed with a keyed Request Authenticator (RFC 2866). A mismatch
 	// means the request is forged or the NAS is misconfigured, so it must be
 	// dropped before any session state is mutated.
-	if err := s.CheckRequestSecret(r.Packet, []byte(nas.Secret)); err != nil {
+	if err := s.CheckRequestSecret(r.Packet, nasSecret); err != nil {
 		s.logAcctError("verify_secret", nasrip, username, err)
 		return
 	}
