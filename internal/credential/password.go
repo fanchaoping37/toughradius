@@ -95,6 +95,15 @@ func (m *Manager) VerifyPassword(user *domain.RadiusUser, candidate string) bool
 // It intentionally fails startup when legacy credentials exist but the
 // encryption master key is unavailable; it never silently keeps plaintext.
 func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
+	var inconsistent int64
+	if err := db.WithContext(ctx).Model(&domain.RadiusUser{}).
+		Where("(password_hash <> '' AND password_secret_ref = '') OR (password_hash = '' AND password_secret_ref <> '')").
+		Count(&inconsistent).Error; err != nil {
+		return err
+	}
+	if inconsistent > 0 {
+		return fmt.Errorf("found %d subscriber credentials with incomplete hash/vault metadata", inconsistent)
+	}
 	var count int64
 	if err := db.WithContext(ctx).Model(&domain.RadiusUser{}).Where("password <> ''").Count(&count).Error; err != nil {
 		return err
