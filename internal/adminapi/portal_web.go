@@ -817,9 +817,11 @@ func PortalWebPassword(c echo.Context) error {
 		return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在", nil)
 	}
 	if user.Password != payload.CurrentPassword {
+		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=current_password_mismatch")
 		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
 	}
 	if payload.NewPassword == payload.CurrentPassword {
+		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=password_unchanged")
 		return fail(c, http.StatusBadRequest, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同", nil)
 	}
 	now := time.Now().UTC()
@@ -829,6 +831,7 @@ func PortalWebPassword(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
 	}
 	if res.RowsAffected != 1 {
+		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=concurrent_password_change")
 		return fail(c, http.StatusConflict, "PASSWORD_CHANGED", "密码状态已变化，请重新登录后重试", nil)
 	}
 	portalWebAudit(c, session.Username, "portal_web:password", "status=changed")
