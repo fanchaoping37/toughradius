@@ -80,6 +80,9 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 		user := &users[i]
 		plaintext := user.Password
 		needsMigration := plaintext != ""
+		if plaintext == "" && user.PasswordHash != "" && user.PasswordSecretRef == "" {
+			return fmt.Errorf("subscriber credential id=%d has a one-way verifier but no recoverable SM4 secret; reset password before startup", user.ID)
+		}
 		if plaintext == "" && user.PasswordSecretRef != "" {
 			var secret domain.CredentialSecret
 			if err := db.WithContext(ctx).Where("type = ? AND ref = ? AND status = ?", domain.SecretTypeRadiusUserPassword, user.PasswordSecretRef, secretvault.StatusActive).First(&secret).Error; err != nil {
