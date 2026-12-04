@@ -7,6 +7,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 	"github.com/talkincode/toughradius/v9/internal/radiusd/proxy"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
@@ -77,6 +79,18 @@ type realmRoutePayload struct {
 	DialAttrsJSON  string `json:"dial_vendor_attrs_json" validate:"omitempty,max=4000"`
 	Status         string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	Remark         string `json:"remark" validate:"omitempty,max=500"`
+}
+
+func storeMappedPPPoEPassword(c echo.Context, password string) (string, error) {
+	password = strings.TrimSpace(password)
+	if password == "" { return "", nil }
+	vault, err := secretvault.New(GetDB(c))
+	if err != nil { return "", err }
+	ref := "realm-route-pppoe-" + strconv.FormatInt(common.UUIDint64(), 10)
+	if _, _, err := vault.Store(c.Request().Context(), domain.SecretTypePPPoEPassword, ref, password, "admin:realm-route", c.RealIP()); err != nil {
+		return "", err
+	}
+	return secretvault.Reference(domain.SecretTypePPPoEPassword, ref)
 }
 
 // ListUpstreams handles GET /api/v1/radius-upstreams.
@@ -348,6 +362,10 @@ func CreateRealmRoute(c echo.Context) error {
 		})
 	}
 
+	mappedPasswordRef, err := storeMappedPPPoEPassword(c, payload.MappedPassword)
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store PPPoE account password", nil)
+	}
 	item := domain.RadiusRealmRoute{
 		NodeId:              payload.NodeId,
 		Realm:               payload.Realm,
@@ -355,7 +373,7 @@ func CreateRealmRoute(c echo.Context) error {
 		UpstreamIds:         payload.UpstreamIds,
 		UserPrefix:          payload.UserPrefix,
 		UserSuffix:          payload.UserSuffix,
-		MappedPassword:      payload.MappedPassword,
+		MappedPassword:      mappedPasswordRef,
 		AcctMode:            domain.AcctModeBoth,
 		DialVendor:          payload.DialVendor,
 		DialFilterID:        payload.DialFilterID,
@@ -430,7 +448,11 @@ func UpdateRealmRoute(c echo.Context) error {
 		item.UserSuffix = payload.UserSuffix
 	}
 	if payload.MappedPassword != "" {
-		item.MappedPassword = payload.MappedPassword
+		mappedPasswordRef, storeErr := storeMappedPPPoEPassword(c, payload.MappedPassword)
+		if storeErr != nil {
+			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store PPPoE account password", nil)
+		}
+		item.MappedPassword = mappedPasswordRef
 	}
 	if payload.AcctMode != "" {
 		item.AcctMode = payload.AcctMode
