@@ -45,6 +45,7 @@
 | M13 | 双语文档站点（mdbook） | TR-F023 | P2（优先） | 已交付 |
 | M14 | 认证后端扩展（LDAP / AD bind，PAP 族） | TR-F025 | P2 | 进行中 |
 | M15 | Portal V2 普通交互、通知与 MAC 绑定协议闭环 | TR-F006 / TR-F018 | P1 | 源码已修正，未测试 / 待设备验收 |
+| M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 
 ---
 
@@ -342,6 +343,17 @@
 - [x] M15.5 普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 统一采用 16 字节固定头，删除 Portal 整包 MD5 Authenticator 编码/校验，保留 CHAP `ChapPassWord` 的 MD5；NAS 来源改由登记源地址 / allow-list 约束，ACK 按精确 NAS endpoint、UserIP、SerialNo 与预期响应 Type 关联；Type 49 回显已确认的 MAC/BAS-IP/NAS-ID TLV，不臆造成功响应用户名属性；Portal NAS 启动注册与管理 API 不再要求或解析 Secret，历史数据库列隐藏保留。
 - [x] M15.6 根据用户提供的完整交互抓包，修正 SerialNo 为逐请求分配、ReqID 为 Challenge 返回的认证关联值；AFF_ACK_AUTH 沿用 Auth 请求的 SerialNo/ReqID；Type 8 NTF_LOGOUT 入站后按官方流程回复 ACK_NTF_LOGOUT(0x0d)（目标设备 ACK 字段布局待抓包确认）；Type 14 为 Portal→NAS 心跳，提供显式单向发送方法，不作为入站通知；Type 50/52 NTF_MACUSER_LOGON/LOGOUT 解析与事件分发；Type 52 不生成 RADIUS Accounting-Stop，计数器不替代 RADIUS Accounting。源码直接提交 develop，未运行测试/构建/lint。
 - **交付状态**：源码与文档已直接提交 `develop`；未运行测试 / 构建 / lint，真实 NAS 联调待验证；无需功能分支或 PR。
+
+## M16 — Portal 用户设备管理
+
+- **关联编号**：`TR-F006` / `TR-F018`
+- **目标**：让当前 Portal 登录用户查看自己的设备 MAC，并且只能解绑当前签名会话对应、仍与账号权威绑定一致的 MAC。
+- [x] M16.1 增加当前会话设备 MAC 查询 API；账号只从签名会话令牌取得，不接受客户端 username。
+- [x] M16.2 增加当前设备 MAC 解绑 API；令牌 MAC 必须非空，且规范化后与 `radius_user.mac_addr` 一致，并要求 `bind_mac > 0`。
+- [x] M16.3 在单一数据库事务中清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新修改时间并写 `sys_opr_log`；同步禁用非权威的 `portal_mac_binding` 终端登记记录。
+- [x] M16.4 托管 Portal 页面新增「设备管理」标签、MAC 展示、解绑确认和结果反馈。
+- [x] M16.5 明确 Type 48 与 RADIUS MAC 绑定策略共享 `radius_user` 权威字段；解绑提交后 Type 48 不再命中，RADIUS `MacBindChecker` 不再使用旧 MAC 进行绑定比较。
+- **交付状态**：代码与页面直接提交 `develop`；按用户要求未运行测试、构建、lint 或真实 NAS 联调，需后续验证数据库事务、各数据库方言的 MAC 规范化 SQL 与 RADIUS 策略实际效果。
 
 ## Agent 排期约定
 
