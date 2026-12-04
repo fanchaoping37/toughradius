@@ -113,11 +113,11 @@ func MigrateLegacyPasswords(ctx context.Context, db *gorm.DB) error {
 	for i := range routes {
 		route := &routes[i]
 		if strings.HasPrefix(route.MappedPassword, secretvault.ReferencePrefix) {
-			typ, _, ok := secretvault.ParseReference(route.MappedPassword)
+			typ, ref, ok := secretvault.ParseReference(route.MappedPassword)
 			if !ok || typ != domain.SecretTypePPPoEPassword {
 				return fmt.Errorf("realm route id=%d has an invalid or unexpected managed secret reference", route.ID)
 			}
-			if _, _, err := manager.vault.Resolve(ctx, typ, strings.TrimPrefix(route.MappedPassword, secretvault.ReferencePrefix+typ+"/")); err != nil {
+			if _, _, err := manager.vault.Resolve(ctx, typ, ref); err != nil {
 				return fmt.Errorf("resolve realm route credential id=%d: %w", route.ID, err)
 			}
 			continue
