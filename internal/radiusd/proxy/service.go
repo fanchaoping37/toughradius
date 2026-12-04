@@ -132,6 +132,18 @@ func (s *Service) refresh() {
 		return
 	}
 
+	// Resolve mapped operator credentials before publishing route cache entries.
+	for _, route := range routes {
+		if route.MappedPassword == "" || s.resolveSecret == nil { continue }
+		password, err := s.resolveSecret(context.Background(), route.MappedPassword, domain.SecretTypePPPoEPassword)
+		if err != nil {
+			zap.L().Warn("proxy: resolve PPPoE account password failed", zap.Int64("route_id", route.ID), zap.Error(err))
+			route.MappedPassword = ""
+			continue
+		}
+		route.MappedPassword = password
+	}
+
 	next := make(map[int64]*domain.RadiusUpstream, len(ups))
 	for _, u := range ups {
 		resolved := u
