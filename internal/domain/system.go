@@ -10,6 +10,7 @@ type SysConfig struct {
 	Type      string    `gorm:"index" json:"type" form:"type"`
 	Name      string    `gorm:"index" json:"name" form:"name"`
 	Value     string    `json:"value" form:"value"`
+	SecretConfigured bool `gorm:"-" json:"secret_configured"`
 	Remark    string    `json:"remark" form:"remark"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
