@@ -4,7 +4,7 @@
 > 更新日期：2026-12-04
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`f8ae762de961e2183feb7c55507f36333bae84f8`（Portal 自助服务第四阶段：设备列表、订单/充值/账户展示、密码修改反馈与审计、主动下线状态轮询；管理员 MAC 解绑同步清除 radius_user 权威绑定并审计；本轮未运行测试/构建/lint）
+> 基准提交：`d11b85a13482092f882a427e0b46861494ca1cd4`（AAA 本地订户凭据安全迁移：bcrypt PAP verifier + AES-256-GCM CHAP/MS-CHAP 密文凭据、启动时旧明文迁移、管理/导入/Portal/演示数据统一写入；未运行测试/构建/lint；Realm 映射密码与 LDAP bind 密码仍待统一迁移）
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -246,6 +246,15 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 `TOUGHRADIUS_REQUIRE_MANAGED_SECRETS=true` 时拒绝明文 Secret；主密钥环由
 `TOUGHRADIUS_SECRET_MASTER_KEYS` / `TOUGHRADIUS_SECRET_MASTER_KEY` 注入，属于本地 KeyRing 而非外部 KMS/HSM。
 外部 KMS/HSM 仍是部署期可替换点，不得据本节宣称已接入 HSM。
+
+### 4.4 RADIUS 订户密码凭据（M18）
+
+- `radius_user.password_hash` 保存 bcrypt verifier，供 PAP 直接校验；PAP 认证不解密原始密码。
+- `radius_user.password_secret_ref` 指向 `credential_secret` 中的 `RADIUS_USER_PASSWORD` 类型 AES-256-GCM 密文，只有 CHAP / MS-CHAP 等挑战响应算法需要时才解析原始口令；密文 AAD 绑定类型、引用和版本。
+- 旧 `radius_user.password` 列仅作为升级迁移源保留，迁移完成后清空，模型 JSON 不再暴露该列。启动 `MigrateDB` 在监听服务前批量迁移旧记录；只要仍有旧明文但未配置主密钥，或 hash/ref 元数据不完整，启动即失败关闭。
+- 管理端新建/改密、批量导入、Portal 自助改密、`demo-seed` 共用 `internal/credential`；不会再把订户明文写入 `radius_user.password`。操作员 `sys_opr.password` 原本已使用 bcrypt，本轮保持既有验证方式。
+- `TOUGHRADIUS_SECRET_MASTER_KEY` / `TOUGHRADIUS_SECRET_MASTER_KEYS` 必须持久化备份；密钥环需保留仍被历史密文引用的旧版本。丢失主密钥将使 CHAP/MS-CHAP 本地认证不可用，不能通过 bcrypt verifier 反推出原口令。
+- **范围限制**：EAP 按用户要求暂缓，本轮不改造 EAP password provider；`radius_realm_route.mapped_password` 与 LDAP `SearchBindPassword` 尚未纳入此轮订户凭据迁移，不能宣称所有业务配置密码已全部密文化。
 
 ---
 
@@ -823,3 +832,5 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 | 2026-11-30 | `f05eec5`（测试夹具修正） | 为 `internal/radiusd/integration_test.go` 的 Access-Request 样本补签 Message-Authenticator，使集成测试与 D5 默认 `enforce` 策略一致；`go test ./... -count=1` 全量通过，`GOOS=linux GOARCH=amd64 go build ./...` 通过。未改动生产 MA 策略。 |
 | 2026-12-01 | `d6c6fa0`（账务商业化闭环，rebase 后） | **账务商业化闭环**：新增 `billing_statement` / `billing_invoice` / `billing_credit_event` 三表与 `internal/billing/commercial.go`（账期汇总、结算、开票/冲销、CSV 导出、信用控制）；`ApplyCreditControl` 经可注入 `SessionTerminator` 终止会话，`radiusd.AccountSessionTerminator` 按用户名查在线会话、写 durable `radius_coa_task` 后发 RFC 5176 Disconnect；`app/jobs.go` 新增每小时 `SchedCreditControl`（opt-in 阈值）；`adminapi/commercial.go` 暴露账单/发票/信用事件/信用策略 API；前端 `finance.tsx` + `App.tsx` 注册 3 个只读资源。测试基础设施：慢速 UDP 集成测试加 `//go:build integration` 标签，共享辅助抽到 `integration_helpers_test.go`，移除重复 `InitDb()`。**待账单侧金额核对、商户回调联调、并发压测。** |
 | 2026-12-01 | `6f6b1df`（CoA 租约与审计补齐） | **CoA/DAS 租约与审计补齐**：① `CoAResult.Unknown` 标记 ACK+201 / NAK+503 / 超时 / MA 丢弃，`CoATaskManager.Pending` 仅返回 `sending`，`unknown`/`timeout` 终局不自动重发 Disconnect；② `radius_coa_task` 增加 `NasID`/`LeaseOwner`/`LeaseUntil`，`Claim` CAS 防多实例重复下发，`CompleteByOwner` 拒绝过期 owner；③ 发包前固定并持久化 Identifier，重启重投经 `NewNASSecretResolver` 走 D9 托管密钥池重新解析 NAS Secret；④ 审计查询与 CSV/JSON 导出 API + 前端只读资源；⑤ 修复远端并行提交遗留的编译错误（`dynauth_server.go` 字段引用、`sendProxiedAccept` 测试签名、`radius_auth_grant` 表名断言、未用 import）。**多实例并发与真实设备联调待验收；给上游的 Accounting-Stop 仍未纳入 durable outbox。** |
+
+| 2026-12-04 | `d11b85a1`（M18 本地订户凭据安全迁移，未测试） | 新增 `internal/credential`：PAP 使用 bcrypt verifier，CHAP/MS-CHAP 使用 secretvault AES-256-GCM 密文；新增 `radius_user.password_hash/password_secret_ref`，启动时在服务监听前批量迁移旧明文并清空旧列，缺少主密钥或凭据元数据不完整时启动失败关闭；管理用户 CRUD、批量导入、Portal 自助改密和 demo-seed 改为统一安全写入；CHAP 响应改常量时间比较。操作员密码原已 bcrypt。**EAP 按用户要求暂缓；Realm 映射密码与 LDAP bind 密码仍待迁移；本轮未运行测试/构建/lint/联调。**
