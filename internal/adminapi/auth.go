@@ -90,9 +90,13 @@ func loginHandler(c echo.Context) error {
 		if hashErr != nil {
 			return fail(c, http.StatusInternalServerError, "PASSWORD_UPGRADE_FAILED", "Unable to upgrade administrator password storage", nil)
 		}
-		if err := GetDB(c).Model(&domain.SysOpr{}).Where("id = ? AND password = ?", operator.ID, operator.Password).
-			Update("password", upgraded).Error; err != nil {
+		upgradeResult := GetDB(c).Model(&domain.SysOpr{}).Where("id = ? AND password = ?", operator.ID, operator.Password).
+			Update("password", upgraded)
+		if upgradeResult.Error != nil {
 			return fail(c, http.StatusInternalServerError, "PASSWORD_UPGRADE_FAILED", "Unable to upgrade administrator password storage", nil)
+		}
+		if upgradeResult.RowsAffected != 1 {
+			return fail(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Administrator credentials changed; please sign in again", nil)
 		}
 		operator.Password = upgraded
 	}
