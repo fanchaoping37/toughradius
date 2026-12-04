@@ -182,7 +182,6 @@ func importRadiusUsers(c echo.Context) error {
 			var record credential.PasswordRecord
 			record, managerErr = manager.SetPassword(c.Request().Context(), user.ID, password, "admin-import", c.RealIP())
 			if managerErr == nil {
-				user.PasswordHash = record.Hash
 				user.PasswordSecretRef = record.SecretRef
 				user.Password = ""
 			}
