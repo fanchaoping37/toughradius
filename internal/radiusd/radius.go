@@ -359,12 +359,9 @@ func (s *AuthService) GetLocalPassword(user *domain.RadiusUser, isMacAuth bool) 
 		}
 		return password, nil
 	}
-	// Read-only compatibility for an installation that has not yet completed
-	// its mandatory startup credential migration.
-	if user.Password != "" {
-		return user.Password, nil
-	}
-	return "", errors.New("subscriber credential is unavailable")
+	// Plaintext is migration-only. Runtime authentication fails closed if a
+	// user has no verifier and vault reference.
+	return "", errors.New("managed subscriber credential is unavailable")
 }
 
 func (s *AuthService) UpdateBind(user *domain.RadiusUser, vendorReq *VendorRequest) {
