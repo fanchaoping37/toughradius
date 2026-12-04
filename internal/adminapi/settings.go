@@ -12,6 +12,7 @@ import (
 
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/secretvault"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
@@ -59,6 +60,9 @@ func listSettings(c echo.Context) error {
 		Find(&settings).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to query system settings", err.Error())
 	}
+	for i := range settings {
+		sanitizeSystemSetting(&settings[i])
+	}
 
 	return paged(c, settings, total, page, pageSize)
 }
@@ -77,6 +81,7 @@ func getSettings(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to query system settings", err.Error())
 	}
 
+	sanitizeSystemSetting(&setting)
 	return ok(c, setting)
 }
 
@@ -188,11 +193,15 @@ func createSettings(c echo.Context) error {
 		remark = *payload.Remark
 	}
 
+	value, err := protectSystemSettingValue(c, payload.Type, payload.Name, *payload.Value)
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store sensitive setting", nil)
+	}
 	setting := domain.SysConfig{
 		ID:        common.UUIDint64(),
 		Type:      payload.Type,
 		Name:      payload.Name,
-		Value:     *payload.Value,
+		Value:     value,
 		Sort:      sortVal,
 		Remark:    remark,
 		CreatedAt: time.Now(),
@@ -208,6 +217,7 @@ func createSettings(c echo.Context) error {
 		GetAppContext(c).ConfigMgr().ReloadAll()
 	}
 
+	sanitizeSystemSetting(&setting)
 	return ok(c, setting)
 }
 
@@ -241,7 +251,11 @@ func updateSettings(c echo.Context) error {
 		if err := validateSettingValue(c, setting.Type, setting.Name, *payload.Value); err != nil {
 			return fail(c, http.StatusBadRequest, "INVALID_VALUE", err.Error(), nil)
 		}
-		setting.Value = *payload.Value
+		value, protectErr := protectSystemSettingValue(c, setting.Type, setting.Name, *payload.Value)
+		if protectErr != nil {
+			return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "Failed to store sensitive setting", nil)
+		}
+		setting.Value = value
 	}
 	if payload.Sort != nil {
 		setting.Sort = *payload.Sort
@@ -260,6 +274,7 @@ func updateSettings(c echo.Context) error {
 		GetAppContext(c).ConfigMgr().ReloadAll()
 	}
 
+	sanitizeSystemSetting(&setting)
 	return ok(c, setting)
 }
 
@@ -317,4 +332,31 @@ func reloadConfig(c echo.Context) error {
 		"message": "Configuration reloaded",
 		"time":    time.Now(),
 	})
+}
+
+
+// protectSystemSettingValue routes sensitive external credentials through
+// SecretVault. The sys_config row and ConfigManager cache retain only a typed reference.
+func protectSystemSettingValue(c echo.Context, typ, name, value string) (string, error) {
+	if typ != "ldap" || name != "SearchBindPassword" || value == "" {
+		return value, nil
+	}
+	if secretType, _, ok := secretvault.ParseReference(value); ok {
+		if secretType != domain.SecretTypeLDAPBindPassword {
+			return "", secretvault.ErrInvalidType
+		}
+		return value, nil
+	}
+	return storeManagedSecret(c, domain.SecretTypeLDAPBindPassword, "ldap-search-bind", value)
+}
+
+// sanitizeSystemSetting removes managed credential references from API responses.
+func sanitizeSystemSetting(setting *domain.SysConfig) {
+	if setting == nil {
+		return
+	}
+	if setting.Type == "ldap" && setting.Name == "SearchBindPassword" {
+		setting.SecretConfigured = setting.Value != ""
+		setting.Value = ""
+	}
 }
