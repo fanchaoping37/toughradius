@@ -9,6 +9,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/pkg/common"
+	"gorm.io/gorm"
 	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
@@ -303,12 +305,71 @@ func UpdatePortalMacBinding(c echo.Context) error {
 	if err := c.Validate(&payload); err != nil {
 		return handleValidationError(c, err)
 	}
-	res := GetDB(c).Model(&domain.PortalMacBinding{}).Where("id = ?", id).
-		Updates(map[string]interface{}{"status": payload.Status, "updated_at": time.Now().UTC()})
-	if res.Error != nil || res.RowsAffected == 0 {
-		return fail(c, http.StatusNotFound, "NOT_FOUND", "MAC binding not found", nil)
+	operator, err := resolveOperatorFromContext(c)
+	if err != nil {
+		return fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "Authentication required", nil)
 	}
-	return ok(c, map[string]interface{}{"message": "MAC binding updated"})
+	db := GetDB(c)
+	now := time.Now().UTC()
+	var authoritativeUnbound bool
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var binding domain.PortalMacBinding
+		if err := tx.First(&binding, id).Error; err != nil {
+			return err
+		}
+		if payload.Status == "disabled" {
+			// A disabled cache row alone is not an authoritative unbind. The
+			// RadiusUser row is the source used by Type 48 and RADIUS policy.
+			var user domain.RadiusUser
+			if err := tx.Where("username = ?", binding.Username).First(&user).Error; err != nil {
+				return errors.New("找不到该 MAC 绑定对应的 RADIUS 用户，未执行解绑")
+			}
+			bindingMAC := portal.NormalizeMACAddress(binding.MAC)
+			userMAC := portal.NormalizeMACAddress(user.MacAddr)
+			if bindingMAC == "" || user.BindMac <= 0 || userMAC != bindingMAC {
+				return errors.New("Portal 登记 MAC 与 RADIUS 用户当前权威绑定不一致，未执行解绑")
+			}
+			compactMAC := strings.ReplaceAll(bindingMAC, ":", "")
+			res := tx.Model(&domain.RadiusUser{}).
+				Where("id = ? AND username = ? AND bind_mac > ?", user.ID, binding.Username, 0).
+				Where("UPPER(REPLACE(REPLACE(REPLACE(TRIM(mac_addr), ':', ''), '-', ''), '.', '')) = ?", compactMAC).
+				Updates(map[string]interface{}{"mac_addr": "", "bind_mac": 0, "updated_at": now})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return errors.New("RADIUS 用户绑定已变化，请刷新后重试")
+			}
+			authoritativeUnbound = true
+		}
+		if err := tx.Model(&domain.PortalMacBinding{}).Where("id = ?", id).
+			Updates(map[string]interface{}{"status": payload.Status, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		action := "portal_mac_binding:enable"
+		description := "status=" + payload.Status + " mac=" + binding.MAC + " username=" + binding.Username
+		if payload.Status == "disabled" {
+			action = "portal_mac_binding:unbind"
+			description += " radius_user_unbound=true"
+		}
+		return tx.Create(&domain.SysOprLog{
+			ID: common.UUIDint64(), OprName: operator.Username, OprIp: c.RealIP(),
+			OptAction: action, OptDesc: description, OptTime: now,
+		}).Error
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(c, http.StatusNotFound, "NOT_FOUND", "MAC binding not found", nil)
+		}
+		if strings.Contains(err.Error(), "未执行解绑") || strings.Contains(err.Error(), "绑定已变化") {
+			return fail(c, http.StatusConflict, "MAC_UNBIND_CONFLICT", err.Error(), nil)
+		}
+		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "MAC 绑定更新失败", nil)
+	}
+	return ok(c, map[string]interface{}{
+		"message": "MAC binding updated",
+		"authoritative_unbound": authoritativeUnbound,
+	})
 }
 
 // DeletePortalMacBinding removes a MAC cache entry (immediate unbind).
