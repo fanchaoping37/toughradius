@@ -458,7 +458,7 @@
       headers: { 'Idempotency-Key': key },
       body: { plan_id: planId, channel: 'portal' }
     }).then(function (data) {
-      setMsg('planMsg', '订单已创建：' + data.order_no + '，状态 ' + data.status + '。请按商户渠道完成支付。', 'ok');
+      setMsg('planMsg', '订单已创建：' + data.order_no + '，状态 ' + data.status + '。当前页面仅创建并展示订单，尚未提供支付跳转；支付完成后状态由支付回调更新。', 'ok');
       loadStatus();
       loadUsage();
     }).catch(function (err) { setMsg('planMsg', err.message, 'err'); });
