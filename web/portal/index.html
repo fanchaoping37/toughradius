@@ -391,7 +391,10 @@
         ].join('　');
       }
       var flows = data.flows || [];
-      var rechargeRows = flows.filter(function (r) { return String(r.biz_type || '').toLowerCase() === 'recharge'; });
+      var rechargeRows = flows.filter(function (r) {
+        var type = String(r.biz_type || '').toLowerCase();
+        return type === 'recharge' || type === 'card_redeem';
+      });
       $('rechargeList').innerHTML = rechargeRows.length
         ? '<table><thead><tr><th>时间</th><th>资产</th><th>金额</th><th>说明</th></tr></thead><tbody>' +
           rechargeRows.map(function (r) {
