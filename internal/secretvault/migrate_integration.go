@@ -65,6 +65,21 @@ func MigrateLegacyIntegrationSecrets(ctx context.Context, db *gorm.DB) error {
 	} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("load LDAP search bind credential: %w", err)
 	}
+
+	// Validate every stored version, including credentials not represented by
+	// the NAS/LDAP/Realm models (for example OpenAPI client secrets). This makes
+	// missing master-key versions and damaged ciphertext a startup failure
+	// instead of a delayed authentication/CoA failure.
+	var managedRows []domain.CredentialSecret
+	if err := db.WithContext(ctx).Find(&managedRows).Error; err != nil {
+		return fmt.Errorf("load managed credential records: %w", err)
+	}
+	for i := range managedRows {
+		if err := vault.ValidateRecord(managedRows[i]); err != nil {
+			return fmt.Errorf("validate managed credential type=%s ref=%s version=%d: %w",
+				managedRows[i].Type, managedRows[i].Ref, managedRows[i].Version, err)
+		}
+	}
 	return nil
 }
 
