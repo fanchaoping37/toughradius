@@ -115,6 +115,7 @@ export const SecretList = () => (
                 { value: 'PORTAL_MAC_TRIGGER', label: 'PORTAL_MAC_TRIGGER' },
                 { value: 'WEB_JWT', label: 'WEB_JWT（管理 JWT）' },
                 { value: 'OPEN_API', label: 'OPEN_API（北向 AppSecret）' },
+                { value: 'LDAP_BIND_PASSWORD', label: 'LDAP_BIND_PASSWORD（LDAP 服务账号）' },
               ],
             },
             { name: 'ref', label: '引用名', required: true, helperText: '例如 NAS ID 或上游名称，不可包含 /' },
