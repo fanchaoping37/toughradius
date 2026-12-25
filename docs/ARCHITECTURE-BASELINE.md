@@ -834,6 +834,8 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 ## 20. 基线变更记录
 
+| 2026-12-25 | `feature/m19-6-self-service-auth`（M19.6 Self-Service 登录认证 API 接入，PR #7，未验证） | Self-Service 登录改为调用 M19.3 `POST /api/v1/internal/subscriber-auth/verify`，使用 HMAC-SHA256 服务身份签名；浏览器请求体限制 8 KiB，内部客户端设置 5 秒超时、禁止重定向并限制响应体；成功后将稳定 UserID 与规范用户名写入签名 Self-Service 会话，后续按 UserID 解析当前用户名；保留旧 username-only 会话兼容；修正 Portal Web Handler 说明，明确登录已切换而改密仍待 M19.8；同步 TR-F028、路线图与 API 契约。**未运行测试、gofmt、编译、构建、Lint、服务启动、浏览器或设备联调；PR #7 尚未合入，不能视为验收完成。** |
+
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
 | 2026-12-25 | `ff89d538`（M19.4 双 Portal 静态页面与 API 路由拆分，未测试） | 新增 `internal/subscriberauth` 用户系统认证服务与 HMAC-SHA256 服务端认证 API `POST /api/v1/internal/subscriber-auth/verify`，使用独立 `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET` 并只返回最小身份数据。新增 `web/portal/auth/index.html` 与 `web/portal/self-service/index.html` 两个独立页面，删除旧共享 `web/portal/index.html`；静态入口分别为 `/portal/auth`、`/portal/self-service`，旧 `/portal` 仅重定向至自助服务。Self-Service Handler / 前端 API 迁移至 `/api/v1/self-service/*`；Auth Portal 独立 API 命名空间 `/api/v1/auth-portal/*` 已注册并在 M19.5 前显式返回 `503 AUTH_PORTAL_NOT_READY`；`internal/webserver`、`web/static.go` 分别挂载独立文件系统。同步更新 Agent 顺序约束、路线图、功能清单、API 契约、项目导读和中英文边界手册。Self-Service 登录仍临时直接访问 credential.Manager，必须由 M19.6 改为调用 M19.3 用户系统认证 API；改密仍待 M19.8。未运行测试、编译、构建、lint、浏览器或 NAS 联调。 |
