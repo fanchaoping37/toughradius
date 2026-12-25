@@ -34,7 +34,7 @@ Portal Web 是 NAS 重定向到 ToughRADIUS 托管的终端登录页。当前交
 
 ### 2.2 当前终端身份
 
-- 终端 IP 必须由服务端从 TCP `RemoteAddr` 解析。只有 Web 层显式配置可信代理 allowlist 与可信 IP extractor 后，才可使用代理链解析结果；当前 Web 服务尚未配置该 allowlist，因此当前实现只使用 `RemoteAddr`。
+- 终端 IP 必须由服务端从 TCP `RemoteAddr` 解析。只有当 TCP 对端命中 `web.trusted_proxies`（IP / IPv4 CIDR allowlist）时，才读取 `X-Forwarded-For`，并从右向左跳过可信代理，取第一个非可信地址；默认 allowlist 为空，因此默认只使用 `RemoteAddr`。
 - 不得直接信任浏览器提交的 `user_ip`、`wlanuserip`、`uaddress`、`X-Forwarded-For` 或其他可伪造值。当前 Bootstrap 强制忽略 URL 终端 IP 提示；NAS 重定向参数不能覆盖服务端解析出的终端 IP。
 - NAS 仅由服务端根据已登记且启用的 Portal NAS 白名单解析：NAS 推送入口可用已登记的 NAS 地址提示做 allowlist 匹配；主动访问入口按请求页面路径 `portal_nas.login_path` 映射，`/index` 可使用 `portal.default_profile` 或唯一启用设备回退。
 - 页面不得显示 NAS 信息，也不得允许用户选择 NAS。目标 NAS 无法唯一确定时返回明确的 `NAS_AMBIGUOUS` / `NAS_NOT_FOUND` 状态，要求管理员修正 NAS 页面路径或默认映射。
@@ -53,7 +53,7 @@ Portal Web 是 NAS 重定向到 ToughRADIUS 托管的终端登录页。当前交
 
 Base path：`/api/v1/portal/web`。
 
-- Portal Web API 不使用管理端 JWT；公开入口必须限流，错误响应不得泄露其他用户或 NAS 的敏感信息。
+- Portal Web API 不使用管理端 JWT；公开入口必须限流，错误响应不得泄露其他用户或 NAS 的敏感信息。可信代理通过 `web.trusted_proxies` 配置，支持 IPv4 地址或 CIDR；环境变量为 `TOUGHRADIUS_WEB_TRUSTED_PROXIES`，多个值用逗号分隔。
 - Portal Web 签名密钥使用 `web.secret`；缺失时服务端返回 `PORTAL_WEB_UNAVAILABLE` 并 fail-closed，不得使用硬编码默认密钥。
 - 统一使用项目现有 `ok(data)` / `fail(...)` 响应封装。
 - 服务端签发短时 HMAC 签名令牌：离线 `binding_token` 绑定终端 IP、目标 NAS、入口上下文；在线 `terminal_token` 绑定终端 IP、Accounting NAS、`RadiusOnline.ID` 与 `Acct-Session-Id`。任何 API 都不得把浏览器传来的身份字段当作权威。
