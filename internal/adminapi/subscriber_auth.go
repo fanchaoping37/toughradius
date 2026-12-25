@@ -34,13 +34,7 @@ func registerSubscriberAuthRoutes() {
 // verifySubscriberCredentials authenticates a subscriber for trusted server-side callers.
 // It returns only minimal identity metadata and never exposes credential material.
 func verifySubscriberCredentials(c echo.Context) error {
-	clientIP, err := portalWebClientIP(c)
-	if err != nil {
-		clientIP, _ = portalweb.RemoteIP(c.Request().RemoteAddr)
-	}
-	if clientIP == "" {
-		clientIP = "unresolved:" + c.Request().RemoteAddr
-	}
+	clientIP := subscriberAuthClientIP(c)
 	if !subscriberAuthAPILimiter.Allow("ip:" + clientIP) {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试", nil)
 	}
@@ -102,6 +96,14 @@ func subscriberAuthAudit(c echo.Context, username, status string) {
 	if db == nil {
 		return
 	}
+	clientIP := subscriberAuthClientIP(c)
+	_ = db.Create(&domain.SysOprLog{
+		ID: common.UUIDint64(), OprName: "subscriber_auth_api:" + username, OprIp: clientIP,
+		OptAction: "subscriber_auth_api:verify", OptDesc: "status=" + status, OptTime: time.Now().UTC(),
+	}).Error
+}
+
+func subscriberAuthClientIP(c echo.Context) string {
 	clientIP, err := portalweb.ResolveClientIP(
 		c.Request().RemoteAddr,
 		strings.Join(c.Request().Header.Values("X-Forwarded-For"), ","),
@@ -111,10 +113,7 @@ func subscriberAuthAudit(c echo.Context, username, status string) {
 		clientIP, _ = portalweb.RemoteIP(c.Request().RemoteAddr)
 	}
 	if clientIP == "" {
-		clientIP = "unresolved"
+		return "unresolved"
 	}
-	_ = db.Create(&domain.SysOprLog{
-		ID: common.UUIDint64(), OprName: "subscriber_auth_api:" + username, OprIp: clientIP,
-		OptAction: "subscriber_auth_api:verify", OptDesc: "status=" + status, OptTime: time.Now().UTC(),
-	}).Error
+	return clientIP
 }
