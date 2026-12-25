@@ -203,6 +203,7 @@ func authPortalNASAddress(nas domain.PortalNas) string {
 
 type authPortalState struct {
 	State     string
+	UpdatedAt time.Time
 	ExpiresAt time.Time
 }
 
@@ -226,7 +227,7 @@ func setAuthPortalState(resolved *authPortalResolved, state string) {
 		}
 	}
 	authPortalStates[key] = authPortalState{
-		State: state, ExpiresAt: now.Add(10 * time.Minute),
+		State: state, UpdatedAt: now, ExpiresAt: now.Add(10 * time.Minute),
 	}
 	authPortalStateMu.Unlock()
 }
@@ -269,7 +270,32 @@ func authPortalStatusResponse(c echo.Context, resolved *authPortalResolved) (map
 			}
 		}
 	}
+	if state == "portal_accepted" || state == "logout_pending" {
+		var stopped domain.RadiusAccounting
+		stopErr := GetDB(c).Where(
+			"nas_addr = ? AND framed_ipaddr = ? AND acct_status_type = ?",
+			resolved.NAS.Addr, resolved.IP.String(), 2,
+		).Order("acct_stop_time DESC").First(&stopped).Error
+		if stopErr == nil {
+			authStateMu.Lock()
+			authState, found := authPortalStates[authPortalStateKey(resolved)]
+			authStateMu.Unlock()
+			if !found || !stopped.AcctStopTime.Before(authState.UpdatedAt) {
+				return map[string]interface{}{
+					"state": "offline", "network_state": "offline",
+					"message": "已收到该终端的 RADIUS Accounting Stop，网络已离线",
+				}, nil
+			}
+		} else if !errors.Is(stopErr, gorm.ErrRecordNotFound) {
+			return nil, stopErr
+		}
+	}
 	switch state {
+	case "processing", "challenge_ready":
+		return map[string]interface{}{
+			"state": "processing", "network_state": "pending",
+			"message": "正在进行 Portal 认证交互",
+		}, nil
 	case "portal_accepted":
 		return map[string]interface{}{
 			"state": "portal_accepted", "network_state": "pending",
