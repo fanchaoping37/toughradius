@@ -419,7 +419,7 @@
 - [x] M19.2 更新架构基线、Agent 规则、功能清单、项目导读和 Portal API 契约；将旧的“单 Portal 直接校验订户凭据、不使用 Portal UDP”方案标记为已被取代。
 - [x] M19.3 实现 ToughRADIUS 用户系统独立认证 API：`POST /api/v1/internal/subscriber-auth/verify`；通过独立 `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET` 与 HMAC-SHA256 时间戳签名验证服务端身份，限制请求体与调用频率；内部调用 `internal/subscriberauth` / Credential / SecretVault，统一失败语义，只返回用户 ID、用户名和状态，不向调用方暴露凭据。**代码已提交，未运行测试、构建或安全联调，待验证。**
 - [x] M19.4 拆分静态资源和浏览器入口：将原 `web/portal/index.html` 迁移至 `web/portal/self-service/index.html`；新增 `web/portal/auth/index.html`；静态入口分别为 `/portal/self-service` 与 `/portal/auth`；浏览器 API 分别使用 `/api/v1/self-service/*` 与 `/api/v1/auth-portal/*`；旧 `/portal` 仅重定向至自助服务入口。Auth Portal API 目前显式返回 `AUTH_PORTAL_NOT_READY`，不伪造认证结果。**代码已提交，未运行测试、构建、浏览器或 NAS 联调，待验证。**
-- [ ] M19.5 实现 Auth Portal 后端编排：已新增全局唯一 Portal path index → PortalNas 映射及管理员 CRUD；浏览器页面从 `/portal/auth/{index}` 读取 index，后端以可信客户端 IPv4 + 映射 NAS IP 执行 CHAP Challenge/Auth/AFF_ACK_AUTH；Portal 会话键改为 NAS IP + 终端 IP；状态查询区分 Portal ACK 与 Accounting 在线/离线事实；Logout 使用同一 index 和 NAS 关联。**当前状态：源码已写入功能分支，未执行测试、构建、浏览器或 NAS 联调；Accounting 字段与真实 NAS 行为仍待验证。**
+- [ ] M19.5 实现 Auth Portal 后端编排：已新增全局唯一 Portal path index → PortalNas 映射、管理员 CRUD 与管理端入口映射页面；浏览器页面从 `/portal/auth/{index}` 读取 index，后端以可信客户端 IPv4 + 映射 NAS IP 执行 CHAP Challenge/Auth/AFF_ACK_AUTH；Portal 会话键改为 NAS IP + 终端 IP；状态查询区分 Portal ACK 与 Accounting 在线/离线事实；Logout 使用同一 index 和 NAS 关联。**当前状态：源码已写入功能分支，未执行测试、构建、浏览器或 NAS 联调；Accounting 字段与真实 NAS 行为仍待验证。**
 - [ ] M19.6 实现 Self-Service Portal 登录：后端调用 M19.3 用户认证 API，认证成功后创建独立自助服务 Web 会话；严禁直接调用凭据存储。
 - [ ] M19.7 拆分两套 Token / Session / Cookie / 撤销 / 限流命名空间，确保令牌不可互认；Auth Portal 网络下线与 Self-Service Portal Web 退出完全分离。
 - [ ] M19.8 将用户资料、账户、套餐、用量、Accounting 记录、账单、消费流水、充值卡、订单/支付、改密和设备/MAC 管理接入 Self-Service Portal；复用既有领域服务，密码修改经用户系统接口完成。
