@@ -628,6 +628,15 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 	if userIP == nil || userIP.To4() == nil {
 		return ErrFailed, "", errors.New("portal: user IP must be IPv4")
 	}
+	unlock := s.lockSessionFlow(nasHost(nas, s.cfg.NASPort), userIP)
+	defer unlock()
+	return s.authenticate(nas, userIP, username, password, pap)
+}
+
+func (s *Server) authenticate(nas *NAS, userIP net.IP, username, password string, pap bool) (byte, string, error) {
+	if userIP == nil || userIP.To4() == nil {
+		return ErrFailed, "", errors.New("portal: user IP must be IPv4")
+	}
 	host := nasHost(nas, s.cfg.NASPort)
 	unlock := s.lockSessionFlow(host, userIP)
 	defer unlock()
