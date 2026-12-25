@@ -191,7 +191,7 @@
       return response.json().catch(function () {
         return { code: 'BAD_RESPONSE', message: '服务返回格式错误' };
       }).then(function (payload) {
-        if (!response.ok || payload.error || (payload.code && payload.code !== 0 && payload.code !== '0')) {
+        if (!response.ok || payload.error) {
           var error = new Error(payload.message || '请求失败（' + response.status + '）');
           error.code = payload.error || payload.code || '';
           throw error;
