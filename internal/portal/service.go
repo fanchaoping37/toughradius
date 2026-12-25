@@ -191,7 +191,7 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	if success {
 		result.Code = "ACCEPT"
 	}
-	if session, ok := s.Server.SessionByIP(req.UserIP); ok {
+	if session, ok := s.Server.SessionByNASIP(nas.Addr, req.UserIP); ok {
 		result.Serial = session.SerialNo
 	}
 	return result, nil
