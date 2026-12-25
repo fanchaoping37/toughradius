@@ -49,6 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
+| M19 | Portal Web 当前终端登录与下线流程收敛 | TR-F006 / TR-F010 / TR-F018 / TR-F022 | P1 | 需求与 API 契约已更新；页面与 Handler 按新契约整理中，未测试 / 待验收 |
 
 ---
 
@@ -402,3 +403,22 @@
 - 任何超出 `TR-F` 清单的需求，先直接在 develop 更新功能清单与路线图，再开始实现。
 - 协议或数据流改动应维护相应自动化测试用例；用户明确要求不测试时不得运行测试/CI，须在基线中注明验证尚未执行。
 - 选任务口径：优先取**优先级最高里程碑**中自上而下第一个未勾选、且未标注 `阻塞` / `待证据` 的 `- [ ] M*.*`（优先级见里程碑总览的优先级列与上面的调度优先级排期）；同优先级里程碑按序号顺序。agent 在**本机**用你自己的 agent 运行，不在 CI 执行；运行参考与护栏见 [`.agents/README.md`](../.agents/README.md)。
+
+
+## M19 — Portal Web 当前终端登录与下线流程收敛
+
+- **关联编号**：`TR-F006` / `TR-F010` / `TR-F018` / `TR-F022`
+- **目标**：将托管 Portal Web 收敛为「先检查当前终端在线状态；在线展示当前终端；离线才允许登录；只下线当前终端会话」的最短闭环。
+- **开发边界**：不重写 Portal V2；不修改 RADIUS Accounting 权威语义；复用现有 `radius_online`、CoA task、`CoAService` 和审计；不把通用自助服务塞入当前页面。
+- **权威契约**：[`docs/portal-web-api.md`](portal-web-api.md)。
+- **协议依据**：RADIUS Disconnect / Dynamic Authorization 参照 `docs/rfcs/rfc5176-coa-disconnect.txt`；Portal V2 报文仍以 `docs/portal-v2-integration.md` 为准。
+
+子任务：
+
+- [x] M19.1 更新 Portal Web 页面需求与 HTTP API 契约：Bootstrap 在线 / 离线 / 歧义状态、默认 CHAP、Accounting pending、当前终端精确下线；明确移除 CHAP/PAP 选择、NAS 展示、多 NAS 选择及通用自助服务页面。
+- [ ] M19.2 整理 `internal/adminapi/portal_web.go`：Bootstrap 先检查当前终端 `radius_online`；在线不要求 Portal 登录令牌；离线才签发登录绑定；移除页面 NAS picker 相关响应与选择逻辑。
+- [ ] M19.3 收敛 API：Login 不接收 `auth_mode`，NAS ACK 后返回 `pending_accounting`；Session 只读当前终端唯一会话；Logout 复用 CoA Disconnect task / 审计，不调用 Portal `REQ_LOGOUT`。
+- [ ] M19.4 整理 `web/portal/index.html`：只保留用户名 / 密码登录页和当前终端在线信息页；在线时不渲染登录表单；删除 CHAP/PAP、NAS 信息、多 NAS picker、自助服务 Tabs；完善移动端布局。
+- [ ] M19.5 补齐状态歧义、NAT / 同 IP 多终端、Accounting 延迟、Disconnect ACK / NAK / timeout 的针对性验收用例；本轮按用户指令不运行测试、构建或设备联调。
+
+验收口径：页面首次访问即按 Accounting 权威检查当前终端；在线页不泄露同账号其他设备或其他用户会话；登录只在离线状态可用；Portal ACK 不伪装为 Accounting 在线；下线严格只命中当前终端会话并等待 Accounting-Stop。测试 / 构建 / 设备联调状态必须如实标记。
