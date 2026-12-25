@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 )
 
 // Service is the Portal use-case layer: it validates inputs, delegates the
@@ -191,6 +192,44 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 		result.Serial = session.SerialNo
 	}
 	return result, nil
+}
+
+// AuthenticateCredential performs the complete server-side CHAP flow for an Auth Portal login.
+func (s *Service) AuthenticateCredential(nasAddr, userIP, username, password string) (*AuthResult, error) {
+	if strings.TrimSpace(username) == "" || password == "" {
+		return nil, errors.New("portal: username and password are required")
+	}
+	ip, err := parseUserIP(userIP)
+	if err != nil {
+		return nil, err
+	}
+	nas, err := s.Server.ResolveNAS(nasAddr)
+	if err != nil {
+		return nil, err
+	}
+	session, err := s.Server.Challenge(nas, username, ip)
+	if err != nil {
+		return nil, err
+	}
+	code, info, err := s.Server.Authenticate(nas, ip, username, password, false)
+	if err != nil {
+		if errors.Is(err, ErrRequestTimeout) {
+			s.Server.SetSessionAuthState(nas.Addr, ip, "unknown")
+		}
+		return nil, err
+	}
+	success := code == ErrSuccess || code == ErrLinkEstablished
+	state := "rejected"
+	resultCode := "REJECT"
+	if success {
+		state = "portal_accepted"
+		resultCode = "ACCEPT"
+	}
+	s.Server.SetSessionAuthState(nas.Addr, ip, state)
+	return &AuthResult{
+		Code: resultCode, ErrCode: code, Message: errCodeMessage(code),
+		NASInfo: info, Serial: session.SerialNo, Authenticated: success,
+	}, nil
 }
 
 // Logout ends a Portal session via REQ_LOGOUT.
