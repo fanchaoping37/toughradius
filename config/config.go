@@ -106,13 +106,15 @@ type SysConfig struct {
 //   - TOUGHRADIUS_WEB_TLS_ENABLED
 //   - TOUGHRADIUS_WEB_TLS_PORT
 //   - TOUGHRADIUS_WEB_SECRET
-//   - TOUGHRADIUS_WEB_TRUSTED_PROXIES (comma-separated IPv4 addresses / CIDRs)
+//   - TOUGHRADIUS_WEB_TRUSTED_PROXIES (comma-separated IP addresses / CIDRs)
+//   - TOUGHRADIUS_WEB_SESSION_HOURS
 type WebConfig struct {
 	Host           string   `yaml:"host"`
 	Port           int      `yaml:"port"`
 	TlsEnabled     *bool    `yaml:"tls_enabled"`
 	TlsPort        int      `yaml:"tls_port"`
 	Secret         string   `yaml:"secret"`
+	SessionHours   int      `yaml:"session_hours" json:"session_hours"`
 	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 }
 
@@ -196,7 +198,7 @@ type RadiusdConfig struct {
 //   - TOUGHRADIUS_PORTAL_ENABLED
 //   - TOUGHRADIUS_PORTAL_BIND_HOST / _BIND_PORT / _NAS_PORT
 //   - TOUGHRADIUS_PORTAL_TIMEOUT / _RETRY / _SESSION_TTL
-//   - TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS / _WEB_DEFAULT_PROFILE
+//   - TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE
 //   - TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED / _MAC_BINDING_TTL_HOURS
 type PortalConfig struct {
 	Enabled    bool   `yaml:"enabled" json:"enabled"`
@@ -207,11 +209,6 @@ type PortalConfig struct {
 	Retry      int    `yaml:"retry" json:"retry"`             // retransmissions, default 2
 	SessionTTL int    `yaml:"session_ttl" json:"session_ttl"` // seconds, default 600
 
-	// Hosted subscriber login pages: /index (direct visit, no NAS parameters)
-	// and /indexv1 /indexv2 /indexv3 ... (one page path per NAS, configured
-	// as portal_nas.login_path). WebSessionHours bounds the signed
-	// self-service bearer token.
-	WebSessionHours int `yaml:"web_session_hours" json:"web_session_hours"`
 	// DefaultProfile is the login_path used when /index has no NAS hint and
 	// more than one Portal NAS is configured. Leave empty to fail closed with
 	// NAS_AMBIGUOUS; subscribers never select a NAS on the login page.
@@ -683,6 +680,7 @@ var DefaultAppConfig = &AppConfig{
 		TlsEnabled: boolPtr(true),
 		TlsPort:    1817,
 		Secret:         DefaultWebSecret,
+		SessionHours:   12,
 		TrustedProxies: []string{},
 	},
 	Database: DBConfig{
@@ -723,7 +721,6 @@ var DefaultAppConfig = &AppConfig{
 		Timeout:             5,
 		Retry:               2,
 		SessionTTL:          600,
-		WebSessionHours:     12,
 		DefaultProfile:      "",
 		MacAuthEnabled:      false,
 		MacBindingTTLHours:  2,
@@ -818,6 +815,7 @@ func LoadConfig(cfile string) *AppConfig {
 	// WEB
 	setEnvValue("TOUGHRADIUS_WEB_HOST", &cfg.Web.Host)
 	setEnvValue("TOUGHRADIUS_WEB_SECRET", &cfg.Web.Secret)
+	setEnvIntValue("TOUGHRADIUS_WEB_SESSION_HOURS", &cfg.Web.SessionHours)
 	if raw := strings.TrimSpace(os.Getenv("TOUGHRADIUS_WEB_TRUSTED_PROXIES")); raw != "" {
 		cfg.Web.TrustedProxies = nil
 		for _, item := range strings.Split(raw, ",") {
@@ -869,7 +867,6 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvIntValue("TOUGHRADIUS_PORTAL_TIMEOUT", &cfg.Portal.Timeout)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_RETRY", &cfg.Portal.Retry)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_SESSION_TTL", &cfg.Portal.SessionTTL)
-	setEnvIntValue("TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS", &cfg.Portal.WebSessionHours)
 	setEnvValue("TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE", &cfg.Portal.DefaultProfile)
 	setEnvBoolValue("TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED", &cfg.Portal.MacAuthEnabled)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_MAC_BINDING_TTL_HOURS", &cfg.Portal.MacBindingTTLHours)
