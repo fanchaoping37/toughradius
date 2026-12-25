@@ -40,26 +40,28 @@ func resolveAuthPortalTarget(c echo.Context) (domain.PortalNas, string, error) {
 	if index == "" || len(index) > 64 {
 		return domain.PortalNas{}, "", errors.New("invalid portal path index")
 	}
+
 	var mapping domain.PortalNasIndex
 	if err := GetDB(c).Where("\"index\" = ? AND status = ?", index, "enabled").First(&mapping).Error; err != nil {
 		return domain.PortalNas{}, "", err
 	}
+
 	var nas domain.PortalNas
 	if err := GetDB(c).Where("id = ? AND status = ?", mapping.NASID, "enabled").First(&nas).Error; err != nil {
 		return domain.PortalNas{}, "", err
 	}
 	ip := net.ParseIP(nas.Addr)
-	if ip == nil {
-		return domain.PortalNas{}, "", errors.New("mapped Portal NAS address is not a valid IP")
+	if ip == nil || ip.To4() == nil {
+		return domain.PortalNas{}, "", errors.New("mapped Portal NAS address must be IPv4")
 	}
-	port := nas.Port
-	if port <= 0 { port = 2000 }
-	return nas, ip.String(), nil
+	return nas, ip.To4().String(), nil
 }
 
 func authPortalUserIP(c echo.Context) (string, error) {
 	ip, err := authPortalClientIP(c)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	parsed := net.ParseIP(ip)
 	if parsed == nil || parsed.To4() == nil {
 		return "", errors.New("Auth Portal currently requires a trusted IPv4 terminal address")
@@ -69,38 +71,57 @@ func authPortalUserIP(c echo.Context) (string, error) {
 
 func authPortalNasAddress(nas domain.PortalNas, nasIP string) string {
 	port := nas.Port
-	if port <= 0 { port = 2000 }
+	if port <= 0 {
+		port = 2000
+	}
 	return net.JoinHostPort(nasIP, strconv.Itoa(port))
 }
 
 func authPortalLogin(c echo.Context) error {
-	clientIP, ipErr := authPortalClientIP(c)
-	if ipErr != nil {
+	clientIP, err := authPortalClientIP(c)
+	if err != nil {
 		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
 	}
 	if !authPortalLoginLimiter.Allow(clientIP) {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "登录请求过于频繁，请稍后重试", nil)
 	}
+
 	svc := portal.GetActiveService()
-	if svc == nil { return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil) }
+	if svc == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil)
+	}
 	nas, nasIP, err := resolveAuthPortalTarget(c)
-	if err != nil { return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil) }
+	if err != nil {
+		return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil)
+	}
 	userIP, err := authPortalUserIP(c)
-	if err != nil { return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil) }
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil)
+	}
+
 	var payload struct {
 		Username string `json:"username" validate:"required,min=1,max=128"`
 		Password string `json:"password" validate:"required,min=1,max=128"`
 	}
-	if err := c.Bind(&payload); err != nil { return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil) }
-	if err := c.Validate(&payload); err != nil { return handleValidationError(c, err) }
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
 
 	nasAddr := authPortalNasAddress(nas, nasIP)
 	username := strings.TrimSpace(payload.Username)
-	challenge, err := svc.Challenge(portal.ChallengeRequest{NASAddr: nasAddr, Username: username, UserIP: userIP})
+	challenge, err := svc.Challenge(portal.ChallengeRequest{
+		NASAddr: nasAddr,
+		Username: username,
+		UserIP: userIP,
+	})
 	if err != nil {
 		if errors.Is(err, portal.ErrRequestTimeout) {
 			return c.JSON(http.StatusAccepted, map[string]interface{}{"data": map[string]interface{}{
-				"state": "unknown", "message": "NAS 暂无响应，认证结果未知，请刷新状态，不要重复提交",
+				"state": "unknown",
+				"message": "NAS 暂无响应，认证结果未知，请刷新状态，不要重复提交",
 			}})
 		}
 		if errors.Is(err, portal.ErrNASRejected) {
@@ -108,20 +129,30 @@ func authPortalLogin(c echo.Context) error {
 		}
 		return fail(c, http.StatusBadGateway, "PORTAL_CHALLENGE_FAILED", "Portal Challenge 交互失败", nil)
 	}
+
 	result, err := svc.Authenticate(portal.AuthRequest{
-		NASAddr: nasAddr, Username: username, Password: payload.Password,
-		UserIP: userIP, AuthMode: "chap", Ticket: challenge.Ticket,
+		NASAddr: nasAddr,
+		Username: username,
+		Password: payload.Password,
+		UserIP: userIP,
+		AuthMode: "chap",
+		Ticket: challenge.Ticket,
 	})
 	if err != nil {
 		if errors.Is(err, portal.ErrRequestTimeout) {
 			return c.JSON(http.StatusAccepted, map[string]interface{}{"data": map[string]interface{}{
-				"state": "unknown", "message": "NAS 暂无响应，认证结果未知，请刷新状态，不要重复提交",
+				"state": "unknown",
+				"message": "NAS 暂无响应，认证结果未知，请刷新状态，不要重复提交",
 			}})
 		}
 		return fail(c, http.StatusBadGateway, "PORTAL_AUTH_FAILED", "Portal Auth 交互失败", nil)
 	}
 	if !result.Authenticated {
-		return ok(c, map[string]interface{}{"state": "rejected", "message": result.Message, "portal_err_code": result.ErrCode})
+		return ok(c, map[string]interface{}{
+			"state": "rejected",
+			"message": result.Message,
+			"portal_err_code": result.ErrCode,
+		})
 	}
 	return ok(c, map[string]interface{}{
 		"state": "portal_accepted",
@@ -141,6 +172,7 @@ func authPortalAccountingState(c echo.Context, nasIP, userIP string, session *po
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", "", err
 	}
+
 	var stopped domain.RadiusAccounting
 	err = db.Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?) AND acct_status_type = 2",
 		userIP, nasIP, nasIP).Order("acct_stop_time DESC").First(&stopped).Error
@@ -159,31 +191,43 @@ func authPortalAccountingState(c echo.Context, nasIP, userIP string, session *po
 }
 
 func authPortalStatus(c echo.Context) error {
-	clientIP, ipErr := authPortalClientIP(c)
-	if ipErr != nil {
+	clientIP, err := authPortalClientIP(c)
+	if err != nil {
 		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
 	}
 	if !authPortalReadLimiter.Allow(clientIP + ":status") {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "状态查询过于频繁，请稍后重试", nil)
 	}
+
 	svc := portal.GetActiveService()
-	if svc == nil { return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil) }
+	if svc == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil)
+	}
 	nas, nasIP, err := resolveAuthPortalTarget(c)
-	if err != nil { return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil) }
+	if err != nil {
+		return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil)
+	}
 	userIP, err := authPortalUserIP(c)
-	if err != nil { return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil) }
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil)
+	}
+
 	session, found := svc.Server.SessionByNASIP(authPortalNasAddress(nas, nasIP), userIP)
 	var activeSession *portal.Session
 	if found {
 		activeSession = session
 	}
-	if state, message, accountingErr := authPortalAccountingState(c, nasIP, userIP, activeSession); accountingErr != nil {
+	state, message, accountingErr := authPortalAccountingState(c, nasIP, userIP, activeSession)
+	if accountingErr != nil {
 		return fail(c, http.StatusServiceUnavailable, "ACCOUNTING_UNAVAILABLE", "暂时无法查询网络 Accounting 状态", nil)
-	} else if state != "" {
+	}
+	if state != "" {
 		return ok(c, map[string]interface{}{"state": state, "message": message})
 	}
+
 	if found {
-		if session.AuthCompleted && (session.AuthErrCode == portal.ErrSuccess || session.AuthErrCode == portal.ErrLinkEstablished) {
+		if session.AuthCompleted &&
+			(session.AuthErrCode == portal.ErrSuccess || session.AuthErrCode == portal.ErrLinkEstablished) {
 			return ok(c, map[string]interface{}{
 				"state": "portal_accepted",
 				"message": "Portal 交互上下文仍有效，等待 Accounting 在线事实确认",
@@ -204,23 +248,36 @@ func authPortalStatus(c echo.Context) error {
 }
 
 func authPortalLogout(c echo.Context) error {
-	clientIP, ipErr := authPortalClientIP(c)
-	if ipErr != nil {
+	clientIP, err := authPortalClientIP(c)
+	if err != nil {
 		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
 	}
 	if !authPortalReadLimiter.Allow(clientIP + ":logout") {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "下线请求过于频繁，请稍后重试", nil)
 	}
+
 	svc := portal.GetActiveService()
-	if svc == nil { return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil) }
+	if svc == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil)
+	}
 	nas, nasIP, err := resolveAuthPortalTarget(c)
-	if err != nil { return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil) }
+	if err != nil {
+		return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil)
+	}
 	userIP, err := authPortalUserIP(c)
-	if err != nil { return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil) }
-	if err := svc.Logout(portal.LogoutRequest{NASAddr: authPortalNasAddress(nas, nasIP), UserIP: userIP}); err != nil {
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil)
+	}
+
+	err = svc.Logout(portal.LogoutRequest{
+		NASAddr: authPortalNasAddress(nas, nasIP),
+		UserIP: userIP,
+	})
+	if err != nil {
 		if errors.Is(err, portal.ErrRequestTimeout) {
 			return c.JSON(http.StatusAccepted, map[string]interface{}{"data": map[string]interface{}{
-				"state": "unknown", "message": "NAS 未响应，下线结果未知",
+				"state": "unknown",
+				"message": "NAS 未响应，下线结果未知",
 			}})
 		}
 		return fail(c, http.StatusBadGateway, "PORTAL_LOGOUT_FAILED", "Portal Logout 交互失败", nil)
