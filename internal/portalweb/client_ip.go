@@ -19,6 +19,15 @@ func parsePeerIP(value string) (net.IP, error) {
 	return ip, nil
 }
 
+// RemoteIP returns the TCP peer address without consulting forwarded headers.
+func RemoteIP(remoteAddr string) (string, error) {
+	ip, err := parsePeerIP(remoteAddr)
+	if err != nil {
+		return "", err
+	}
+	return ip.String(), nil
+}
+
 func isTrustedProxy(ip net.IP, entries []string) (bool, error) {
 	trusted := false
 	for _, raw := range entries {
