@@ -100,13 +100,20 @@ func unseal(token string, key []byte, target interface{}) error {
 
 // IssueSession signs a Web session for the authenticated subscriber using the legacy username-only identity.
 func (m *Manager) IssueSession(username string) (string, error) {
-	return m.IssueIdentitySession(0, username)
+	return m.issueSession(0, username)
 }
 
 // IssueIdentitySession signs a Web session using the stable user-system identity.
 func (m *Manager) IssueIdentitySession(userID int64, username string) (string, error) {
-	if m == nil || userID <= 0 || username == "" {
+	if userID <= 0 {
 		return "", errors.New("portal-web: stable subscriber identity is required")
+	}
+	return m.issueSession(userID, username)
+}
+
+func (m *Manager) issueSession(userID int64, username string) (string, error) {
+	if m == nil || username == "" {
+		return "", errors.New("portal-web: subscriber identity is required")
 	}
 	n, err := nonce()
 	if err != nil {
