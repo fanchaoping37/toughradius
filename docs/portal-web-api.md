@@ -64,13 +64,12 @@ Base path：`/api/v1/portal/web`。
 
 服务端处理顺序：
 
-1. 依据 `RemoteAddr` 和可信代理配置解析终端 IP。
-2. 依据 NAS allowlist / 页面路径解析目标 NAS；不向浏览器返回 NAS 名称或地址。
-3. 以终端 IP + 目标 NAS 查询 `radius_online`。
-4. 0 条记录：返回 `offline` 与短时 `binding_token`，允许展示登录表单。
-5. 1 条记录：返回 `online`、当前终端安全展示字段和短时 `terminal_token`，页面直接展示在线信息，不显示登录表单。
-6. 多条记录：返回 `ambiguous`，不返回账号、MAC、会话或令牌。
-7. NAS 映射无法唯一确定：返回 `unavailable` 及稳定错误码，不显示 NAS 选择器。
+1. 依据 `RemoteAddr` 解析终端 IP；只有 Web 层已显式配置可信代理 allowlist 时，才可使用其可信 IP extractor。
+2. **先**按终端 IP 查询所有 NAS 的 `radius_online` 候选记录，不先要求浏览器提供 NAS 或登录令牌。
+3. 0 条记录：再依据 NAS allowlist / 页面路径解析登录目标；映射唯一时返回 `offline` 与短时 `binding_token`，允许展示登录表单。
+4. 1 条记录：返回 `online`、当前终端安全展示字段和短时 `terminal_token`，页面直接展示在线信息，不显示登录表单；该在线会话的 NAS 来自 Accounting 记录。
+5. 多条记录：返回 `ambiguous`，不返回账号、MAC、会话或令牌，避免在 NAT / 共享 IP 场景选择错误终端。
+6. 离线时 NAS 映射无法唯一确定：返回稳定错误码 `NAS_AMBIGUOUS` / `NAS_NOT_FOUND`，不显示 NAS 选择器。
 
 成功响应数据结构：
 
