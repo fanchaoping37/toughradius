@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/credential"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
+	"github.com/talkincode/toughradius/v9/internal/subscriberauth"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
@@ -88,9 +90,27 @@ func selfServiceAudit(c echo.Context, username, action, description string) {
 	}).Error
 }
 
-// SelfServiceLogin is transitional; M19.6 replaces direct credential access with the user-system authentication API.
+func selfServiceAuthAPIClient(c echo.Context) (*subscriberauth.APIClient, error) {
+	cfg := GetAppContext(c).Config().Web
+	host := strings.TrimSpace(cfg.Host)
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	if cfg.Port <= 0 {
+		return nil, errors.New("Self-Service Portal user authentication API port is unavailable")
+	}
+	baseURL := "http://" + net.JoinHostPort(host, strconv.Itoa(cfg.Port))
+	return subscriberauth.NewAPIClient(baseURL, cfg.PortalServiceSecret)
+}
+
+// SelfServiceLogin verifies credentials through the user-system API before issuing a Self-Service session.
 func SelfServiceLogin(c echo.Context) error {
-	if !selfServiceAllow(c, "login") { return selfServiceRateLimited(c) }
+	if !selfServiceAllow(c, "login") {
+		return selfServiceRateLimited(c)
+	}
 	if selfService() == nil {
 		return fail(c, http.StatusServiceUnavailable, "SELF_SERVICE_UNAVAILABLE", errSelfServiceManagerUnavailable.Error(), nil)
 	}
@@ -98,24 +118,35 @@ func SelfServiceLogin(c echo.Context) error {
 		Username string `json:"username" validate:"required,min=1,max=128"`
 		Password string `json:"password" validate:"required,min=1,max=128"`
 	}
-	if err := c.Bind(&payload); err != nil { return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil) }
-	if err := c.Validate(&payload); err != nil { return handleValidationError(c, err) }
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
 	username := strings.TrimSpace(payload.Username)
-	var user domain.RadiusUser
-	if err := GetDB(c).Where("username = ?", username).First(&user).Error; err != nil || user.Status != "enabled" {
+	client, err := selfServiceAuthAPIClient(c)
+	if err != nil {
+		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用，请稍后重试", nil)
+	}
+	identity, err := client.VerifyPassword(c.Request().Context(), username, payload.Password)
+	if errors.Is(err, subscriberauth.ErrInvalidCredentials) {
 		selfServiceAudit(c, username, "self_service:login", "status=rejected")
 		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
 	}
-	manager, err := credential.New(GetDB(c))
-	if err != nil { return fail(c, http.StatusServiceUnavailable, "CREDENTIAL_STORE_UNAVAILABLE", "登录服务暂不可用，请稍后重试", nil) }
-	if !manager.VerifyPassword(c.Request().Context(), &user, payload.Password) {
-		selfServiceAudit(c, username, "self_service:login", "status=rejected")
-		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
+	if errors.Is(err, subscriberauth.ErrRateLimited) {
+		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "登录请求过于频繁，请稍后重试", nil)
 	}
-	token, err := selfService().IssueSession(user.Username)
-	if err != nil { return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法建立 Web 登录会话", nil) }
-	selfServiceAudit(c, username, "self_service:login", "status=success")
-	account := selfServiceAccountSummary(c, user.Username)
+	if err != nil {
+		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用，请稍后重试", nil)
+	}
+
+	token, err := selfService().IssueSession(identity.Username)
+	if err != nil {
+		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法建立 Web 登录会话", nil)
+	}
+	selfServiceAudit(c, identity.Username, "self_service:login", "status=success")
+	account := selfServiceAccountSummary(c, identity.Username)
 	return ok(c, map[string]interface{}{
 		"authenticated": true, "token": token,
 		"expires_in": int(selfService().SessionTTL().Seconds()),
