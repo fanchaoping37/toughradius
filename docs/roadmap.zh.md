@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | 双 Portal 静态入口与独立 API 命名空间已提交待验证；Self-Service 登录仍待接入用户系统认证 API；Auth Portal Portal V2 编排待实现 |
+| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | 进行中（M19.5 Auth Portal path index 路由、Portal V2 编排与 Accounting 状态读取已写入功能分支，未验证；Self-Service 登录仍待接入用户系统认证 API） |
 
 ---
 
@@ -426,6 +426,6 @@
 - [ ] M19.9 完成安全与状态闭环验收：Portal ACK、RADIUS Access-Accept、Accounting Start/Stop 分别表达；网络在线状态以 Accounting 事实为准；未知/超时不得伪装为失败或成功。
 - [ ] M19.10 补齐认证 API、两个 Portal 登录态隔离、数据越权、下线、支付和多实例状态一致性验收。测试/构建/联调是否执行以用户当前指令为准。
 
-**当前代码审查结论**：`internal/portal` 已有 Portal V2 UDP 服务，应复用；`internal/adminapi/portal.go` 是管理面 Portal NAS 桥接，不等于浏览器 Auth Portal API；`internal/adminapi/portal_web.go` 已迁移到 Self-Service API 命名空间，但登录暂时仍直接调用 credential.Manager，必须在 M19.6 替换为用户系统认证 API，改密仍待 M19.8；`web/portal/self-service/index.html` 与 `web/portal/auth/index.html` 已分离；静态路由分别为 `/portal/self-service` 和 `/portal/auth`；`/api/v1/self-service/*` 已注册，`/api/v1/auth-portal/*` 当前为显式未就绪响应；`internal/portalweb` 当前会话组件只供 Self-Service 使用，Auth Portal 尚未建立会话 / 请求状态。以上源码未测试，不能标记为双 Portal 已完成。
+**当前代码审查结论**：`internal/portal` 已有 Portal V2 UDP 服务并由 Auth Portal 复用；`internal/adminapi/portal_nas_index.go` 提供受管理员保护的 path index 映射 CRUD；`internal/adminapi/auth_portal.go` 提供按 index 定位 NAS 的登录、状态和 Logout；Portal 临时会话键为 NAS IP + 终端 IP，并记录 Auth ACK 结果；在线/离线状态只从匹配 NAS 的 Accounting 数据读取。Self-Service Handler 登录仍暂时直接调用 credential.Manager，M19.6 必须切换到用户系统认证 API，改密仍待 M19.8；两套 Token / Session 最终隔离仍待 M19.7。以上源码未测试，不能标记为双 Portal 已完成。
 
 **验收口径**：Auth Portal 只能通过 Portal UDP 与 NAS 交互，NAS 独立向 RADIUS 发起认证；Self-Service Portal 只能通过用户系统认证 API 验证账号密码，不直接接触密码存储；两套页面、API、令牌和会话完全隔离；网络下线与 Web 退出互不影响。未执行的测试、构建、浏览器或设备验收必须如实标记。
