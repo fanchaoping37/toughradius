@@ -597,7 +597,7 @@ Self-Service Portal 浏览器
   Option 82（电路/远端 ID）、Option 103（DHCPv6 Portal URL）；
 - NAS 做未认证用户的 DNS 重定向与 Captive 302，把浏览器带到登录页；
 - Auth Portal 与 Self-Service Portal 分别通过 `/portal/auth` 和 `/portal/self-service` 提供浏览器页面；旧 `/portal` 仅重定向至 Self-Service Portal，不要求 NAS 配置页面路径，也不依赖 NAS 重定向参数；
-- RADIUS（1812/1813）与 Portal V2（UDP 50100 ↔ NAS 2000）是独立协议服务；第一阶段 Portal Web 只由 Go Web 服务在 `/portal` 托管浏览器页面，不解析 NAS 重定向参数，也不与上述协议服务联动。
+- RADIUS（UDP 1812/1813）与 Portal V2（本项目 UDP 50100 ↔ NAS UDP 2000）是两条独立协议链路：Auth Portal 后端通过 Portal V2 与 NAS 交互，NAS 再独立向 ToughRADIUS 发起 RADIUS 认证；Self-Service Portal 只通过 HTTP/HTTPS 与用户浏览器交互，并调用用户系统认证 API，不接触 NAS / Portal UDP。两个浏览器页面分别托管在 `/portal/auth` 与 `/portal/self-service`，不解析 NAS 重定向参数。
 
 | 模块（仓库内） | 依据 | 归属 | 状态 |
 |---|---|---|---|
