@@ -38,7 +38,7 @@ func initPortalWeb(appCtx app.AppContext) {
 		portalWebManager = nil
 		return
 	}
-	portalWebManager = portalweb.NewManager(secret, time.Duration(cfg.Portal.WebSessionHours)*time.Hour)
+	portalWebManager = portalweb.NewManager(secret, time.Duration(cfg.Web.SessionHours)*time.Hour)
 }
 
 func portalWeb() *portalweb.Manager {
@@ -330,7 +330,7 @@ func PortalWebCard(c echo.Context) error {
 }
 
 // PortalWebPassword changes the subscriber credential after verifying the current password.
-// The new value is stored as an SM4-GCM managed secret for PAP/CHAP compatibility.
+// The new value is stored as an SM4-GCM managed subscriber credential.
 func PortalWebPassword(c echo.Context) error {
 	if !portalWebAllow(c, "password") {
 		return portalWebRateLimited(c)
