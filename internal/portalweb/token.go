@@ -164,8 +164,8 @@ func (m *Manager) IssueSession(username, userIP, nasAddr, mac string, ipFromURL 
 // online row. The row ID and Acct-Session-Id are both retained to prevent a
 // stale token from targeting a later session that reuses the same terminal IP.
 func (m *Manager) IssueTerminalSession(username, userIP, nasAddr, mac string, onlineID int64, acctSessionID string) (string, error) {
-	if onlineID <= 0 || acctSessionID == "" {
-		return "", errors.New("portal-web: exact online session identity is required")
+	if username == "" || userIP == "" || nasAddr == "" || onlineID <= 0 || acctSessionID == "" {
+		return "", errors.New("portal-web: complete exact online session identity is required")
 	}
 	return m.issueSession(Session{
 		Username: username, UserIP: userIP, NASAddr: nasAddr, MAC: mac,
