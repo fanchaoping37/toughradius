@@ -506,7 +506,7 @@ Portal 页面、NAS、RADIUS 是三个独立角色：托管登录页通过 Porta
 
 **端口设计**：Portal V2 使用单一 UDP 50100 socket 与 NAS UDP 2000 交互；具体协议方向、字段和报文时序详见 `docs/portal-v2-integration.md`。
 
-**入口识别与 NAS 解析（无页面设备选择）**：① NAS 推送 URL 中的 NAS 地址提示仅用于匹配已登记且启用的 `portal_nas` allowlist；② 主动访问 `/index` 或 `/indexvN` 时，终端 IP 由服务端从 TCP `RemoteAddr` 解析，只有请求来自明确配置的可信反向代理时才使用可信代理链地址。浏览器提交的 `user_ip/wlanuserip/uaddress/X-Forwarded-For` 等值不得覆盖服务端解析的终端 IP。目标 NAS 由 `portal_nas.login_path` 映射；`/index` 可使用 `portal.default_profile` 或唯一启用设备回退。若 NAS 无法唯一解析，返回明确错误，**不向用户展示 NAS 信息或多 NAS 选择器**。
+**入口识别与 NAS 解析（无页面设备选择）**：① NAS 推送 URL 中的 NAS 地址提示仅用于匹配已登记且启用的 `portal_nas` allowlist；② 主动访问 `/index` 或 `/indexvN` 时，终端 IP 由服务端从 TCP `RemoteAddr` 解析，只有请求来自明确配置的可信反向代理时才使用可信代理链地址。浏览器提交的 `user_ip/wlanuserip/uaddress` 等值不得覆盖服务端解析的终端 IP；`X-Forwarded-For` 仅在 TCP 对端命中 `web.trusted_proxies` allowlist 时参与可信代理链解析。目标 NAS 由 `portal_nas.login_path` 映射；`/index` 可使用 `portal.default_profile` 或唯一启用设备回退。若 NAS 无法唯一解析，返回明确错误，**不向用户展示 NAS 信息或多 NAS 选择器**。
  
 ### 10.2 Portal V2 协议源码已修正（未测试，待设备验收）
 
