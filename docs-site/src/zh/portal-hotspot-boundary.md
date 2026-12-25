@@ -46,5 +46,4 @@ Self-Service Portal 浏览器 ─HTTP/HTTPS→ Self-Service Portal 后端
 
 ## 多实例注意
 
-Portal 协议会话与自助服务令牌撤销表目前保存在进程内存。多实例部署需要 sticky 会话路由或共享缓存，否则
-Challenge/Auth 报文、MAC_QUERY 会话与令牌撤销状态可能落在不同实例上。
+Portal V2 请求关联状态、Auth Portal 会话状态、Self-Service Portal 令牌撤销状态与限流状态必须分别评估多实例一致性。若仍使用进程内状态，多实例部署必须采用可靠的粘性路由或改为共享状态存储；不得假定两个 Portal 的会话可以共用同一状态表。
