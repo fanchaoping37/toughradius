@@ -587,6 +587,15 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 	if userIP == nil || userIP.To4() == nil {
 		return nil, errors.New("portal: user IP must be IPv4")
 	}
+	unlock := s.lockSessionFlow(nasHost(nas, s.cfg.NASPort), userIP)
+	defer unlock()
+	return s.challenge(nas, username, userIP)
+}
+
+func (s *Server) challenge(nas *NAS, username string, userIP net.IP) (*Session, error) {
+	if userIP == nil || userIP.To4() == nil {
+		return nil, errors.New("portal: user IP must be IPv4")
+	}
 	serial := s.nextSerial()
 	p := NewPacket(TypeReqChallenge, AuthChap, serial, 0, userIP, 0)
 	resp, err := s.sendAndWait(nas, p)
