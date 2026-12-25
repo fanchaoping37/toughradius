@@ -24,7 +24,8 @@ import (
 
 // Self-Service Portal handlers own browser-facing subscriber self-service APIs only.
 // Login and password changes cross the dedicated user-system API boundary.
-// These handlers must never be called by Auth Portal or invoke Portal V2 / NAS operations.
+// The sole NAS operation is an authenticated subscriber's explicit Portal V2 logout
+// for one of that subscriber's currently online Accounting sessions.
 
 const selfServiceRateLimitNamespace = "self-service"
 
