@@ -536,8 +536,7 @@ Portal Web 必须在不配置 Portal NAS、不启动 Portal UDP 服务、没有 
   Option 82（电路/远端 ID）、Option 103（DHCPv6 Portal URL）；
 - NAS 做未认证用户的 DNS 重定向与 Captive 302，把浏览器带到登录页；
 - 第一阶段 Portal Web 通过独立 URL `/portal` 提供浏览器登录与自助服务，不要求 NAS 配置页面路径，也不依赖 NAS 重定向参数；
-- 本项目接收 NAS 发来的 RADIUS（1812/1813）与 Portal V2 协议报文（单一 UDP 50100 ↔ NAS 2000），
-  并托管 `/index` / `/indexvN` / `/portal` 页面，但不参与引流。
+- RADIUS（1812/1813）与 Portal V2（UDP 50100 ↔ NAS 2000）是独立协议服务；第一阶段 Portal Web 只由 Go Web 服务在 `/portal` 托管浏览器页面，不解析 NAS 重定向参数，也不与上述协议服务联动。
 
 | 模块（仓库内） | 依据 | 归属 | 状态 |
 |---|---|---|---|
