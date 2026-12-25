@@ -4,7 +4,7 @@
 > 更新日期：2026-12-25
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`498a8752e13fec987caf0a9050055653bb75fb21`（当前 develop，M19.5 / M19.6 / M19.7 源码已合入）；M19.7 已明确并实现 Auth Portal 协议态与 Self-Service Web 会话的独立安全边界。未运行测试、构建、浏览器或设备联调，M19.5–M19.7 均待验证。
+> Portal Web 代码基准：`1fedb30b`（M19.7 登录态隔离实现，已提交 develop）；M19.5 / M19.6 / M19.7 源码均已提交 develop，尚未运行测试、构建、浏览器或设备联调，均待验证。
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -581,7 +581,7 @@ Self-Service Portal 浏览器
 - `internal/adminapi/portal.go` 保留管理端 Portal NAS / 协议桥接 API；`internal/adminapi/portal_nas_index.go` 提供受管理员保护的 path index 映射 CRUD；`web/src/resources/proxy.tsx` 已增加 Portal 入口映射管理页；`internal/adminapi/auth_portal.go` 实现浏览器登录、状态和下线 API。
 - `internal/adminapi/portal_web.go` 是 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；M19.6 已合入 develop，改为调用用户系统 HMAC 认证 API，成功后将稳定 UserID / 规范用户名写入独立 Self-Service 会话；不再在登录 Handler 中直接调用 credential.Manager。密码修改仍待 M19.8。
 - `web/portal/self-service/index.html` 是迁移后的自助服务页面，`web/portal/auth/index.html` 是独立上网认证页面；分别由 `/portal/self-service` 与 `/portal/auth/{index}` 托管；Auth Portal path index 用于服务端 NAS 映射。旧 `/portal` 只重定向至自助服务页面。
-- `internal/portal.Server` 的临时 Portal 会话按 NAS IP + 终端 IP 关联，并保存 Challenge/Auth 完成状态；Auth Portal API 由后端执行 CHAP Challenge → Auth → 单向 AFF_ACK_AUTH。Portal ACK 不代表 RADIUS 在线；状态优先查询匹配 NAS IP + Framed-IP 的 `radius_online`，离线须有 Accounting Stop 事实。Auth Portal 暂未建立 M19.7 独立 Token / Session / Cookie / 撤销域。
+- `internal/portal.Server` 的临时 Portal 会话按 NAS IP + 终端 IP 关联，并保存 Challenge/Auth 完成状态；Auth Portal API 由后端执行 CHAP Challenge → Auth → 单向 AFF_ACK_AUTH。Portal ACK 不代表 RADIUS 在线；状态优先查询匹配 NAS IP + Framed-IP 的 `radius_online`，离线须有 Accounting Stop 事实。M19.7 已确认 Auth Portal 不需要浏览器 Token / Cookie / Web 撤销域；协议态和一次性 auth_ticket 与 Self-Service Web 会话隔离。
 - 新增 `internal/subscriberauth` 用户系统认证服务与 `POST /api/v1/internal/subscriber-auth/verify` 服务端 API；通过独立 `web.portal_service_secret` / `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET`（至少 32 字节）做 HMAC-SHA256 时间戳签名验证，返回最小用户身份，不返回凭据。该 API 已有源码实现；新增 `internal/subscriberauth/client.go` 通过本机 HTTP listener、5 秒超时和 HMAC-SHA256 签名调用该 API；Self-Service 登录仅消费最小身份响应。M19.6 已合入 develop，但未运行测试或安全验收。
 - 以上是当前代码审查与首个 API 实现状态，不代表双 Portal 重构已经完成；旧 M19 的“单一 Portal Web 直接验证订户凭据且不调用 Portal UDP”方案已被本节用户最新决策取代，不得继续作为实现目标。
 
