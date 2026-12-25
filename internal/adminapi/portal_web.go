@@ -34,15 +34,18 @@ var (
 	portalWebLimiter = portalweb.NewRateLimiter(60, time.Minute)
 )
 
+var errPortalWebManagerUnavailable = errors.New("Portal Web 签名密钥未配置")
+
 func initPortalWeb(appCtx app.AppContext) {
 	cfg := appCtx.Config()
+	if strings.TrimSpace(cfg.Web.Secret) == "" {
+		portalWebManager = nil
+		return
+	}
 	portalWebManager = portalweb.NewManager(cfg.Web.Secret, time.Duration(cfg.Portal.WebSessionHours)*time.Hour)
 }
 
 func portalWeb() *portalweb.Manager {
-	if portalWebManager == nil {
-		portalWebManager = portalweb.NewManager("portal-web-default", 12*time.Hour)
-	}
 	return portalWebManager
 }
 
@@ -163,44 +166,12 @@ func portalWebOnlineSessionView(row *domain.RadiusOnline) map[string]interface{}
 	return view
 }
 
-// upsertPortalMacBinding records recent Portal Web login context for the
-// Portal MAC administration view. Type 48 lookups do not read this table;
-// RadiusUser.MacAddr remains the single authoritative binding source.
-func upsertPortalMacBinding(c echo.Context, b *portalweb.Binding, username string) {
-	cfg := GetAppContext(c).Config()
-	if !cfg.Portal.MacAuthEnabled || b == nil || b.MAC == "" {
-		return
-	}
-	ttl := time.Duration(cfg.Portal.MacBindingTTLHours) * time.Hour
-	if ttl <= 0 {
-		ttl = 2 * time.Hour
-	}
-	now := time.Now().UTC()
-	db := GetDB(c)
-	var existing domain.PortalMacBinding
-	err := db.Where("mac = ?", b.MAC).First(&existing).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		_ = db.Create(&domain.PortalMacBinding{
-			MAC: b.MAC, Username: username, SSID: b.SSID,
-			UserIP: b.UserIP, NASAddr: b.NASAddr,
-			ExpiresAt: now.Add(ttl), Status: "enabled",
-		}).Error
-		return
-	}
-	if err != nil {
-		return
-	}
-	_ = db.Model(&domain.PortalMacBinding{}).Where("id = ?", existing.ID).
-		Updates(map[string]interface{}{
-			"username": username, "ssid": b.SSID, "user_ip": b.UserIP,
-			"nas_addr": b.NASAddr, "expires_at": now.Add(ttl),
-			"status": "enabled", "updated_at": now,
-		}).Error
-}
-
 // PortalWebBootstrap checks the current terminal's RADIUS Accounting state before
 // deciding whether the browser may see the login form.
 func PortalWebBootstrap(c echo.Context) error {
+	if portalWeb() == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
+	}
 	if !portalWebAllow(c, "bootstrap") {
 		return portalWebRateLimited(c)
 	}
@@ -267,6 +238,9 @@ func PortalWebBootstrap(c echo.Context) error {
 // Portal ACK is not treated as an online session; the browser must wait for
 // the corresponding RADIUS Accounting row to appear.
 func PortalWebLogin(c echo.Context) error {
+	if portalWeb() == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
+	}
 	if !portalWebAllow(c, "login") {
 		return portalWebRateLimited(c)
 	}
@@ -334,6 +308,9 @@ func PortalWebLogin(c echo.Context) error {
 }
 
 func requirePortalWebSession(c echo.Context) (*portalweb.Session, string, error) {
+	if portalWeb() == nil {
+		return nil, "", errPortalWebManagerUnavailable
+	}
 	header := c.Request().Header.Get(echo.HeaderAuthorization)
 	if !strings.HasPrefix(header, "Bearer ") {
 		return nil, "", errors.New("缺少自助服务会话令牌")
@@ -370,6 +347,9 @@ func requirePortalWebTerminalSession(c echo.Context) (*portalweb.Session, string
 }
 
 func portalSessionError(c echo.Context, err error) error {
+	if errors.Is(err, errPortalWebManagerUnavailable) {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", err.Error(), nil)
+	}
 	return fail(c, http.StatusUnauthorized, "PORTAL_SESSION_REQUIRED", err.Error(), nil)
 }
 
@@ -502,7 +482,7 @@ func PortalWebLogout(c echo.Context) error {
 	})
 }
 
-// portalWebVerifiedSessionMAC cross-checks the browser session's signed MAC
+// portalWebVerifiedSessionMAC cross-checks the terminal token's Accounting MAC
 // against the NAS-reported RADIUS Accounting online row. Redirect URL MAC
 // parameters alone are not treated as proof of the physical terminal identity.
 func portalWebVerifiedSessionMAC(db *gorm.DB, session *portalweb.Session) (string, bool, error) {
