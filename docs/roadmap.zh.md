@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Portal Web 当前终端登录与下线流程收敛 | TR-F006 / TR-F010 / TR-F018 / TR-F022 | P1 | 需求 / API 契约及页面、Handler 源码已调整；未测试 / 待验收 |
+| M19 | Portal Web 浏览器端独立登录与用户自助服务 | TR-F007 / TR-F018 / TR-F022 | P1 | 需求/API 契约已重定；Handler 与页面待重构；未测试 / 待验收 |
 
 ---
 
@@ -405,20 +405,22 @@
 - 选任务口径：优先取**优先级最高里程碑**中自上而下第一个未勾选、且未标注 `阻塞` / `待证据` 的 `- [ ] M*.*`（优先级见里程碑总览的优先级列与上面的调度优先级排期）；同优先级里程碑按序号顺序。agent 在**本机**用你自己的 agent 运行，不在 CI 执行；运行参考与护栏见 [`.agents/README.md`](../.agents/README.md)。
 
 
-## M19 — Portal Web 当前终端登录与下线流程收敛
+## M19 — Portal Web 浏览器端独立登录与用户自助服务
 
-- **关联编号**：`TR-F006` / `TR-F010` / `TR-F018` / `TR-F022`
-- **目标**：将托管 Portal Web 收敛为「先检查当前终端在线状态；在线展示当前终端；离线才允许登录；只下线当前终端会话」的最短闭环。
-- **开发边界**：不重写 Portal V2；不修改 RADIUS Accounting 权威语义；复用现有 `radius_online`、CoA task、`CoAService` 和审计；不把通用自助服务塞入当前页面。
+- **关联编号**：`TR-F007` / `TR-F018` / `TR-F022`
+- **目标**：交付独立于 NAS / Portal UDP / RADIUS 数据面的 Portal Web 浏览器应用。用户通过 HTTP/HTTPS 登录，并使用个人资料、账户、用量、账单、套餐、充值、订单和密码管理等自助功能。
+- **身份边界**：沿用平台现有订户账号记录与 SecretVault 托管凭据；Web Handler 直接调用 `credential.Manager.VerifyPassword`，不调用 RADIUS 认证管线。复用订户身份数据不等于接入 RADIUS 核心。
+- **明确排除**：NAS 识别/选择/展示、Portal V2 UDP、CHAP/PAP、RADIUS Access / Accounting / CoA / Disconnect、终端在线判断与网络踢下线。
 - **权威契约**：[`docs/portal-web-api.md`](portal-web-api.md)。
-- **协议依据**：RADIUS Disconnect / Dynamic Authorization 参照 `docs/rfcs/rfc5176-coa-disconnect.txt`；Portal V2 报文仍以 `docs/portal-v2-integration.md` 为准。
 
 子任务：
 
-- [x] M19.1 更新 Portal Web 页面需求与 HTTP API 契约：Bootstrap 在线 / 离线 / 歧义状态、默认 CHAP、Accounting pending、当前终端精确下线；明确移除 CHAP/PAP 选择、NAS 展示、多 NAS 选择及通用自助服务页面。
-- [x] M19.2 整理 `internal/adminapi/portal_web.go`：Bootstrap 先检查当前终端 `radius_online`；在线不要求 Portal 登录令牌；离线才签发登录绑定；移除页面 NAS picker 相关响应与选择逻辑。
-- [x] M19.3 收敛 API：Login 不接收 `auth_mode`，NAS ACK 后返回 `pending_accounting`；Session 只读当前终端唯一会话；Logout 复用 CoA Disconnect task / 审计，不调用 Portal `REQ_LOGOUT`。
-- [x] M19.4 整理 `web/portal/index.html`：只保留用户名 / 密码登录页和当前终端在线信息页；在线时不渲染登录表单；删除 CHAP/PAP、NAS 信息、多 NAS picker、自助服务 Tabs；完善移动端布局。
-- [ ] M19.5 补齐状态歧义、NAT / 同 IP 多终端、Accounting 延迟、Disconnect ACK / NAK / timeout 的针对性验收用例；本轮按用户指令不运行测试、构建或设备联调。
+- [x] M19.1 重新定义 Portal Web 产品范围：只面向浏览器，区分 Web 登录状态与网络接入状态；明确不依赖 NAS、Portal UDP 和 RADIUS 核心。
+- [x] M19.2 重写 HTTP API 契约：直接订户凭据登录、独立 Web 会话、会话恢复、Web 退出，以及账户/资料/用量/账单/套餐/订单/充值卡/改密 API。
+- [ ] M19.3 重构 `internal/adminapi/portal_web.go`：移除 Portal Service、NAS 解析、RadiusOnline、CoA/Disconnect 依赖；登录直接校验订户托管凭据；Web Logout 只撤销当前 Web 会话；自助 API 仅按会话身份访问数据。
+- [ ] M19.4 重构 `web/portal/index.html`：建立登录页与自助服务首页；加入个人资料、账户余额、用量/流水/账单/订单、套餐充值、充值卡兑换、密码修改和退出；保留 PC/移动端适配。
+- [ ] M19.5 清理 `internal/portalweb` 会话声明：移除 NAS/IP/MAC/Accounting 会话绑定语义；保留签名、过期、撤销与限流；明确多实例撤销一致性限制。
+- [ ] M19.6 清理配置与文档：Portal Web 不再依赖 `portal.enabled`、`portal.default_profile`、Portal NAS 映射或可信代理终端身份解析；同步架构基线、项目导读与配置示例。
+- [ ] M19.7 补齐登录、会话恢复、退出、自助数据隔离、充值/订单、改密与安全边界验收用例；按用户当前指令不运行测试、构建、lint 或设备联调。
 
-验收口径：页面首次访问即按 Accounting 权威检查当前终端；在线页不泄露同账号其他设备或其他用户会话；登录只在离线状态可用；Portal ACK 不伪装为 Accounting 在线；下线严格只命中当前终端会话并等待 Accounting-Stop。测试 / 构建 / 设备联调状态必须如实标记。
+验收口径：Portal Web 可独立通过 HTTP/HTTPS 使用；没有 NAS 配置、Portal UDP 服务或 RADIUS 在线记录时，用户仍能登录和使用已实现的自助功能；登录只验证 Web 用户身份；Web Logout 不影响 NAS 网络连接；所有用户数据访问严格绑定当前 Web 会话。未执行的测试、构建和部署验证必须如实标记。
