@@ -534,7 +534,7 @@ Portal 页面、NAS、RADIUS 是三个独立角色：托管登录页通过 Porta
 - 真实设备互通与抓包复核：重点复核 NAS 侧 2000 端口方向、`ACK_MACBINDING_INFO` 逐字节语义、
   RADIUS 用户 `bind_mac` / `mac_addr` 查询策略、Type 49 完整响应属性、NTF_LOGOUT / STATUS_NOTIFY 应答格式（Portal 不存在独立 MD5 Authenticator，具体 ACK 语义仍需抓包确认）；本轮源码格式修正尚未执行测试与真实设备验收。
 - Portal 协议会话状态、自助令牌撤销表、MAC 绑定查询并发状态仅在进程内存，多实例需 sticky 路由或共享缓存。
-- NAT / 反向代理：当前 Portal Web 强制使用 TCP `RemoteAddr`，忽略浏览器 URL 中的终端 IP 提示；当前 Web 服务尚未配置可信代理 allowlist。部署在反向代理后时应先实现并配置可信代理 IP extractor，不能通过开放任意 `X-Forwarded-For` 或重新启用 URL IP 参数解决。
+- NAT / 反向代理：当前 Portal Web 强制忽略浏览器 URL 中的终端 IP 提示；默认只使用 TCP `RemoteAddr`。部署在反向代理后可通过 `web.trusted_proxies` / `TOUGHRADIUS_WEB_TRUSTED_PROXIES` 显式配置 IPv4 / CIDR allowlist，只有 TCP 对端命中后才解析 X-Forwarded-For 链；不能信任任意 forwarded header。
 - RADIUS 用户密码仍是明文兼容字段；密码哈希化需同步改造 RADIUS 认证管线。
 - **用户引流仍是 NAS 职责**（DHCP/DNS/DHCPv6 + Captive 302 + NAS 上配置 Portal Web URL），
   本项目只托管页面、不做引流；见第 11.1 节。
