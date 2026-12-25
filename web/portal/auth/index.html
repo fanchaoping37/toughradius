@@ -53,7 +53,8 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
 <script>
 (function(){
   'use strict';
-  var API='/api/v1/auth-portal';
+  var portalIndex=window.location.pathname.replace(/\\/+$/,'').split('/').pop()||'';
+  var API='/api/v1/auth-portal/'+encodeURIComponent(portalIndex);
   var stateToken='';
   function el(id){return document.getElementById(id);}
   function status(message,kind){var node=el('status');node.textContent=message||'';node.className='status'+(kind?' '+kind:'');}
@@ -83,7 +84,7 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
     };
     var kind=state==='online'||state==='offline'?'success':(state==='rejected'?'error':(state==='unknown'?'':'pending'));
     status(data.message||messages[state]||messages.unknown,kind);
-    if(state==='online'||state==='logout_pending')showSession();else if(state==='offline'||state==='rejected')showLogin();
+    if(state==='online'||state==='logout_pending'||state==='portal_accepted'||state==='unknown')showSession();else if(state==='offline'||state==='rejected')showLogin();
   }
   function refresh(){
     return request('/session').then(showState).catch(function(error){
@@ -98,7 +99,7 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
     el('loginButton').disabled=true;status('正在提交认证请求…','pending');
     request('/login',{method:'POST',body:{username:username,password:password}})
       .then(function(data){el('password').value='';stateToken=data.token||'';showState(data);if(data.state==='unknown')status('请求已发送，但结果暂时未知；请刷新状态，不要重复提交。');})
-      .catch(function(error){el('password').value='';if(error.status===404){status('认证服务接口正在接入，请稍后再试。','error');}else{status(error.message||'认证请求失败，请稍后重试。','error');}})
+      .catch(function(error){el('password').value='';if(error.status===404){status('当前 Portal 路径索引未配置或已停用，请联系网络管理员。','error');}else{status(error.message||'认证请求失败，请稍后重试。','error');}})
       .finally(function(){el('loginButton').disabled=false;});
   });
   el('refreshButton').addEventListener('click',refresh);
