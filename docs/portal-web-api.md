@@ -148,26 +148,40 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ### 3.1 Auth Portal API
 
-当前前缀：`/api/v1/auth-portal`。路由已独立注册；M19.4 阶段所有端点明确返回 `503 AUTH_PORTAL_NOT_READY`，待 M19.5 接入 Portal V2 后实现。
+当前前缀：`/api/v1/auth-portal/:index`。M19.5 已接入 Portal V2 编排；每个端点都必须携带与浏览器入口相同的路径索引。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/login` | 接收账号密码，启动 Portal V2 Challenge/Auth 流程（M19.5 待实现） |
-| GET | `/session` | 查询当前 Auth Portal 交互状态与可确认的网络在线状态（M19.5 待实现） |
-| POST | `/logout` | 通过 Portal V2 UDP 请求 NAS 下线（M19.5 待实现） |
-| GET | `/status` | 查询当前认证事务状态；不得将未知状态误报为认证失败（M19.5 待实现） |
+| POST | `/:index/login` | 接收账号密码，后端依次完成 Portal V2 Challenge / Auth |
+| GET | `/:index/session` | 查询当前 Auth Portal 交互状态与 Accounting 在线状态 |
+| POST | `/:index/logout` | 通过映射 NAS 的 Portal V2 UDP 请求下线 |
+| GET | `/:index/status` | 查询当前认证事务状态；不得将未知状态误报为认证失败 |
 
-要求：
+#### NAS 定位与终端 IP 来源（用户确认）
 
-- 浏览器只与 Auth Portal HTTP API 通信，不能自行拼装 Portal UDP 报文。
-- 浏览器登录请求只采集账号密码，不提供 NAS 选择控件；浏览器不得提交可直接用于 UDP 目标地址的任意 `nas_addr`。Auth Portal 后端必须通过经确认的可信映射定位 NAS。
-- **当前阻塞项（M19.5）**：`internal/portal.Service` 的 Challenge / Authenticate / Logout 均需要 `NASAddr`，而现有 `PortalNas` 仅登记 NAS 地址，没有默认 NAS、终端 IP 网段映射或可靠的请求来源关联。NAS 定位策略尚待用户确认；确认前不得实现猜测式 NAS 选择或将浏览器地址直接透传到 UDP。
+NAS 定位使用 NAS 配置的 Portal URL 路径索引，不使用默认 NAS、终端网段猜测或浏览器提交 NAS IP：
 
-- 后端必须按 Portal V2 协议处理请求关联、超时、重试、重复报文和结果状态；复用现有 `internal/portal` 能力，禁止另建不兼容的协议实现。
-- 账号密码只在当前认证事务中使用，禁止写入日志、审计明细或持久化快照。
-- 认证结果状态至少区分提交中、Portal 交互成功/失败、等待网络会话确认、已在线、下线处理中、已离线和未知；具体状态映射必须服从协议证据。
-- 网络在线状态以可信 NAS Accounting / 在线会话事实为准。Portal Auth ACK 不得单独证明 Accounting Start 已到达。
-- 网络下线请求成功受理不等于已经离线；需以 NAS / Accounting 状态确认结果。
+```text
+https://portal.example.com/portal/auth/indexv1
+```
+
+- `indexv1` 是 `/portal/auth/` 后的路径段，不是 query 参数。
+- 服务端通过 `portal_nas_index.path_index` 将索引解析为一个 `portal_nas` 记录；索引全局唯一，一个 NAS 可配置多个不同索引。
+- 只有映射状态和对应 Portal NAS 状态都为 `enabled` 时才允许发 UDP；NAS 地址必须是登记的 IPv4 地址。
+- 浏览器登录、状态查询和下线均使用同一个索引；浏览器不提供 NAS 选择控件，也不提交 `nas_addr`。
+- 终端 IP 由服务端从 TCP 对端地址解析；只有连接对端属于 `web.trusted_proxies` 时才按可信代理链解析 `X-Forwarded-For`。浏览器不得提交 `user_ip` 或 MAC 覆盖该值。
+- Portal 协议会话关联键固定为 **NAS IP + 终端 IP**。Challenge、Authenticate、状态查询、Logout 与 NAS 的 NTF_LOGOUT 清理都按该组合关联；同一个私网终端 IP 在不同 NAS 下是不同会话。
+
+#### Auth Portal 交互与状态
+
+- `POST /api/v1/auth-portal/:index/login` 只接收 `username` 和 `password`。后端使用既有 `internal/portal.Service.AuthenticateCredential` 编排 CHAP：`REQ_CHALLENGE → ACK_CHALLENGE → REQ_AUTH → ACK_AUTH`。
+- 成功 ACK 后发送单向 `AFF_ACK_AUTH`，不等待响应。Portal 交互成功仅返回 `portal_accepted`，表示等待 NAS 独立发起 RADIUS 认证及 Accounting，不表示网络已在线。
+- Challenge/Auth 超时返回 HTTP 202 与 `unknown`，不得把超时伪装成认证失败；明确 NAS 拒绝才返回 `rejected`。
+- `GET session/status` 只在 `radius_online` 中存在匹配 `nas_addr + framed_ipaddr` 的在线记录时返回 `online`。Portal ACK 不能代替 Accounting Start。
+- `POST logout` 使用相同索引定位 NAS 和服务端解析出的终端 IP，发送 `REQ_LOGOUT` 并等待 `ACK_LOGOUT`。ACK 只表示 NAS 接受 Portal Logout；在 Accounting Stop 到达前保持 `logout_pending`。
+- 账号密码只在当前请求内存中使用，不写日志、审计明细或持久化快照。
+
+当前 M19.5 的 Portal 会话和短期浏览器事务状态仍在进程内存；多实例共享状态、独立 Auth Portal Token / Session / 撤销域属于 M19.7 / M19.10，不能将当前实现标记为 HA 就绪。
 
 ### 3.2 Self-Service Portal API
 
@@ -262,7 +276,7 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ### 6.1 当前静态入口与 API 接线状态（M19.4）
 
-- `/portal/auth`：独立 Auth Portal 页面；`/api/v1/auth-portal/login|session|status|logout` 已注册，但当前统一返回 `503 AUTH_PORTAL_NOT_READY`，不会伪造 NAS / RADIUS 认证状态。
+- `/portal/auth/:index`：独立 Auth Portal 页面；`/api/v1/auth-portal/:index/login|session|status|logout` 使用 NAS URL 路径索引定位已登记设备。
 - `/portal/self-service`：独立 Self-Service Portal 页面；现有自助 API 已迁移至 `/api/v1/self-service/*`。
 - `/portal` 与 `/portal/login`：仅作兼容重定向至 `/portal/self-service`，不再托管共享页面。
 - Self-Service Portal 当前登录 Handler 仍是迁移中的旧直接凭据验证实现；M19.6 必须改为调用 M19.3 用户系统认证 API 后才能符合最终架构。当前页面与 API 路由拆分不代表认证迁移完成。
