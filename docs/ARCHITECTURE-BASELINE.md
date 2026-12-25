@@ -4,7 +4,7 @@
 > 更新日期：2026-12-25
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> Portal Web 代码基准：`cdd415cd`（M19.8 阶段性 Self-Service 业务与受控改密源码及文档同步，已提交 develop）；M19.5–M19.8 当前源码均待验证，未运行测试、gofmt、编译、构建、Lint、服务启动、浏览器或设备联调。
+> Portal Web 代码基准：`b969a36e`（M19.8 阶段性 Self-Service 业务与受控改密源码，含稳定 UserID / 旧 username-only 会话撤销，已提交 develop）；M19.5–M19.8 当前源码均待验证，未运行测试、gofmt、编译、构建、Lint、服务启动、浏览器或设备联调。
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
@@ -840,7 +840,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 | 2026-12-25 | `d7cbb443`（M19.6 Self-Service 登录认证 API 接入，PR #7 已合入 develop，未验证） | Self-Service 登录改为调用 M19.3 `POST /api/v1/internal/subscriber-auth/verify`，使用 HMAC-SHA256 服务身份签名；浏览器请求体限制 8 KiB，内部客户端设置 5 秒超时、禁止重定向并限制响应体；成功后将稳定 UserID 与规范用户名写入签名 Self-Service 会话，后续按 UserID 解析当前用户名；保留旧 username-only 会话兼容；修正 Portal Web Handler 说明，明确登录已切换而改密仍待 M19.8；同步 TR-F028、路线图与 API 契约。**未运行测试、gofmt、编译、构建、Lint、服务启动、浏览器或设备联调；已合入但不能视为验收完成。** |
 | 2026-12-25 | `1fedb30b`（M19.7 Portal Web 登录态隔离，未验证） | 明确 Auth Portal 不建立浏览器登录 Token / Cookie / Storage：其协议临时会话由 `internal/portal.Server` 按 NAS IP + 终端 IP 维护，短时一次性 `auth_ticket` 只在后端 Challenge/Auth 编排中使用；Self-Service 继续独占 `internal/portalweb.Manager` 签名会话、`selfServicePortalToken` sessionStorage 与撤销集合。Auth Portal / Self-Service 使用独立限流器实例及 `auth-portal:*` / `self-service:*` key namespace；移除 Auth Portal 前端无实际用途的 Bearer Token 代码；注释与架构契约明确两类 Session / Ticket 不可混用。**未运行测试、编译、构建、Lint、浏览器或设备联调；源码已提交 develop，待验证。** |
-| 2026-12-25 | `cdd415cd`（M19.8 Self-Service 阶段性业务接线，未验证） | 增加受 HMAC 服务身份保护的 `POST /api/v1/internal/subscriber-auth/password`，用户系统按稳定 UserID 校验当前密码并通过 Credential / SecretVault 事务更新托管凭据；Self-Service 改密只调用内部 API，并撤销当前进程内该用户的会话。`/usage` 增加在线会话、历史 Accounting 与支付记录；新增仅作用于当前订户自身 `radius_user.mac_addr` / `bind_mac` 的设备查询与解绑，并补齐页面入口。支付仍停留在待支付订单创建和记录查询，支付跳转 / 收银台与资料编辑尚未完成，M19.8 整体进行中。**未运行测试、gofmt、编译、构建、Lint、服务启动、浏览器或设备联调；待验证。** |
+| 2026-12-25 | `b969a36e`（M19.8 Self-Service 阶段性业务接线，未验证） | 增加受 HMAC 服务身份保护的 `POST /api/v1/internal/subscriber-auth/password`，用户系统按稳定 UserID 校验当前密码并通过 Credential / SecretVault 事务更新托管凭据；Self-Service 改密只调用内部 API，并撤销当前进程内该用户的会话。`/usage` 增加在线会话、历史 Accounting 与支付记录；新增仅作用于当前订户自身 `radius_user.mac_addr` / `bind_mac` 的设备查询与解绑，并补齐页面入口。支付仍停留在待支付订单创建和记录查询，支付跳转 / 收银台与资料编辑尚未完成，M19.8 整体进行中。**未运行测试、gofmt、编译、构建、Lint、服务启动、浏览器或设备联调；待验证。** |
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
