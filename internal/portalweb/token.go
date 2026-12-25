@@ -34,9 +34,10 @@ type Binding struct {
 	Expires   int64  `json:"e"`
 }
 
-// Session is the signed bearer context issued after a successful Portal
-// authentication. All self-service handlers read the username from this
-// structure; no client-supplied username is ever trusted.
+// Session is the signed bearer context used by Portal Web APIs. Current
+// terminal-session tokens are issued only after one exact RADIUS Accounting
+// online row is found; self-service handlers read the username from this
+// structure and never trust a client-supplied username.
 type Session struct {
 	Username      string `json:"u"`
 	UserIP        string `json:"i"`
