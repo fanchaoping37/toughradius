@@ -197,7 +197,7 @@ type RadiusdConfig struct {
 //   - TOUGHRADIUS_PORTAL_ENABLED
 //   - TOUGHRADIUS_PORTAL_BIND_HOST / _BIND_PORT / _NAS_PORT
 //   - TOUGHRADIUS_PORTAL_TIMEOUT / _RETRY / _SESSION_TTL
-//   - TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED / _MAC_BINDING_TTL_HOURS
+//   - TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED
 type PortalConfig struct {
 	Enabled    bool   `yaml:"enabled" json:"enabled"`
 	BindHost   string `yaml:"bind_host" json:"bind_host"`
@@ -212,7 +212,6 @@ type PortalConfig struct {
 	// default; when enabled, the lookup uses RadiusUser.MacAddr and does not
 	// require a separate MAC authentication password.
 	MacAuthEnabled     bool `yaml:"mac_auth_enabled" json:"mac_auth_enabled"`
-	MacBindingTTLHours int  `yaml:"mac_binding_ttl_hours" json:"mac_binding_ttl_hours"`
 }
 
 // CaptiveConfig configures HTTP 302 redirection and the built-in login page.
@@ -717,7 +716,6 @@ var DefaultAppConfig = &AppConfig{
 		SessionTTL:          600,
 		DefaultProfile:      "",
 		MacAuthEnabled:      false,
-		MacBindingTTLHours:  2,
 	},
 	Captive: CaptiveConfig{
 		Enabled: false, BindAddr: ":80", LoginPath: "/captive/login", AuthorizedTTL: 86400,
@@ -862,7 +860,6 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvIntValue("TOUGHRADIUS_PORTAL_RETRY", &cfg.Portal.Retry)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_SESSION_TTL", &cfg.Portal.SessionTTL)
 	setEnvBoolValue("TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED", &cfg.Portal.MacAuthEnabled)
-	setEnvIntValue("TOUGHRADIUS_PORTAL_MAC_BINDING_TTL_HOURS", &cfg.Portal.MacBindingTTLHours)
 
 	setEnvBoolValue("TOUGHRADIUS_CAPTIVE_ENABLED", &cfg.Captive.Enabled)
 	setEnvValue("TOUGHRADIUS_CAPTIVE_BIND_ADDR", &cfg.Captive.BindAddr)
