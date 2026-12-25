@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
 	"github.com/talkincode/toughradius/v9/internal/subscriberauth"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
 
@@ -76,14 +78,14 @@ func verifySubscriberCredentials(c echo.Context) error {
 	}
 	identity, err := service.VerifyPassword(c.Request().Context(), payload.Username, payload.Password)
 	if errors.Is(err, subscriberauth.ErrInvalidCredentials) {
-		portalWebAudit(c, payload.Username, "subscriber_auth_api:verify", "status=rejected")
+		subscriberAuthAudit(c, payload.Username, "rejected")
 		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
 	}
 	if err != nil {
 		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用", nil)
 	}
 
-	portalWebAudit(c, identity.Username, "subscriber_auth_api:verify", "status=success")
+	subscriberAuthAudit(c, identity.Username, "success")
 	return ok(c, map[string]interface{}{
 		"authenticated": true,
 		"subject": map[string]interface{}{
@@ -92,4 +94,27 @@ func verifySubscriberCredentials(c echo.Context) error {
 			"status": identity.Status,
 		},
 	})
+}
+
+// subscriberAuthAudit records only the outcome and request source; credentials are never logged.
+func subscriberAuthAudit(c echo.Context, username, status string) {
+	db := GetDB(c)
+	if db == nil {
+		return
+	}
+	clientIP, err := portalweb.ResolveClientIP(
+		c.Request().RemoteAddr,
+		strings.Join(c.Request().Header.Values("X-Forwarded-For"), ","),
+		GetAppContext(c).Config().Web.TrustedProxies,
+	)
+	if err != nil {
+		clientIP, _ = portalweb.RemoteIP(c.Request().RemoteAddr)
+	}
+	if clientIP == "" {
+		clientIP = "unresolved"
+	}
+	_ = db.Create(&domain.SysOprLog{
+		ID: common.UUIDint64(), OprName: "subscriber_auth_api:" + username, OprIp: clientIP,
+		OptAction: "subscriber_auth_api:verify", OptDesc: "status=" + status, OptTime: time.Now().UTC(),
+	}).Error
 }
