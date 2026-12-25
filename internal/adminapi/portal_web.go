@@ -283,14 +283,14 @@ func PortalWebLogin(c echo.Context) error {
 		NASAddr: binding.NASAddr, Username: username, UserIP: binding.UserIP,
 	})
 	if err != nil {
-		return fail(c, http.StatusBadGateway, "PORTAL_CHALLENGE_FAILED", "接入设备挑战失败："+err.Error(), nil)
+		return fail(c, http.StatusBadGateway, "PORTAL_CHALLENGE_FAILED", "登录挑战请求失败，请稍后重试", nil)
 	}
 	result, err := svc.Authenticate(portal.AuthRequest{
 		NASAddr: binding.NASAddr, Username: username, Password: payload.Password,
 		UserIP: binding.UserIP, Ticket: challenge.Ticket,
 	})
 	if err != nil {
-		return fail(c, http.StatusBadGateway, "PORTAL_AUTH_FAILED", "接入设备认证失败："+err.Error(), nil)
+		return fail(c, http.StatusBadGateway, "PORTAL_AUTH_FAILED", "登录认证请求失败，请稍后重试", nil)
 	}
 	if !result.Authenticated {
 		portalWebAudit(c, username, "portal_web:login", "status=rejected err_code="+strconv.Itoa(int(result.ErrCode)))
