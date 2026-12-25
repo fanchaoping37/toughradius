@@ -193,7 +193,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 - **MAC 绑定查询（type 48/49）**：同一 50100 通道处理 `REQ_MACBINDING_INFO 0x30` /
   `ACK_MACBINDING_INFO 0x31`；Type 48 只查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，Type 49 始终响应且 ErrCode=0/1 表示成功/失败；
   不主动触发 Challenge/Auth，后续 RADIUS Access-Request 由 NAS 发起。默认由 `portal.mac_auth_enabled` 控制查询开关；
-  `portal_mac_binding` 仅保留 Portal Web 终端登记用途，不是认证权威源。Type 48/49 按用户最新原始抓包使用 16 字节 Version=1 固定头（无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节），TLV 从偏移 16 开始，MAC/BAS-IP/NAS-ID TLV 分别为 0x0b/0x0a/0x30；Type 49 完整响应属性仍待原始响应抓包确认。与 PROTOCOL-SPEC 5.3 的 PROJECT-JAVA 私有 MAC-Trigger（同编号 48/49）**不是同一协议族**。
+  `portal_mac_binding` 仅保留旧版 Portal Web 终端登记历史数据，第一阶段 Portal Web 不再创建或查询该表，不是认证权威源。Type 48/49 按用户最新原始抓包使用 16 字节 Version=1 固定头（无 `00 00` 前缀，ErrCode/AttrNum 各 1 字节），TLV 从偏移 16 开始，MAC/BAS-IP/NAS-ID TLV 分别为 0x0b/0x0a/0x30；Type 49 完整响应属性仍待原始响应抓包确认。与 PROTOCOL-SPEC 5.3 的 PROJECT-JAVA 私有 MAC-Trigger（同编号 48/49）**不是同一协议族**。
 - **接入网引流（澄清 6）**：DHCP/DHCPv6 地址与 Option（含 Portal URL）、DNS 重定向、Captive 302
   由 NAS 给用户推送，本项目不提供这些 Server；仓库内对应服务为边界外参考实现，全部默认关闭，
   不纳入商业化交付面。
@@ -615,7 +615,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 - JWT：HS256，`web.secret` 签名，12h；跳过前缀含 `/auth/login`、`/auth/refresh`、`/open`。
 - 开放 API `POST /open/*`：AppKey + Timestamp + Nonce + HMAC-SHA256，5 分钟窗口、Nonce 防重放、
   QPS 限流、Idempotency-Key 24h、`SysOprLog` 审计、traceId；**默认关闭（fail-closed）**。
-- 前端：react-admin 资源页 32 个（含二开 `proxy.tsx` 的代理/域路由/Portal NAS/账户/订单/CoA 任务与「Portal MAC 绑定」，以及 `finance.tsx` 的账本与退款审计页；代拨厂商字段已接入域路由表单，Portal 设备表单含 `port` / `login_path`）。
+- 前端：react-admin 资源页 32 个（含二开 `proxy.tsx` 的代理/域路由/Portal NAS/账户/订单/CoA 任务与「Portal MAC 绑定」，以及 `finance.tsx` 的账本与退款审计页；代拨厂商字段已接入域路由表单，Portal NAS 表单仅维护 Portal V2 协议端点与状态）。
 - 小程序：`miniprogram/pages/login` 走 Portal auth_ticket；API 工具由后端签名，不内嵌 AppSecret。
 
 ---
@@ -627,7 +627,7 @@ IPoE 是事实标准组合（DHCP Option 82 + Portal + RADIUS CoA），非独立
 | 系统 | `sys_config`、`sys_opr`、`sys_opr_log`、`sys_cert` |
 | 网络 | `net_node`、`net_nas` |
 | RADIUS 核心 | `radius_profile`、`radius_user`、`radius_online`、`radius_accounting`、`radius_auth_grant`（认证来源快照）、`radius_session_action_audit` |
-| 代理 / Portal | `radius_upstream`、`radius_realm_route`、`portal_nas`（新增 `login_path` 多 NAS 页面映射字段）、`portal_mac_binding`（Portal Web 登录终端登记记录；Type 48 不以此表为认证依据） |
+| 代理 / Portal | `radius_upstream`、`radius_realm_route`、`portal_nas`（Portal V2 NAS 地址/端口/状态；旧 `login_path` 列不再使用）、`portal_mac_binding`（旧 Portal Web 终端登记历史记录；Type 48 不以此表为认证依据） |
 | 话单 / 去重 | `radius_acct_record`、`radius_acct_dedup`、`radius_auth_dedup`、`radius_session_reconcile_marker` |
 | Secret 生命周期 | `credential_secret`、`credential_secret_audit` |
 | CoA | `radius_coa_task` |
@@ -772,9 +772,9 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 
 ## 20. 基线变更记录
 
-| 2026-12-04 | `f8ae762d`（Portal 自助服务第四阶段；未测试） | **完成 Portal 自助服务与管理员设备管理增强**：自助设备接口合并终端登记与 RADIUS 在线会话形成设备列表，保留仅解绑当前签名会话 MAC 的安全约束；管理员 Portal MAC 绑定详情与 RADIUS 用户详情均提供事务性权威解绑入口，校验权威 MAC 后清空 `mac_addr` / `bind_mac`、禁用关联登记并记录管理员操作日志，DELETE 明确仅删除非权威登记历史；网络在线状态改由 `radius_online` NAS Accounting 记录决定，Portal 内存会话不能覆盖 Accounting Stop；`usage` 增加当前账号订单与账户资料，前端展示充值流水（`recharge` / `card_redeem`）、资产流水、账单、订单和账户资料；密码修改增加确认密码、条件更新、失败审计和反馈，但明文存储仍受 RADIUS 兼容限制；用户主动下线保留自助令牌，轮询 NAS Accounting Stop 反映离线状态。登录页基础 Challenge/Auth 已存在，本轮增强的是认证后的自助服务。**按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调；密码哈希化、数据库方言 SQL 与实际 NAS 状态刷新待验证。** |
+| 2026-12-04 | `f8ae762d`（旧版 Portal Web 自助设备与终端状态实现，已由 2026-12-25 浏览器独立自助服务边界取代） | **完成 Portal 自助服务与管理员设备管理增强**：自助设备接口合并终端登记与 RADIUS 在线会话形成设备列表，保留仅解绑当前签名会话 MAC 的安全约束；管理员 Portal MAC 绑定详情与 RADIUS 用户详情均提供事务性权威解绑入口，校验权威 MAC 后清空 `mac_addr` / `bind_mac`、禁用关联登记并记录管理员操作日志，DELETE 明确仅删除非权威登记历史；网络在线状态改由 `radius_online` NAS Accounting 记录决定，Portal 内存会话不能覆盖 Accounting Stop；`usage` 增加当前账号订单与账户资料，前端展示充值流水（`recharge` / `card_redeem`）、资产流水、账单、订单和账户资料；密码修改增加确认密码、条件更新、失败审计和反馈，但明文存储仍受 RADIUS 兼容限制；用户主动下线保留自助令牌，轮询 NAS Accounting Stop 反映离线状态。登录页基础 Challenge/Auth 已存在，本轮增强的是认证后的自助服务。**按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调；密码哈希化、数据库方言 SQL 与实际 NAS 状态刷新待验证。** |
 
-| 2026-12-04 | `9a6f614a`（Portal 用户设备管理代码；未测试） | **完成第二阶段用户设备 MAC 管理**：新增 `GET /api/v1/portal/web/device` 与 `POST /api/v1/portal/web/device/unbind`；所有账号身份从签名会话令牌读取，不接受客户端 username / user ID / MAC；解绑要求令牌内当前会话 MAC 非空，且与 `radius_user.mac_addr` 规范化一致、`bind_mac > 0`，并由同账号 / 终端 IP / NAS 的 `radius_online` NAS Accounting MAC 记录交叉确认；通过条件更新防止并发旧状态误解绑；事务内清空 `mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写 `sys_opr_log`，并禁用对应 `portal_mac_binding` 终端登记行；托管页面增加设备管理标签、MAC 展示、解绑确认与结果反馈；修正刷新后成功/失败提示保留；为防止浏览器伪造 NAS 重定向 URL 的 MAC，解绑前额外要求同账号、终端 IP、NAS 地址的 `radius_online` NAS Accounting 记录上报相同 MAC。Type 48 只读 `radius_user.mac_addr` + `bind_mac`，RADIUS `MacBindChecker` 读取同一用户实体，解绑提交后均不再按旧 MAC 绑定；不自动踢在线会话、不生成 RADIUS Accounting。同步更新 Portal 对接指南与 M16 路线图。**按用户要求未运行测试、构建、lint、浏览器交互或真实设备联调；数据库方言 SQL、NAS Accounting 记录匹配与实际 RADIUS 策略效果待验证。** |
+| 2026-12-04 | `9a6f614a`（旧版 Portal Web 用户设备管理实现，已由 2026-12-25 浏览器独立自助服务边界取代） | **完成第二阶段用户设备 MAC 管理**：新增 `GET /api/v1/portal/web/device` 与 `POST /api/v1/portal/web/device/unbind`；所有账号身份从签名会话令牌读取，不接受客户端 username / user ID / MAC；解绑要求令牌内当前会话 MAC 非空，且与 `radius_user.mac_addr` 规范化一致、`bind_mac > 0`，并由同账号 / 终端 IP / NAS 的 `radius_online` NAS Accounting MAC 记录交叉确认；通过条件更新防止并发旧状态误解绑；事务内清空 `mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写 `sys_opr_log`，并禁用对应 `portal_mac_binding` 终端登记行；托管页面增加设备管理标签、MAC 展示、解绑确认与结果反馈；修正刷新后成功/失败提示保留；为防止浏览器伪造 NAS 重定向 URL 的 MAC，解绑前额外要求同账号、终端 IP、NAS 地址的 `radius_online` NAS Accounting 记录上报相同 MAC。Type 48 只读 `radius_user.mac_addr` + `bind_mac`，RADIUS `MacBindChecker` 读取同一用户实体，解绑提交后均不再按旧 MAC 绑定；不自动踢在线会话、不生成 RADIUS Accounting。同步更新 Portal 对接指南与 M16 路线图。**按用户要求未运行测试、构建、lint、浏览器交互或真实设备联调；数据库方言 SQL、NAS Accounting 记录匹配与实际 RADIUS 策略效果待验证。** |
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
