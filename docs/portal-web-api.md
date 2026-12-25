@@ -54,7 +54,7 @@ Portal Web 是 NAS 重定向到 ToughRADIUS 托管的终端登录页。当前交
 Base path：`/api/v1/portal/web`。
 
 - Portal Web API 不使用管理端 JWT；公开入口必须限流，错误响应不得泄露其他用户或 NAS 的敏感信息。可信代理通过 `web.trusted_proxies` 配置，支持 IPv4 地址或 CIDR；环境变量为 `TOUGHRADIUS_WEB_TRUSTED_PROXIES`，多个值用逗号分隔。
-- Portal Web 签名密钥使用 `web.secret`；缺失时服务端返回 `PORTAL_WEB_UNAVAILABLE` 并 fail-closed，不得使用硬编码默认密钥。
+- Portal Web 签名密钥使用 `web.secret`；为空或仍为 `config.DefaultWebSecret` 开发占位值时，服务端返回 `PORTAL_WEB_UNAVAILABLE` 并 fail-closed，不得使用硬编码默认密钥。
 - 统一使用项目现有 `ok(data)` / `fail(...)` 响应封装。
 - 服务端签发短时 HMAC 签名令牌：离线 `binding_token` 绑定终端 IP、目标 NAS、入口上下文；在线 `terminal_token` 绑定终端 IP、Accounting NAS、`RadiusOnline.ID` 与 `Acct-Session-Id`。任何 API 都不得把浏览器传来的身份字段当作权威。
 - 当前精简页面只调用 `bootstrap`、`login`、`session`、`logout` 四个端点。既有 account / usage / plans / orders / card / password / device 等 API 可暂时保留供独立后续功能使用，但不属于当前页面流程。
