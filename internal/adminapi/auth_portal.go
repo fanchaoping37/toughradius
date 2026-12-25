@@ -16,6 +16,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const authPortalRateLimitNamespace = "auth-portal"
+
 var authPortalLoginLimiter = portalweb.NewRateLimiter(10, time.Minute)
 var authPortalReadLimiter = portalweb.NewRateLimiter(60, time.Minute)
 
@@ -82,7 +84,7 @@ func authPortalLogin(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
 	}
-	if !authPortalLoginLimiter.Allow(clientIP) {
+	if !authPortalLoginLimiter.Allow(authPortalRateLimitNamespace + ":login:" + clientIP) {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "登录请求过于频繁，请稍后重试", nil)
 	}
 
@@ -207,7 +209,7 @@ func authPortalStatus(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
 	}
-	if !authPortalReadLimiter.Allow(clientIP + ":status") {
+	if !authPortalReadLimiter.Allow(authPortalRateLimitNamespace + ":status:" + clientIP) {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "状态查询过于频繁，请稍后重试", nil)
 	}
 
@@ -264,7 +266,7 @@ func authPortalLogout(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
 	}
-	if !authPortalReadLimiter.Allow(clientIP + ":logout") {
+	if !authPortalReadLimiter.Allow(authPortalRateLimitNamespace + ":logout:" + clientIP) {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "下线请求过于频繁，请稍后重试", nil)
 	}
 
