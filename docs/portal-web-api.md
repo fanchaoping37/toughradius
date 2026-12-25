@@ -144,7 +144,7 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ## 3. 浏览器 HTTP API 契约
 
-路由以当前源码注册为准。Auth Portal 的 M19.5 登录、状态和下线路由已合入 develop，但尚未测试 / 联调；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。M19.6 登录认证切换已随 PR #7 合入 develop，但尚未验证。不得覆盖已有 Portal V2 管理 API。
+路由以当前源码注册为准。Auth Portal 的 M19.5 登录、状态和下线路由，以及 M19.7 两应用登录态隔离源码均已合入 develop，尚未测试 / 联调；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。M19.6 登录认证切换已随 PR #7 合入 develop，M19.7 隔离改动已直接提交 develop，均尚未验证。不得覆盖已有 Portal V2 管理 API。
 
 ### 3.1 Auth Portal API
 
@@ -197,14 +197,17 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 ## 4. 会话、令牌与安全要求
 
-- Auth Portal 与 Self-Service Portal 使用不同的签名密钥域、令牌类型、Cookie / Storage 命名空间、会话撤销集合和过期策略。
-- 一个 Portal 的 Token 不能在另一个 Portal 的中间件中验证通过；不能通过共享 JWT secret 或相同 issuer / audience 混淆身份。
+- Auth Portal 不签发浏览器登录 Token，不使用 Cookie / localStorage / sessionStorage；其协议临时会话由 `internal/portal.Server` 按 `(NAS IP, terminal IP)` 维护，`auth_ticket` 是后端 Challenge/Auth 编排内部使用的一次性短时票据，不下发给浏览器。
+- Self-Service Portal 独占 `internal/portalweb.Manager` 签发的签名 Web Token，并只存放在 `sessionStorage.selfServicePortalToken`；它不使用 Cookie。
+- Auth Portal `auth_ticket` 与 Self-Service Web Token 使用不同 HMAC 派生域、不同载荷与不同验证器；两者不能互相验证。管理 JWT 也不作为任一 Portal 的浏览器会话凭据。
+- 两应用限流器实例独立，限流 key 分别使用 `auth-portal:*` 与 `self-service:*` 命名空间；不得共享计数状态。
 - 令牌不得包含密码、Secret、密码摘要或可逆凭据。
 - Self-Service Portal 所有数据查询和写操作都必须按会话中的稳定用户 ID / 用户身份进行授权。
-- Auth Portal 的网络会话与 Self-Service Portal 的 Web 会话是不同对象；Auth Portal 下线网络不会自动注销自助服务会话，Self-Service Portal 退出也不会下线网络。
+- Auth Portal 的 NAS 协议会话与 Self-Service Portal 的 Web 身份会话是不同对象；Auth Portal 下线网络不会自动注销自助服务会话，Self-Service Portal 退出也不会下线网络。
+- Auth Portal Logout 只执行 Portal V2 Logout；Self-Service Logout 只将当前 Web Token 加入自身撤销集合。Auth Portal 的一次性 auth_ticket 消费记录不是 Web 会话撤销集合。
 - 客户端 IP 只按可信代理配置解析，用于限流和安全审计；不得把不可信 URL 参数中的 IP / MAC 当作身份凭据。
 - 密码、完整 Token、兑换码、Secret、服务端认证凭据不得写入日志。
-- 多实例下令牌撤销、限流和 Portal 事务关联必须有明确一致性方案；进程内状态不能被误标为多实例可靠。
+- 当前 Self-Service Token 撤销集合、两应用限流器、Auth Portal 协议临时会话与 auth_ticket 一次性消费记录均为进程内状态；不得宣称多实例共享一致。跨实例共享 / 持久化一致性属于 M19.10 验收范围。
 - 生产环境必须使用 HTTPS；内部认证 API 还必须有服务端身份认证和网络访问控制。
 
 ## 5. 页面与状态机
@@ -263,12 +266,13 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 迁移必须先盘点当前路由、静态资源映射、`internal/adminapi/portal_web.go` 的直接凭据访问、`internal/adminapi/portal.go` 的 Portal V2 管理桥接、现有令牌结构与限流状态，再拆分 Handler / 前端。不得在没有核对路由和副作用前直接重写。
 
-### 6.1 当前静态入口与 API 接线状态（M19.5 / M19.6 已合入；均待验证）
+### 6.1 当前静态入口与 API 接线状态（M19.5 / M19.6 / M19.7 已合入；均待验证）
 
 - `/portal/auth/{index}`：独立 Auth Portal 页面；浏览器 API 为 `/api/v1/auth-portal/{index}/login|session|status|logout`。后端通过 NAS index 映射定位已启用 NAS，并以可信客户端 IPv4 执行 CHAP Challenge/Auth/AFF_ACK_AUTH；超时返回 unknown。Portal ACK 不作为在线事实，在线/离线由匹配 NAS 与终端 IP 的 Accounting 记录确认。
 - `/portal/self-service`：独立 Self-Service Portal 页面；现有自助 API 已迁移至 `/api/v1/self-service/*`。
 - `/portal` 与 `/portal/login`：仅作兼容重定向至 `/portal/self-service`，不再托管共享页面。
-- Self-Service Portal 的 M19.6 已新增 `subscriberauth.APIClient`：后端向本机 HTTP listener 发起带 HMAC-SHA256 时间戳签名的服务端请求，调用 M19.3 `/api/v1/internal/subscriber-auth/verify`；只接受最小身份响应，并将稳定 `UserID` 与规范用户名写入 Self-Service 会话。登录 Handler 不再直接读取密码字段或调用 Credential / SecretVault。该实现已合入 develop，未测试 / 未验证；密码修改仍待 M19.8。
+- Self-Service Portal 的 M19.6 已新增 `subscriberauth.APIClient`：后端向本机 HTTP listener 发起带 HMAC-SHA256 时间戳签名的服务端请求，调用 M19.3 `/api/v1/internal/subscriber-auth/verify`；只接受最小身份响应，并将稳定 `UserID` 与规范用户名写入 Self-Service 会话。登录 Handler 不再直接读取密码字段或调用 Credential / SecretVault。
+- M19.7 已明确隔离策略：Auth Portal 不建立浏览器 Token / Cookie，只保留 NAS+终端 IP 协议会话和后端一次性 auth_ticket；Self-Service 独占签名 Web Token、sessionStorage 与撤销管理器。限流器实例和 key namespace 分开，Auth Portal 前端已移除无效 Bearer Token 处理。源码已合入 develop，未测试 / 未验证；密码修改仍待 M19.8，多实例一致性待 M19.10。
 
 ## 7. 明确禁止
 
