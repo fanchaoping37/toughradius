@@ -45,7 +45,7 @@ type ChallengeResult struct {
 }
 
 // AuthRequest completes authentication. AuthMode is "chap" (default) or
-// "pap"; NASAddr may be omitted when the session already exists.
+// "pap". NASAddr is required to scope the challenge to the correct NAS.
 type AuthRequest struct {
 	NASAddr  string `json:"nas_addr"`
 	Username string `json:"username"`
@@ -149,6 +149,10 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	nas, err := s.Server.ResolveNAS(req.NASAddr)
+	if err != nil {
+		return nil, err
+	}
 	if s.Tickets != nil || s.RequireTicket {
 		if s.Tickets == nil {
 			return nil, errors.New("portal: ticket manager is not configured")
@@ -157,8 +161,9 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		if session, ok := s.Server.SessionByIP(req.UserIP); ok && serial != session.SerialNo {
-			return nil, errors.New("portal: auth_ticket does not match the active challenge")
+		session, ok := s.Server.SessionByNASIP(nas.Addr, req.UserIP)
+		if !ok || serial != session.SerialNo {
+			return nil, errors.New("portal: auth_ticket does not match the active NAS-scoped challenge")
 		}
 	}
 	pap := false
@@ -168,10 +173,6 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 		pap = true
 	default:
 		return nil, fmt.Errorf("portal: unsupported auth_mode %q", req.AuthMode)
-	}
-	nas, err := s.Server.ResolveNAS(req.NASAddr)
-	if err != nil {
-		return nil, err
 	}
 	code, info, err := s.Server.Authenticate(nas, ip, req.Username, req.Password, pap)
 	if err != nil {
