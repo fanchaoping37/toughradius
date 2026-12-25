@@ -15,6 +15,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/billing"
 	"github.com/talkincode/toughradius/v9/internal/domain"
+	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
 	"github.com/talkincode/toughradius/v9/internal/subscriberauth"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
@@ -33,6 +34,13 @@ var (
 )
 
 var errSelfServiceManagerUnavailable = errors.New("Self-Service Portal 签名密钥未配置或仍为开发占位值")
+
+var (
+	errSelfServiceMACAlreadyBound = errors.New("subscriber already has a different MAC binding")
+	errSelfServiceMACInUse        = errors.New("MAC address is already bound to another subscriber")
+	errSelfServiceMACUserDisabled = errors.New("subscriber account is not enabled")
+	errSelfServiceMACChanged      = errors.New("subscriber MAC binding changed concurrently")
+)
 
 func initSelfServicePortal(appCtx app.AppContext) {
 	cfg := appCtx.Config()
@@ -475,6 +483,208 @@ func SelfServiceUnbindDevice(c echo.Context) error {
 	return ok(c, map[string]interface{}{"success": true, "message": "设备 MAC 绑定已解除"})
 }
 
+// SelfServiceBindDevice binds one normalized MAC address to the calling subscriber.
+// The authenticated session supplies the user identity; clients cannot select another user.
+func SelfServiceBindDevice(c echo.Context) error {
+	if !selfServiceAllow(c, "device-bind") {
+		return selfServiceRateLimited(c)
+	}
+	session, _, err := requireSelfServiceSession(c)
+	if err != nil {
+		return selfServiceSessionError(c, err)
+	}
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 2048)
+	var payload struct {
+		MAC string `json:"mac" validate:"required,min=1,max=64"`
+	}
+	if err := c.Bind(&payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	if err := c.Validate(&payload); err != nil {
+		return handleValidationError(c, err)
+	}
+	mac := portal.NormalizeMACAddress(payload.MAC)
+	if mac == "" {
+		return fail(c, http.StatusBadRequest, "INVALID_MAC", "MAC 地址格式无效", nil)
+	}
+	compactMAC := strings.ReplaceAll(mac, ":", "")
+	alreadyBound := false
+	err = GetDB(c).Transaction(func(tx *gorm.DB) error {
+		var user domain.RadiusUser
+		if err := tx.Select("id", "username", "status", "mac_addr", "bind_mac").
+			Where("id = ?", session.UserID).First(&user).Error; err != nil {
+			return err
+		}
+		if user.Status != "enabled" {
+			return errSelfServiceMACUserDisabled
+		}
+		currentMAC := portal.NormalizeMACAddress(user.MacAddr)
+		if user.BindMac > 0 && currentMAC == mac {
+			alreadyBound = true
+			return nil
+		}
+		if strings.TrimSpace(user.MacAddr) != "" && currentMAC != mac {
+			return errSelfServiceMACAlreadyBound
+		}
+		var other domain.RadiusUser
+		conflictErr := tx.Select("id").Where("id <> ? AND status = ? AND bind_mac > 0", user.ID, "enabled").
+			Where("UPPER(REPLACE(REPLACE(REPLACE(TRIM(mac_addr), ':', ''), '-', ''), '.', '')) = ?", compactMAC).
+			First(&other).Error
+		if conflictErr == nil {
+			return errSelfServiceMACInUse
+		}
+		if !errors.Is(conflictErr, gorm.ErrRecordNotFound) {
+			return conflictErr
+		}
+		result := tx.Model(&domain.RadiusUser{}).
+			Where("id = ? AND status = ? AND mac_addr = ? AND bind_mac = ?", user.ID, "enabled", user.MacAddr, user.BindMac).
+			Updates(map[string]interface{}{"mac_addr": mac, "bind_mac": 1, "updated_at": time.Now().UTC()})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errSelfServiceMACChanged
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在", nil)
+	case errors.Is(err, errSelfServiceMACUserDisabled):
+		return fail(c, http.StatusForbidden, "ACCOUNT_DISABLED", "当前账号不可用", nil)
+	case errors.Is(err, errSelfServiceMACAlreadyBound):
+		return fail(c, http.StatusConflict, "MAC_ALREADY_BOUND", "当前账号已绑定其他 MAC，请先解绑后再绑定", nil)
+	case errors.Is(err, errSelfServiceMACInUse):
+		return fail(c, http.StatusConflict, "MAC_IN_USE", "该 MAC 已绑定其他账号", nil)
+	case errors.Is(err, errSelfServiceMACChanged):
+		return fail(c, http.StatusConflict, "MAC_BINDING_CHANGED", "MAC 绑定状态已变化，请刷新后重试", nil)
+	case err != nil:
+		return fail(c, http.StatusInternalServerError, "DEVICE_BIND_FAILED", "设备绑定失败", nil)
+	}
+	selfServiceAudit(c, session.Username, "self_service:device_bind", "status=success mac="+mac)
+	return ok(c, map[string]interface{}{
+		"success": true, "already_bound": alreadyBound, "mac": mac,
+		"message": "设备 MAC 已绑定到当前账号",
+	})
+}
+
+// SelfServiceSessions lists the calling subscriber's active Accounting sessions.
+func SelfServiceSessions(c echo.Context) error {
+	if !selfServiceAllow(c, "sessions") {
+		return selfServiceRateLimited(c)
+	}
+	session, _, err := requireSelfServiceSession(c)
+	if err != nil {
+		return selfServiceSessionError(c, err)
+	}
+	var sessions []domain.RadiusOnline
+	if err := GetDB(c).Model(&domain.RadiusOnline{}).
+		Select("id", "username", "nas_id", "nas_addr", "nas_paddr", "framed_ipaddr", "mac_addr",
+			"nas_port_id", "acct_session_id", "acct_session_time", "acct_input_total", "acct_output_total",
+			"acct_start_time", "last_update").
+		Where("username = ?", session.Username).
+		Order("acct_start_time DESC").Limit(100).Find(&sessions).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询在线终端失败", nil)
+	}
+	return ok(c, map[string]interface{}{"sessions": sessions})
+}
+
+// selfServiceNASIP extracts a Portal-compatible IPv4 address from an Accounting NAS address.
+func selfServiceNASIP(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	ip := net.ParseIP(raw)
+	if ip == nil || ip.To4() == nil {
+		return ""
+	}
+	return ip.To4().String()
+}
+
+// resolveSelfServicePortalNAS resolves only the NAS recorded on the selected online session.
+// It never accepts a NAS address from the browser.
+func resolveSelfServicePortalNAS(c echo.Context, online *domain.RadiusOnline) (string, error) {
+	nasIP := selfServiceNASIP(online.NasAddr)
+	if nasIP == "" {
+		nasIP = selfServiceNASIP(online.NasPaddr)
+	}
+	if nasIP == "" {
+		return "", errors.New("online session has no Portal-compatible NAS IPv4 address")
+	}
+	var nas domain.PortalNas
+	if err := GetDB(c).Where("addr = ? AND status = ?", nasIP, "enabled").First(&nas).Error; err != nil {
+		return "", err
+	}
+	port := nas.Port
+	if port <= 0 {
+		port = 2000
+	}
+	return net.JoinHostPort(nasIP, strconv.Itoa(port)), nil
+}
+
+// SelfServiceLogoutSession requests NAS logout for one exact online Accounting session.
+// The Portal ACK is only a request acknowledgement; Accounting remains the source of offline truth.
+func SelfServiceLogoutSession(c echo.Context) error {
+	if !selfServiceAllow(c, "session-logout") {
+		return selfServiceRateLimited(c)
+	}
+	session, _, err := requireSelfServiceSession(c)
+	if err != nil {
+		return selfServiceSessionError(c, err)
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return fail(c, http.StatusBadRequest, "INVALID_SESSION_ID", "在线会话编号无效", nil)
+	}
+	var online domain.RadiusOnline
+	if err := GetDB(c).Where("id = ? AND username = ?", id, session.Username).First(&online).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(c, http.StatusNotFound, "SESSION_NOT_FOUND", "该在线终端已不存在或不属于当前账号", nil)
+		}
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询在线终端失败", nil)
+	}
+	if strings.TrimSpace(online.AcctSessionId) == "" {
+		return fail(c, http.StatusConflict, "SESSION_ID_UNAVAILABLE", "该在线终端缺少 Accounting Session ID，无法安全下线", nil)
+	}
+	userIP := net.ParseIP(strings.TrimSpace(online.FramedIpaddr))
+	if userIP == nil || userIP.To4() == nil {
+		return fail(c, http.StatusConflict, "TERMINAL_IP_UNAVAILABLE", "该在线终端缺少有效 IPv4 地址，无法通过 Portal V2 下线", nil)
+	}
+	nasAddr, err := resolveSelfServicePortalNAS(c, &online)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fail(c, http.StatusConflict, "PORTAL_NAS_NOT_CONFIGURED", "该在线会话所属 NAS 尚未登记为启用的 Portal NAS", nil)
+		}
+		return fail(c, http.StatusConflict, "PORTAL_NAS_UNAVAILABLE", "无法确定该在线会话所属的 Portal NAS", nil)
+	}
+	svc := portal.GetActiveService()
+	if svc == nil || svc.Server == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal V2 服务未启用", nil)
+	}
+	err = svc.Logout(portal.LogoutRequest{NASAddr: nasAddr, UserIP: userIP.To4().String()})
+	if errors.Is(err, portal.ErrRequestTimeout) {
+		selfServiceAudit(c, session.Username, "self_service:session_logout", "status=unknown acct_session_id="+online.AcctSessionId)
+		return c.JSON(http.StatusAccepted, map[string]interface{}{"data": map[string]interface{}{
+			"state": "unknown", "acct_session_id": online.AcctSessionId,
+			"message": "NAS 未响应，下线结果未知；请刷新在线终端状态，不要重复提交",
+		}})
+	}
+	if errors.Is(err, portal.ErrNASNotFound) {
+		return fail(c, http.StatusConflict, "PORTAL_NAS_NOT_REGISTERED", "该 NAS 未注册到 Portal V2 服务", nil)
+	}
+	if err != nil {
+		selfServiceAudit(c, session.Username, "self_service:session_logout", "status=failed acct_session_id="+online.AcctSessionId)
+		return fail(c, http.StatusBadGateway, "PORTAL_LOGOUT_FAILED", "Portal V2 下线请求失败", nil)
+	}
+	selfServiceAudit(c, session.Username, "self_service:session_logout",
+		"status=logout_pending acct_session_id="+online.AcctSessionId+" nas="+nasAddr+" user_ip="+userIP.To4().String())
+	return ok(c, map[string]interface{}{
+		"state": "logout_pending", "acct_session_id": online.AcctSessionId,
+		"message": "NAS 已确认 Portal V2 Logout 请求，仍需等待 Accounting Stop 确认离线",
+	})
+}
+
 func registerSelfServiceRoutes() {
 	webserver.ApiPOST("/self-service/login", SelfServiceLogin)
 	webserver.ApiGET("/self-service/session", SelfServiceSession)
@@ -487,4 +697,7 @@ func registerSelfServiceRoutes() {
 	webserver.ApiPOST("/self-service/password", SelfServicePassword)
 	webserver.ApiGET("/self-service/devices", SelfServiceDevices)
 	webserver.ApiPOST("/self-service/devices/unbind", SelfServiceUnbindDevice)
+	webserver.ApiPOST("/self-service/devices/bind", SelfServiceBindDevice)
+	webserver.ApiGET("/self-service/sessions", SelfServiceSessions)
+	webserver.ApiPOST("/self-service/sessions/:id/logout", SelfServiceLogoutSession)
 }
