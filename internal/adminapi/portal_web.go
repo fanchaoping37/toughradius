@@ -469,16 +469,27 @@ func PortalWebLogout(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "AUDIT_PERSIST_FAILED", "下线请求已发送，但审计记录写入失败", nil)
 	}
 	state := "disconnect_unconfirmed"
+	errorCode := ""
 	message := "NAS 尚未确认下线，请稍后刷新状态"
 	if result.Success {
 		state = "disconnect_ack"
 		message = "NAS 已确认下线请求，正在等待 Accounting-Stop"
+	} else {
+		switch {
+		case result.TimedOut:
+			errorCode = "DISCONNECT_TIMEOUT"
+		case result.Unknown:
+			errorCode = "DISCONNECT_UNKNOWN"
+		default:
+			errorCode = "DISCONNECT_NAK"
+		}
 	}
 	portalWebAudit(c, session.Username, "portal_web:logout", "state="+state+" acct_session_id="+session.AcctSessionID)
 	return ok(c, map[string]interface{}{
-		"state": state, "success": result.Success, "response_code": result.ResponseCode,
-		"error_cause": result.ErrorCause, "attempts": result.Attempts,
-		"timed_out": result.TimedOut, "message": message,
+		"state": state, "success": result.Success, "error_code": errorCode,
+		"response_code": result.ResponseCode, "error_cause": result.ErrorCause,
+		"attempts": result.Attempts, "timed_out": result.TimedOut,
+		"unknown": result.Unknown, "message": message,
 	})
 }
 
