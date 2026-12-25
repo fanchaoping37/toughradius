@@ -53,7 +53,9 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
 <script>
 (function(){
   'use strict';
-  var API='/api/v1/auth-portal';
+  var pathParts=window.location.pathname.split('/').filter(Boolean);
+  var portalIndex=pathParts.length?pathParts[pathParts.length-1]:'';
+  var API='/api/v1/auth-portal/'+encodeURIComponent(portalIndex);
   var stateToken='';
   function el(id){return document.getElementById(id);}
   function status(message,kind){var node=el('status');node.textContent=message||'';node.className='status'+(kind?' '+kind:'');}
@@ -74,7 +76,7 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
     var messages={
       submitted:'认证请求已提交，正在等待接入设备处理。',
       processing:'正在进行网络认证，请稍候。',
-      portal_accepted:'Portal 交互已完成，正在等待网络会话确认。',
+      portal_accepted:'Portal 交互已完成，正在等待 Accounting 在线会话确认。',
       online:'网络已连接。',
       logout_pending:'下线请求已提交，正在等待网络状态确认。',
       offline:'当前网络已离线。',
@@ -94,6 +96,7 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
   el('loginForm').addEventListener('submit',function(event){
     event.preventDefault();
     var username=el('username').value.trim(),password=el('password').value;
+    if(!portalIndex||!/^[A-Za-z0-9_-]{1,64}$/.test(portalIndex)){status('认证入口无效，请通过网络接入设备提供的认证地址访问。','error');return;}
     if(!username||!password){status('请输入上网账号和密码。','error');return;}
     el('loginButton').disabled=true;status('正在提交认证请求…','pending');
     request('/login',{method:'POST',body:{username:username,password:password}})
