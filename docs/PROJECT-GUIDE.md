@@ -71,12 +71,13 @@ flowchart TB
 | `internal/portal/` | Portal V2 UDP 协议、会话、Challenge/Auth、MAC_QUERY | `server.go`、`service.go` |
 | `internal/portalweb/` | 两个 Portal 各自的 Web 会话、安全令牌与限流组件（实现时必须隔离类型、密钥域和撤销状态） | `token.go` |
 | `internal/subscriberauth/` | 用户系统独立订户认证服务与服务端 API 签名规范；只返回最小用户身份 | `service.go`、`signature.go` |
+| `internal/adminapi/auth_portal.go` | Auth Portal 独立浏览器 API 路由；当前显式未就绪，后续接入 Portal V2 | `registerAuthPortalRoutes` |
 | `internal/adminapi/` | 管理 API、开放 API、财务与运维 API | 路由注册与各资源 handler |
 | `internal/webserver/` | Echo HTTP 服务、JWT、中间件和静态资源 | `server.go` |
 | `internal/domain/` | GORM 数据模型与迁移清单 | `tables.go` |
 | `internal/secretvault/` | 托管 Secret 加密、解析、轮换和审计 | Secret 服务 |
 | `internal/webhook/` | Webhook 投递、签名、重试与投递账本 | Webhook 服务 |
-| `web/` | React Admin 管理台与独立 Portal Web 浏览器自助页面 | `src/App.tsx`、`portal/index.html` |
+| `web/` | React Admin 管理台，以及独立 Auth Portal / Self-Service Portal 浏览器应用 | `src/App.tsx`、`portal/auth/index.html`、`portal/self-service/index.html` |
 | `miniprogram/` | 微信小程序前端 | 登录页面与 API 封装 |
 | `docs/rfcs/` | RFC 原文归档 | `README.md` |
 
