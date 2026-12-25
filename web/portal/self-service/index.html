@@ -161,6 +161,15 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
       <div class="card">
         <h2>订单记录</h2><div class="table-wrap" id="ordersTable"></div>
       </div>
+      <div class="card" style="margin-top:16px">
+        <h2>支付记录</h2><div class="table-wrap" id="paymentsTable"></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>当前在线会话</h2><div class="table-wrap" id="sessionsTable"></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>历史上网记录</h2><div class="table-wrap" id="accountingTable"></div>
+      </div>
     </section>
 
     <section data-panel="plans" hidden>
@@ -191,6 +200,13 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
           <button class="btn" id="passwordBtn" type="submit">修改密码</button>
         </form>
         <div class="message" id="passwordMessage" role="status" aria-live="polite"></div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>设备与 MAC 绑定</h2>
+        <p class="hint">仅显示当前订户账号登记的 MAC 绑定。解除绑定不会主动断开 NAS 上的在线连接。</p>
+        <div class="table-wrap" id="devicesTable"></div>
+        <button class="btn light" id="unbindDeviceBtn" type="button">解除当前 MAC 绑定</button>
+        <div class="message" id="deviceMessage" role="status" aria-live="polite"></div>
       </div>
     </section>
   </section>
@@ -309,7 +325,8 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
       if (!data.authenticated) throw new Error('登录状态已失效');
       renderAccount(data.account, data.profile); showApp();
       return loadUsage().catch(function (err) { setMessage('orderMessage', err.message || '用量加载失败', 'error'); })
-        .then(function () { return loadPlans().catch(function (err) { setMessage('orderMessage', err.message || '套餐加载失败', 'error'); }); });
+        .then(function () { return loadPlans().catch(function (err) { setMessage('orderMessage', err.message || '套餐加载失败', 'error'); }); })
+        .then(function () { return loadDevices().catch(function (err) { setMessage('deviceMessage', err.message || '设备信息加载失败', 'error'); }); });
     });
   }
   function loadUsage() {
@@ -336,6 +353,29 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
         {label:'渠道',value:function(x){return x.channel;}},
         {label:'创建时间',value:function(x){return date(x.created_at);}}
       ], data.orders, '暂无订单');
+      table('paymentsTable', [
+        {label:'支付单号',value:function(x){return x.payment_no || '—';}},
+        {label:'订单号',value:function(x){return x.order_no || '—';}},
+        {label:'渠道',value:function(x){return x.channel || '—';}},
+        {label:'金额',value:function(x){return money(x.amount_fen);}},
+        {label:'状态',value:function(x){return x.status || '—';}},
+        {label:'通知时间',value:function(x){return date(x.notified_at);}}
+      ], data.payments, '暂无支付记录');
+      table('sessionsTable', [
+        {label:'NAS',value:function(x){return x.nas_id || x.nas_addr || '—';}},
+        {label:'IP',value:function(x){return x.framed_ipaddr || '—';}},
+        {label:'MAC',value:function(x){return x.mac_addr || '—';}},
+        {label:'在线时长',value:function(x){return duration(x.acct_session_time);}},
+        {label:'开始时间',value:function(x){return date(x.acct_start_time);}}
+      ], data.sessions, '当前无在线会话');
+      table('accountingTable', [
+        {label:'NAS',value:function(x){return x.nas_id || x.nas_addr || '—';}},
+        {label:'IP',value:function(x){return x.framed_ipaddr || '—';}},
+        {label:'MAC',value:function(x){return x.mac_addr || '—';}},
+        {label:'时长',value:function(x){return duration(x.acct_session_time);}},
+        {label:'开始',value:function(x){return date(x.acct_start_time);}},
+        {label:'结束',value:function(x){return date(x.acct_stop_time);}}
+      ], data.accounting, '暂无历史上网记录');
       if (data.account) renderAccount(data.account, data.account.profile);
     });
   }
@@ -379,7 +419,8 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
         $('password').value = '';
         renderAccount(data.account,data.profile); showApp();
         return loadUsage().catch(function (err) { setMessage('orderMessage', err.message || '用量加载失败', 'error'); })
-          .then(function () { return loadPlans().catch(function (err) { setMessage('orderMessage', err.message || '套餐加载失败', 'error'); }); });
+          .then(function () { return loadPlans().catch(function (err) { setMessage('orderMessage', err.message || '套餐加载失败', 'error'); }); })
+          .then(function () { return loadDevices().catch(function (err) { setMessage('deviceMessage', err.message || '设备信息加载失败', 'error'); }); });
       }).then(function () { setMessage('loginMessage','',''); })
       .catch(function (err) { token=''; sessionStorage.removeItem('selfServicePortalToken'); setMessage('loginMessage',err.message || '登录失败','error'); })
       .finally(function () { $('loginBtn').disabled = false; });
@@ -391,6 +432,24 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
   });
   $('refreshUsageBtn').addEventListener('click', function () { loadUsage().catch(function(e){setMessage('orderMessage',e.message,'error');}); });
   $('refreshPlansBtn').addEventListener('click', function () { loadPlans().catch(function(e){setMessage('orderMessage',e.message,'error');}); });
+  function loadDevices() {
+    return request('/devices').then(function(data) {
+      var devices = data.devices || [];
+      table('devicesTable', [
+        {label:'MAC 地址',value:function(x){return x.mac || '—';}},
+        {label:'状态',value:function(x){return x.status === 'bound' ? '已绑定' : x.status;}}
+      ], devices, '当前没有已登记的 MAC 绑定');
+      $('unbindDeviceBtn').disabled = !devices.length;
+    });
+  }
+  $('unbindDeviceBtn').addEventListener('click', function() {
+    if (!window.confirm('确认解除当前账户的 MAC 绑定？此操作不会主动断开正在使用的网络连接。')) return;
+    $('unbindDeviceBtn').disabled = true;
+    request('/devices/unbind', {method:'POST'})
+      .then(function(data) { setMessage('deviceMessage', data.message || '设备解绑成功', 'success'); return loadDevices(); })
+      .catch(function(err) { setMessage('deviceMessage', err.message || '设备解绑失败', 'error'); })
+      .finally(function() { $('unbindDeviceBtn').disabled = false; });
+  });
   document.querySelectorAll('[data-tab]').forEach(function (button) {
     button.addEventListener('click', function () {
       document.querySelectorAll('[data-tab]').forEach(function (b) { b.classList.toggle('active',b===button); });
