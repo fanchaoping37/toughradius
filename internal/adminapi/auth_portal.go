@@ -36,7 +36,7 @@ func resolveAuthPortalTarget(c echo.Context) (domain.PortalNas, string, error) {
 		return domain.PortalNas{}, "", errors.New("invalid portal path index")
 	}
 	var mapping domain.PortalNasIndex
-	if err := GetDB(c).Where("`index` = ? AND status = ?", index, "enabled").First(&mapping).Error; err != nil {
+	if err := GetDB(c).Where("\"index\" = ? AND status = ?", index, "enabled").First(&mapping).Error; err != nil {
 		return domain.PortalNas{}, "", err
 	}
 	var nas domain.PortalNas
