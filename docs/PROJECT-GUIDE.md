@@ -180,7 +180,7 @@ sequenceDiagram
 
 - NAS 将浏览器重定向到本系统托管的用户登录页面；页面首先调用 Bootstrap 检查当前终端状态。
 - Bootstrap 以服务端解析的终端 IP 查询所有 NAS 的 `radius_online`：唯一命中时直接展示当前终端信息，不显示登录表单；多条候选时返回歧义且不披露账号 / 会话；零命中时才根据 NAS allowlist 与页面路径映射解析登录目标并展示用户名 / 密码表单。
-- 当前终端 IP 使用 TCP `RemoteAddr`；浏览器 URL 中的 `wlanuserip/uaddress/user_ip` 不作为身份依据。当前 Web 服务未配置可信代理 allowlist，不信任任意 forwarded header。NAS 地址提示只用于匹配已登记 NAS，不展示给用户，也不提供 NAS 选择器。
+- 当前终端 IP 使用 TCP `RemoteAddr`；浏览器 URL 中的 `wlanuserip/uaddress/user_ip` 不作为身份依据。默认 `web.trusted_proxies` 为空，只使用 `RemoteAddr`；显式配置 IPv4 / CIDR allowlist 后，才从可信代理的 X-Forwarded-For 链解析客户端地址。NAS 地址提示只用于匹配已登记 NAS，不展示给用户，也不提供 NAS 选择器。
 - 页面不提供 CHAP/PAP 选择；Login 固定使用 Portal Service 默认 CHAP。Portal ACK_AUTH 只表示 NAS 接受认证请求；页面继续等待 RADIUS Accounting Start，只有 `radius_online` 唯一出现才显示已在线。
 - 当前终端下线通过现有 RADIUS CoA / Disconnect task 对精确会话发送 Disconnect-Request；不使用 Portal `REQ_LOGOUT` 代替网络下线，且等待真实 Accounting-Stop 后才显示离线。
 - Portal 服务使用单一 UDP 50100 socket 与 NAS UDP 2000 交互；Portal V2 使用 16 字节固定头 + TLV，不含独立 MD5 Authenticator，也不执行整包 MD5 + Secret 校验；CHAP 的 MD5 仅用于 `ChapPassWord`。
