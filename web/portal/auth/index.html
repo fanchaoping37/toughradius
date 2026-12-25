@@ -109,7 +109,8 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
     el('logoutButton').disabled=true;status('正在提交网络下线请求…','pending');
     request('/logout',{method:'POST'}).then(showState).catch(function(error){status(error.message||'下线请求失败，请稍后刷新状态。','error');}).finally(function(){el('logoutButton').disabled=false;});
   });
-  refresh();
+  if(portalIndex&&/^[A-Za-z0-9_-]{1,64}$/.test(portalIndex)){refresh();}
+  else{status('认证入口缺少有效索引，请通过 NAS 提供的认证地址访问。','error');}
 })();
 </script>
 </body>
