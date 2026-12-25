@@ -254,6 +254,34 @@ export const PortalNasCreate = portalNas.Create;
 export const PortalNasShow = portalNas.Show;
 export const PortalNasIcon = PortalIcon;
 
+// 3a. Auth Portal path-to-NAS mappings --------------------------------------
+const portalNasIndexFields: FieldSpec[] = [
+  { source: 'id', label: 'ID' },
+  { source: 'index', label: 'URL路径索引' },
+  { source: 'portal_nas_id', label: 'Portal NAS ID' },
+  { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
+  { source: 'remark', label: '备注' },
+  { source: 'created_at', label: '创建时间', kind: 'date' },
+];
+const portalNasIndexForm: FieldSpec[] = [
+  { source: 'index', label: 'URL路径索引（如 indexv1）', kind: 'text' },
+  { source: 'portal_nas_id', label: 'Portal NAS ID（一个 NAS 可配置多个索引）', kind: 'text' },
+  { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
+  { source: 'remark', label: '备注', kind: 'text' },
+];
+const portalNasIndex = makeResource({
+  name: 'portal-nas-indexes',
+  label: 'Auth Portal 路径映射',
+  fields: portalNasIndexFields,
+  editable: portalNasIndexForm,
+  creatable: portalNasIndexForm,
+});
+export const PortalNasIndexList = portalNasIndex.List;
+export const PortalNasIndexEdit = portalNasIndex.Edit;
+export const PortalNasIndexCreate = portalNasIndex.Create;
+export const PortalNasIndexShow = portalNasIndex.Show;
+export const PortalNasIndexIcon = PortalIcon;
+
 // 3b. Portal MAC bindings (MAC_QUERY type 48 cache) ------------------------
 const macBindingFields: FieldSpec[] = [
   { source: 'id', label: 'ID' },
