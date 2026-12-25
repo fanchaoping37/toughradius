@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Portal Web 当前终端登录与下线流程收敛 | TR-F006 / TR-F010 / TR-F018 / TR-F022 | P1 | 需求与 API 契约已更新；页面与 Handler 按新契约整理中，未测试 / 待验收 |
+| M19 | Portal Web 当前终端登录与下线流程收敛 | TR-F006 / TR-F010 / TR-F018 / TR-F022 | P1 | 需求 / API 契约及页面、Handler 源码已调整；未测试 / 待验收 |
 
 ---
 
@@ -416,9 +416,9 @@
 子任务：
 
 - [x] M19.1 更新 Portal Web 页面需求与 HTTP API 契约：Bootstrap 在线 / 离线 / 歧义状态、默认 CHAP、Accounting pending、当前终端精确下线；明确移除 CHAP/PAP 选择、NAS 展示、多 NAS 选择及通用自助服务页面。
-- [ ] M19.2 整理 `internal/adminapi/portal_web.go`：Bootstrap 先检查当前终端 `radius_online`；在线不要求 Portal 登录令牌；离线才签发登录绑定；移除页面 NAS picker 相关响应与选择逻辑。
-- [ ] M19.3 收敛 API：Login 不接收 `auth_mode`，NAS ACK 后返回 `pending_accounting`；Session 只读当前终端唯一会话；Logout 复用 CoA Disconnect task / 审计，不调用 Portal `REQ_LOGOUT`。
-- [ ] M19.4 整理 `web/portal/index.html`：只保留用户名 / 密码登录页和当前终端在线信息页；在线时不渲染登录表单；删除 CHAP/PAP、NAS 信息、多 NAS picker、自助服务 Tabs；完善移动端布局。
+- [x] M19.2 整理 `internal/adminapi/portal_web.go`：Bootstrap 先检查当前终端 `radius_online`；在线不要求 Portal 登录令牌；离线才签发登录绑定；移除页面 NAS picker 相关响应与选择逻辑。
+- [x] M19.3 收敛 API：Login 不接收 `auth_mode`，NAS ACK 后返回 `pending_accounting`；Session 只读当前终端唯一会话；Logout 复用 CoA Disconnect task / 审计，不调用 Portal `REQ_LOGOUT`。
+- [x] M19.4 整理 `web/portal/index.html`：只保留用户名 / 密码登录页和当前终端在线信息页；在线时不渲染登录表单；删除 CHAP/PAP、NAS 信息、多 NAS picker、自助服务 Tabs；完善移动端布局。
 - [ ] M19.5 补齐状态歧义、NAT / 同 IP 多终端、Accounting 延迟、Disconnect ACK / NAK / timeout 的针对性验收用例；本轮按用户指令不运行测试、构建或设备联调。
 
 验收口径：页面首次访问即按 Accounting 权威检查当前终端；在线页不泄露同账号其他设备或其他用户会话；登录只在离线状态可用；Portal ACK 不伪装为 Accounting 在线；下线严格只命中当前终端会话并等待 Accounting-Stop。测试 / 构建 / 设备联调状态必须如实标记。
