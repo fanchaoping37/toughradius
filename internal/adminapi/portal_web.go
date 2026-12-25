@@ -120,6 +120,7 @@ func SelfServiceLogin(c echo.Context) error {
 	if selfService() == nil {
 		return fail(c, http.StatusServiceUnavailable, "SELF_SERVICE_UNAVAILABLE", errSelfServiceManagerUnavailable.Error(), nil)
 	}
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 8192)
 	var payload struct {
 		Username string `json:"username" validate:"required,min=1,max=128"`
 		Password string `json:"password" validate:"required,min=1,max=128"`
