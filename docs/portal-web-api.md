@@ -95,6 +95,8 @@ Base path：`/api/v1/portal/web`。
 
 `session` 仅在终端 IP 唯一命中时返回；`mac` 仅展示该唯一 `radius_online` 记录中由 NAS Accounting 上报的 MAC。不得返回 RadiusOnline 主键、NAS Secret、NAS 内部配置或其他用户会话。
 
+`expires_in` 对 offline 的 `binding_token` 为 600 秒；online 的 `terminal_token` 使用 `portal.web_session_hours` 配置的有效期。
+
 ### 3.2 POST `/login` — Portal 认证
 
 请求体：
