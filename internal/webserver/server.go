@@ -81,9 +81,9 @@ var JwtSkipPrefix = []string{
 	apiBasePath + "/auth/login",
 	apiBasePath + "/auth/refresh",
 	apiBasePath + "/open",
-	// The browser-facing Portal Web application has no management JWT. Its
-	// self-service API calls use signed subscriber Web sessions (see
-	// internal/portalweb and internal/adminapi/portal_web.go).
+	// Browser Portal APIs do not use the management-operator JWT. Auth Portal and
+	// Self-Service Portal must each enforce their own authentication/session boundary;
+	// the legacy /portal/web routes currently use internal/portalweb sessions.
 	apiBasePath + "/portal/web",
 	// The subscriber-auth API uses its own server-to-server HMAC signature.
 	apiBasePath + "/internal/subscriber-auth",
@@ -197,7 +197,7 @@ func NewAdminServer(appCtx app.AppContext) *AdminServer {
 
 	// Serve React Admin web UI static files
 	s.setupReactAdminStatic()
-	// Serve the hosted subscriber Portal page at the URL configured on the NAS.
+	// Serve the legacy hosted subscriber self-service page. Auth Portal receives a separate page during M19 split.
 	s.setupPortalWebStatic()
 
 	s.root.HideBanner = true
@@ -313,8 +313,8 @@ func (s *AdminServer) setupReactAdminStatic() {
 	zap.S().Info("React Admin static files loaded successfully")
 }
 
-// setupPortalWebStatic serves the standalone browser-facing Portal Web
-// login and subscriber self-service application from the embedded filesystem.
+// setupPortalWebStatic serves the legacy single-page subscriber self-service application.
+// It must not be reused as the Auth Portal page; the M19 split adds a separate static entry.
 func (s *AdminServer) setupPortalWebStatic() {
 	fsys, err := webui.GetPortalFileSystem()
 	if err != nil {
