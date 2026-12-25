@@ -235,6 +235,8 @@ web:
   tls_enabled: true          # 不需要内置 HTTPS 时设为 false
   tls_port: 1817
   secret: "<长随机字符串>"    # 或 secret://WEB_JWT/<ref>
+  session_hours: 12
+  trusted_proxies: []        # 仅限流/审计解析 X-Forwarded-For
 
 database:
   type: sqlite               # sqlite | postgres
