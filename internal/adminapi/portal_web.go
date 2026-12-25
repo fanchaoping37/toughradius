@@ -49,10 +49,22 @@ func portalWeb() *portalweb.Manager {
 	return portalWebManager
 }
 
+func portalWebClientIP(c echo.Context) (string, error) {
+	cfg := GetAppContext(c).Config()
+	return portalweb.ResolveClientIPv4(
+		c.Request().RemoteAddr,
+		c.Request().Header.Get("X-Forwarded-For"),
+		cfg.Web.TrustedProxies,
+	)
+}
+
 func portalWebAllow(c echo.Context, action string) bool {
-	ip, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
+	ip, err := portalWebClientIP(c)
 	if err != nil {
-		ip = c.RealIP()
+		ip, _ = portalweb.RemoteIPv4(c.Request().RemoteAddr)
+	}
+	if ip == "" {
+		ip = "unresolved:" + c.Request().RemoteAddr
 	}
 	return portalWebLimiter.Allow(ip + ":" + action)
 }
@@ -66,8 +78,12 @@ func portalWebAudit(c echo.Context, username, action, description string) {
 	if db == nil {
 		return
 	}
+	operatorIP := c.Request().RemoteAddr
+	if clientIP, err := portalWebClientIP(c); err == nil {
+		operatorIP = clientIP
+	}
 	_ = db.Create(&domain.SysOprLog{
-		ID: common.UUIDint64(), OprName: "portal_web:" + username, OprIp: c.RealIP(),
+		ID: common.UUIDint64(), OprName: "portal_web:" + username, OprIp: operatorIP,
 		OptAction: action, OptDesc: description, OptTime: time.Now().UTC(),
 	}).Error
 }
@@ -175,9 +191,13 @@ func PortalWebBootstrap(c echo.Context) error {
 	if portalWeb() == nil {
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
 	}
-	params, err := portalweb.ParseRedirect(c.QueryParams(), c.Request().RemoteAddr, portalweb.ParseOptions{})
+	clientIP, err := portalWebClientIP(c)
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "CLIENT_IDENTITY_UNRESOLVED", "无法可靠识别当前终端地址", nil)
+	}
+	params, err := portalweb.ParseRedirect(c.QueryParams(), net.JoinHostPort(clientIP, "0"), portalweb.ParseOptions{})
+	if err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REDIRECT", "登录入口参数无效", nil)
 	}
 	// The terminal IP always comes from the server-observed request source.
 	// URL hints such as wlanuserip / uaddress are never authoritative.
@@ -263,7 +283,7 @@ func PortalWebLogin(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "INVALID_BINDING", "终端登录绑定已失效，请刷新页面", nil)
 	}
-	clientIP, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
+	clientIP, err := portalWebClientIP(c)
 	if err != nil || clientIP != binding.UserIP {
 		return fail(c, http.StatusForbidden, "CLIENT_IDENTITY_CHANGED", "当前终端地址已变化，请刷新页面", nil)
 	}
@@ -320,11 +340,9 @@ func requirePortalWebSession(c echo.Context) (*portalweb.Session, string, error)
 	if err != nil {
 		return nil, "", err
 	}
-	if !session.IPFromURL && !GetAppContext(c).Config().Portal.TrustClientIPHint {
-		clientIP, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
-		if err != nil || clientIP != session.UserIP {
-			return nil, "", errors.New("会话与终端 IP 不匹配")
-		}
+	clientIP, err := portalWebClientIP(c)
+	if err != nil || clientIP != session.UserIP {
+		return nil, "", errors.New("会话与当前终端地址不匹配")
 	}
 	return session, token, nil
 }
@@ -338,10 +356,6 @@ func requirePortalWebTerminalSession(c echo.Context) (*portalweb.Session, string
 	}
 	if session.OnlineID <= 0 || session.AcctSessionID == "" {
 		return nil, "", errors.New("终端会话令牌未绑定精确 Accounting 会话")
-	}
-	clientIP, err := portalweb.RemoteIPv4(c.Request().RemoteAddr)
-	if err != nil || clientIP != session.UserIP {
-		return nil, "", errors.New("会话与当前终端地址不匹配")
 	}
 	return session, token, nil
 }
