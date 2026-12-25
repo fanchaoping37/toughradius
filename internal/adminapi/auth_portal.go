@@ -160,11 +160,19 @@ func authPortalStatus(c echo.Context) error {
 		return ok(c, map[string]interface{}{"state": state, "message": message})
 	}
 	if session, found := svc.Server.SessionByNASIP(authPortalNasAddress(nas, nasIP), userIP); found {
-		return ok(c, map[string]interface{}{
-			"state": "portal_accepted",
-			"message": "Portal 交互上下文仍有效，等待 Accounting 在线事实确认",
-			"username": session.Username,
-		})
+		if session.AuthCompleted && (session.AuthErrCode == portal.ErrSuccess || session.AuthErrCode == portal.ErrLinkEstablished) {
+			return ok(c, map[string]interface{}{
+				"state": "portal_accepted",
+				"message": "Portal 交互上下文仍有效，等待 Accounting 在线事实确认",
+				"username": session.Username,
+			})
+		}
+		if session.AuthCompleted {
+			return ok(c, map[string]interface{}{
+				"state": "rejected",
+				"message": "NAS 已明确拒绝本次 Portal 认证交互",
+			})
+		}
 	}
 	return ok(c, map[string]interface{}{
 		"state": "unknown",
