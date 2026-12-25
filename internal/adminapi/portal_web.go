@@ -126,7 +126,7 @@ func SelfServiceLogin(c echo.Context) error {
 func requireSelfServiceSession(c echo.Context) (*portalweb.Session, string, error) {
 	if selfService() == nil { return nil, "", errSelfServiceManagerUnavailable }
 	header := c.Request().Header.Get(echo.HeaderAuthorization)
-	if !strings.HasPrefix(header, "Bearer ") { return nil, "", errors.New("缺少 Portal Web 会话令牌") }
+	if !strings.HasPrefix(header, "Bearer ") { return nil, "", errors.New("缺少 Self-Service Portal 会话令牌") }
 	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 	session, err := selfService().VerifySession(token)
 	if err != nil { return nil, "", err }
@@ -192,7 +192,7 @@ func SelfServiceLogout(c echo.Context) error {
 	if err != nil { return selfServiceSessionError(c, err) }
 	selfService().Revoke(token)
 	selfServiceAudit(c, session.Username, "self_service:logout", "status=success")
-	return ok(c, map[string]interface{}{"success": true, "message": "已退出 Portal Web"})
+	return ok(c, map[string]interface{}{"success": true, "message": "已退出用户自助服务"})
 }
 
 // SelfServiceAccount returns only the calling subscriber's billing account.
