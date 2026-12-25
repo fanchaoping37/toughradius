@@ -56,13 +56,11 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
   var pathParts=window.location.pathname.split('/').filter(Boolean);
   var portalIndex=pathParts.length?pathParts[pathParts.length-1]:'';
   var API='/api/v1/auth-portal/'+encodeURIComponent(portalIndex);
-  var stateToken='';
   function el(id){return document.getElementById(id);}
   function status(message,kind){var node=el('status');node.textContent=message||'';node.className='status'+(kind?' '+kind:'');}
   function request(path,options){
     options=options||{};
     var headers={'Content-Type':'application/json'};
-    if(stateToken)headers.Authorization='Bearer '+stateToken;
     return fetch(API+path,{method:options.method||'GET',headers:headers,body:options.body?JSON.stringify(options.body):undefined,cache:'no-store'})
       .then(function(response){return response.json().catch(function(){return {};}).then(function(payload){
         if(!response.ok||payload.error){var error=new Error(payload.message||'请求暂时无法完成');error.status=response.status;error.code=payload.error||payload.code||'';throw error;}
@@ -100,7 +98,7 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
     if(!username||!password){status('请输入上网账号和密码。','error');return;}
     el('loginButton').disabled=true;status('正在提交认证请求…','pending');
     request('/login',{method:'POST',body:{username:username,password:password}})
-      .then(function(data){el('password').value='';stateToken=data.token||'';showState(data);if(data.state==='unknown')status('请求已发送，但结果暂时未知；请刷新状态，不要重复提交。');})
+      .then(function(data){el('password').value='';showState(data);if(data.state==='unknown')status('请求已发送，但结果暂时未知；请刷新状态，不要重复提交。');})
       .catch(function(error){el('password').value='';if(error.status===404){status('认证服务接口正在接入，请稍后再试。','error');}else{status(error.message||'认证请求失败，请稍后重试。','error');}})
       .finally(function(){el('loginButton').disabled=false;});
   });
