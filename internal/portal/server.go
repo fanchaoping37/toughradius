@@ -92,15 +92,15 @@ func (c *ServerConfig) normalize() {
 // the Challenge request for auth_ticket correlation; each later request gets
 // its own SerialNo, while ReqID carries the NAS-issued auth correlation value.
 type Session struct {
-	SerialNo  uint16
-	UserIP    net.IP
-	Username  string
-	ReqID     uint16
-	Challenge []byte
-	UpdatedAt time.Time
-	NASHost   string
+	SerialNo      uint16
+	UserIP        net.IP
+	Username      string
+	ReqID         uint16
+	Challenge     []byte
+	UpdatedAt     time.Time
+	NASHost       string
 	AuthCompleted bool
-	AuthErrCode byte
+	AuthErrCode   byte
 }
 
 type pendingRequest struct {
@@ -115,16 +115,16 @@ type pendingRequest struct {
 // Server implements the Portal V2 protocol side. It sends requests to NAS
 // devices and processes their responses/notifications on a single UDP socket.
 type Server struct {
-	cfg       ServerConfig
-	conn      net.PacketConn
-	serial    atomic.Uint32
-	sessions  map[uint16]*Session
+	cfg         ServerConfig
+	conn        net.PacketConn
+	serial      atomic.Uint32
+	sessions    map[uint16]*Session
 	byNASUserIP map[string]uint16
-	pending   map[uint16]*pendingRequest
-	nasByHost map[string]*NAS
-	mu        sync.RWMutex
-	closeOnce sync.Once
-	done      chan struct{}
+	pending     map[uint16]*pendingRequest
+	nasByHost   map[string]*NAS
+	mu          sync.RWMutex
+	closeOnce   sync.Once
+	done        chan struct{}
 }
 
 func NewServer(cfg ServerConfig) *Server {
@@ -752,7 +752,7 @@ func (s *Server) SessionByNASIP(nasAddr, userIP string) (*Session, bool) {
 }
 
 // SessionByIP is retained for legacy callers and refuses ambiguous duplicate terminal IPs.
-func (s *Server) SessionByIP(userIP string) (*Session, bool) {
+// SessionByIP returns a session only when the terminal IP maps to one unambiguous NAS session.\nfunc (s *Server) SessionByIP(userIP string) (*Session, bool) {
 	ip := net.ParseIP(userIP)
 	if ip == nil || ip.To4() == nil {
 		return nil, false
