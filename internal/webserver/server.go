@@ -196,8 +196,8 @@ func NewAdminServer(appCtx app.AppContext) *AdminServer {
 
 	// Serve React Admin web UI static files
 	s.setupReactAdminStatic()
-	// Serve the legacy hosted subscriber self-service page. Auth Portal receives a separate page during M19 split.
-	s.setupPortalWebStatic()
+	// Serve the two independent browser Portal applications.
+	s.setupPortalStatic()
 
 	s.root.HideBanner = true
 	// Set the log level
@@ -313,7 +313,7 @@ func (s *AdminServer) setupReactAdminStatic() {
 }
 
 // setupPortalWebStatic registers two independent browser applications under separate URL spaces.
-func (s *AdminServer) setupPortalWebStatic() {
+func (s *AdminServer) setupPortalStatic() {
 	s.setupPortalStaticApplication(
 		"/portal/self-service",
 		webui.GetSelfServicePortalFileSystem,
