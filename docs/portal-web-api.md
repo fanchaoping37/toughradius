@@ -147,7 +147,7 @@ Authorization: Bearer <terminal_token>
 
 - 服务端验证终端令牌与当前请求来源，重新读取并确认令牌绑定的唯一 `radius_online` 记录仍存在。
 - 通过现有 CoA task / `CoAService.Disconnect` / 审计路径向该记录所属 NAS 发送 Disconnect-Request。
-- 响应返回 `success`、`response_code`、`timed_out` 等实际交换结果；不删除 `radius_online`，等待 Accounting-Stop。
+- 响应返回 `success`、`error_code`（`DISCONNECT_NAK` / `DISCONNECT_TIMEOUT` / `DISCONNECT_UNKNOWN`）、`response_code`、`timed_out` 等实际交换结果；不删除 `radius_online`，等待 Accounting-Stop。
 - 若记录已离线，返回 `state=offline`；若无法唯一定位，拒绝执行；若 NAS NAK / 超时，返回明确未确认状态。
 
 ## 4. 稳定状态与错误码
@@ -162,7 +162,7 @@ Authorization: Bearer <terminal_token>
 | `NAS_AMBIGUOUS` | 服务端无法唯一解析目标 NAS | 不展示设备列表；提示管理员检查映射 |
 | `NAS_NOT_FOUND` | NAS 不存在、未启用或不在 allowlist | 显示服务不可用提示 |
 | `CLIENT_IDENTITY_UNRESOLVED` | 服务端无法可靠解析当前终端 IP | 不显示登录表单，不允许操作 |
-| `DISCONNECT_NAK` / `DISCONNECT_TIMEOUT` | NAS 拒绝或未确认 Disconnect | 保持待确认 / 在线状态，不伪造离线 |
+| `DISCONNECT_NAK` / `DISCONNECT_TIMEOUT` / `DISCONNECT_UNKNOWN` | NAS NAK、超时或结果不确定 | 保持待确认 / 在线状态，不伪造离线 |
 
 ## 5. 页面交互状态机
 
