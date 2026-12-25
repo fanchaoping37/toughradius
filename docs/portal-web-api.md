@@ -94,7 +94,7 @@
 
 ### 2.1 认证接口
 
-建议逻辑路由：`POST /api/v1/internal/subscriber-auth/verify`。
+当前实现路由：`POST /api/v1/internal/subscriber-auth/verify`。该接口只供受信任的 Self-Service Portal 后端调用，不作为浏览器登录接口。
 
 请求：
 
@@ -122,6 +122,9 @@
 
 接口要求：
 
+- 请求头必须包含 `X-TR-Service-Timestamp`（Unix 秒）和 `X-TR-Service-Signature`（十六进制 HMAC-SHA256）。签名密钥为独立配置 `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET`，至少 32 字节，不得与 `web.secret` 共用，也不得下发浏览器。
+- 签名规范：`HMAC-SHA256(secret, method + "\\n" + path + "\\n" + timestamp + "\\n" + hex(SHA256(raw_body)))`；服务端只接受时间偏差不超过 5 分钟的请求。
+- 当前 verify 操作无状态、只返回身份校验结果；接口仍须限流。生产环境必须经 HTTPS 或受控内部网络访问，并限制可访问该接口的服务端来源。
 - 仅允许 Self-Service Portal 后端等受信任服务端调用；不得作为匿名公共认证接口开放。
 - 使用 HTTPS，并叠加独立服务身份认证（例如服务端 HMAC / mTLS；具体机制在配置与部署设计中确定）。
 - 对来源、请求大小、超时、频率和并发进行限制；记录安全审计但不记录密码。

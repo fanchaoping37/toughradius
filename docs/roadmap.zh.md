@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | 架构决策与文档契约已冻结；现有单 Portal 实现待按新边界重构 |
+| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | 架构文档已合入；用户系统认证 API 已提交待验证；Self-Service 接入与 Auth Portal 拆分待完成 |
 
 ---
 
@@ -417,7 +417,7 @@
 
 - [x] M19.1 用户确认双 Portal 架构：明确 Auth Portal（浏览器账号密码采集、Portal UDP、NAS 认证、状态展示、下线）与 Self-Service Portal（独立用户认证 API、自助服务）的职责边界。
 - [x] M19.2 更新架构基线、Agent 规则、功能清单、项目导读和 Portal API 契约；将旧的“单 Portal 直接校验订户凭据、不使用 Portal UDP”方案标记为已被取代。
-- [ ] M19.3 设计并实现 ToughRADIUS 用户系统独立认证 API：服务端调用、服务身份认证、通用失败语义、最小身份返回、限流/审计；内部调用既有 Credential / SecretVault，不能向调用方暴露凭据。
+- [x] M19.3 实现 ToughRADIUS 用户系统独立认证 API：`POST /api/v1/internal/subscriber-auth/verify`；通过独立 `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET` 与 HMAC-SHA256 时间戳签名验证服务端身份，限制请求体与调用频率；内部调用 `internal/subscriberauth` / Credential / SecretVault，统一失败语义，只返回用户 ID、用户名和状态，不向调用方暴露凭据。**代码已提交，未运行测试、构建或安全联调，待验证。**
 - [ ] M19.4 拆分静态资源和浏览器入口：现有 `web/portal/index.html` 迁移为 Self-Service Portal；新增独立 Auth Portal 页面；分别注册 HTTP API 和静态路由。
 - [ ] M19.5 实现 Auth Portal 后端编排：复用 `internal/portal` Portal V2 UDP 服务，完成账号密码传递、请求关联、状态展示、超时/未知处理和 Portal Logout；NAS 继续独立向 RADIUS 发起认证。
 - [ ] M19.6 实现 Self-Service Portal 登录：后端调用 M19.3 用户认证 API，认证成功后创建独立自助服务 Web 会话；严禁直接调用凭据存储。

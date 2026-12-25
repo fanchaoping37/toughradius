@@ -30,7 +30,7 @@ func GetAdminFileSystem() (http.FileSystem, error) {
 	return getSubFS("dist/admin")
 }
 
-// GetPortalFileSystem returns the embedded browser-facing Portal Web
+// GetPortalFileSystem returns the embedded legacy subscriber self-service Portal page
 // login and subscriber self-service assets. All paths render the same embedded index.html.
 func GetPortalFileSystem() (http.FileSystem, error) {
 	return getSubFS("portal")

@@ -106,16 +106,19 @@ type SysConfig struct {
 //   - TOUGHRADIUS_WEB_TLS_ENABLED
 //   - TOUGHRADIUS_WEB_TLS_PORT
 //   - TOUGHRADIUS_WEB_SECRET
+//   - TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET (server-to-server Self-Service Portal API HMAC secret)
 //   - TOUGHRADIUS_WEB_TRUSTED_PROXIES (comma-separated IP addresses / CIDRs)
 //   - TOUGHRADIUS_WEB_SESSION_HOURS
 type WebConfig struct {
-	Host           string   `yaml:"host"`
-	Port           int      `yaml:"port"`
-	TlsEnabled     *bool    `yaml:"tls_enabled"`
-	TlsPort        int      `yaml:"tls_port"`
-	Secret         string   `yaml:"secret"`
-	SessionHours   int      `yaml:"session_hours" json:"session_hours"`
-	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
+	Host                string   `yaml:"host"`
+	Port                int      `yaml:"port"`
+	TlsEnabled          *bool    `yaml:"tls_enabled"`
+	TlsPort             int      `yaml:"tls_port"`
+	Secret              string   `yaml:"secret"`
+	// PortalServiceSecret authenticates trusted Self-Service Portal calls to the subscriber-auth API.
+	PortalServiceSecret string   `yaml:"portal_service_secret" json:"-"`
+	SessionHours        int      `yaml:"session_hours" json:"session_hours"`
+	TrustedProxies      []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 }
 
 // RadiusdConfig holds RADIUS protocol service settings.
@@ -172,8 +175,9 @@ type RadiusdConfig struct {
 	Debug bool `yaml:"debug" json:"debug"`
 }
 
-// PortalConfig controls the Huawei/CMCC Portal V2 UDP protocol server and the
-// hosted subscriber login pages.
+// PortalConfig controls the Huawei/CMCC Portal V2 UDP protocol server used by the
+// Auth Portal backend to exchange packets with NAS devices. It does not configure
+// the separate Self-Service Portal browser application.
 //
 // Port layout (mainstream commercial products: Huawei iMaster NCE-Campus /
 // S-series / WAC, H3C iMC / AC, Volcano Engine Feilian). It is NOT split:
@@ -673,6 +677,7 @@ var DefaultAppConfig = &AppConfig{
 		TlsEnabled: boolPtr(true),
 		TlsPort:    1817,
 		Secret:         DefaultWebSecret,
+		PortalServiceSecret: "",
 		SessionHours:   12,
 		TrustedProxies: []string{},
 	},
@@ -807,6 +812,7 @@ func LoadConfig(cfile string) *AppConfig {
 	// WEB
 	setEnvValue("TOUGHRADIUS_WEB_HOST", &cfg.Web.Host)
 	setEnvValue("TOUGHRADIUS_WEB_SECRET", &cfg.Web.Secret)
+	setEnvValue("TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET", &cfg.Web.PortalServiceSecret)
 	setEnvIntValue("TOUGHRADIUS_WEB_SESSION_HOURS", &cfg.Web.SessionHours)
 	if raw := strings.TrimSpace(os.Getenv("TOUGHRADIUS_WEB_TRUSTED_PROXIES")); raw != "" {
 		cfg.Web.TrustedProxies = nil
