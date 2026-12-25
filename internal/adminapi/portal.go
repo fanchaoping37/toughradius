@@ -3,7 +3,6 @@ package adminapi
 import (
 	"errors"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,24 +19,11 @@ import (
 // pages. The login page itself lives outside ToughRADIUS; these endpoints
 // drive the Portal V2 UDP exchange with registered NAS devices.
 
-// loginPathPattern only accepts the hosted login page paths. A page path is
-// the NAS discriminator for direct visits (index / indexv1 / indexv2 / ...),
-// so free-form paths must not be allowed.
-var loginPathPattern = regexp.MustCompile(`^/index(v[0-9]{1,3})?$`)
-
-func validLoginPath(value string) bool {
-	if value == "" {
-		return true
-	}
-	return loginPathPattern.MatchString(value)
-}
-
 type portalNasPayload struct {
 	NodeId    int64  `json:"node_id,string" validate:"gte=0"`
 	Name      string `json:"name" validate:"required,min=1,max=100"`
 	Addr      string `json:"addr" validate:"required,min=1,max=100"`
 	Port      *int   `json:"port" validate:"omitempty,port"`
-	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
 	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	Remark    string `json:"remark" validate:"omitempty,max=500"`
 }
@@ -47,7 +33,6 @@ type portalNasUpdatePayload struct {
 	Name      string `json:"name" validate:"omitempty,min=1,max=100"`
 	Addr      string `json:"addr" validate:"omitempty,min=1,max=100"`
 	Port      *int   `json:"port" validate:"omitempty,port"`
-	LoginPath string `json:"login_path" validate:"omitempty,max=64"`
 	Status    string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	Remark    string `json:"remark" validate:"omitempty,max=500"`
 }
@@ -101,11 +86,6 @@ func CreatePortalNAS(c echo.Context) error {
 	if err := c.Validate(&payload); err != nil {
 		return handleValidationError(c, err)
 	}
-	loginPath := strings.TrimSpace(payload.LoginPath)
-	if !validLoginPath(loginPath) {
-		return fail(c, http.StatusBadRequest, "INVALID_LOGIN_PATH",
-			"登录页路径仅支持 /index 或 /indexv1 ~ /indexv999", nil)
-	}
 	status := payload.Status
 	if status == "" {
 		status = "enabled"
@@ -113,7 +93,7 @@ func CreatePortalNAS(c echo.Context) error {
 	item := domain.PortalNas{
 		NodeId: payload.NodeId, Name: payload.Name, Addr: payload.Addr,
 		Port: intOrDefault(payload.Port, 2000),
-		LoginPath: loginPath, Status: status, Remark: payload.Remark,
+		Status: status, Remark: payload.Remark,
 	}
 	if err := GetDB(c).Create(&item).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "CREATE_FAILED", "Failed to create Portal NAS", err.Error())
@@ -151,14 +131,6 @@ func UpdatePortalNAS(c echo.Context) error {
 	}
 	if payload.Port != nil {
 		item.Port = *payload.Port
-	}
-	if payload.LoginPath != "" {
-		loginPath := strings.TrimSpace(payload.LoginPath)
-		if !validLoginPath(loginPath) {
-			return fail(c, http.StatusBadRequest, "INVALID_LOGIN_PATH",
-				"登录页路径仅支持 /index 或 /indexv1 ~ /indexv999", nil)
-		}
-		item.LoginPath = loginPath
 	}
 	if payload.Status != "" {
 		item.Status = payload.Status
