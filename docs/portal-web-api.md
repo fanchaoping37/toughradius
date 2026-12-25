@@ -148,26 +148,29 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ### 3.1 Auth Portal API
 
-当前前缀：`/api/v1/auth-portal`。路由已独立注册；M19.4 阶段所有端点明确返回 `503 AUTH_PORTAL_NOT_READY`，待 M19.5 接入 Portal V2 后实现。
+当前前缀：`/api/v1/auth-portal/:index`。`:index` 来自浏览器页面 URL 路径，例如 `/portal/auth/indexv1` 中的 `indexv1`；它不是查询参数。后端通过 `portal_nas_index` 将其解析为唯一的已启用 Portal NAS，再使用该 NAS 的登记 IP / Portal UDP 端口。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/login` | 接收账号密码，启动 Portal V2 Challenge/Auth 流程（M19.5 待实现） |
-| GET | `/session` | 查询当前 Auth Portal 交互状态与可确认的网络在线状态（M19.5 待实现） |
-| POST | `/logout` | 通过 Portal V2 UDP 请求 NAS 下线（M19.5 待实现） |
-| GET | `/status` | 查询当前认证事务状态；不得将未知状态误报为认证失败（M19.5 待实现） |
+| POST | `/:index/login` | 浏览器只提交 username / password；后端执行 Challenge → Auth → AFF_ACK_AUTH |
+| GET | `/:index/session` | 查询该入口与当前终端 IP 的 Portal / Accounting 状态 |
+| GET | `/:index/status` | 与 session 相同的状态查询别名 |
+| POST | `/:index/logout` | 通过同一 index 定位 NAS，执行 Portal Logout |
 
-要求：
+NAS 路由映射由管理员通过 `/api/v1/portal-nas-indexes` 管理。一个 index 全局唯一且只映射一个 NAS；多个不同 index 可以映射同一个 NAS。浏览器不得选择 NAS，也不得提交任意 `nas_addr` 或 `user_ip`。终端 IPv4 必须由后端依据 `RemoteAddr` 与明确配置的可信代理链解析；无法得到可信 IPv4 时拒绝请求。
 
-- 浏览器只与 Auth Portal HTTP API 通信，不能自行拼装 Portal UDP 报文。
-- 浏览器登录请求只采集账号密码，不提供 NAS 选择控件；浏览器不得提交可直接用于 UDP 目标地址的任意 `nas_addr`。Auth Portal 后端必须通过经确认的可信映射定位 NAS。
-- **当前阻塞项（M19.5）**：`internal/portal.Service` 的 Challenge / Authenticate / Logout 均需要 `NASAddr`，而现有 `PortalNas` 仅登记 NAS 地址，没有默认 NAS、终端 IP 网段映射或可靠的请求来源关联。NAS 定位策略尚待用户确认；确认前不得实现猜测式 NAS 选择或将浏览器地址直接透传到 UDP。
+登录由后端在一次 HTTP 请求内完成 CHAP Challenge 与 Authenticate，浏览器不接触 Challenge、ReqID、SerialNo 或 auth_ticket。成功收到 ACK_AUTH 后发送单向 AFF_ACK_AUTH，不等待其响应。Portal ACK 只表示 NAS 接受 Portal 交互，不代表 RADIUS Access-Accept 或 Accounting Start。
 
-- 后端必须按 Portal V2 协议处理请求关联、超时、重试、重复报文和结果状态；复用现有 `internal/portal` 能力，禁止另建不兼容的协议实现。
-- 账号密码只在当前认证事务中使用，禁止写入日志、审计明细或持久化快照。
-- 认证结果状态至少区分提交中、Portal 交互成功/失败、等待网络会话确认、已在线、下线处理中、已离线和未知；具体状态映射必须服从协议证据。
-- 网络在线状态以可信 NAS Accounting / 在线会话事实为准。Portal Auth ACK 不得单独证明 Accounting Start 已到达。
-- 网络下线请求成功受理不等于已经离线；需以 NAS / Accounting 状态确认结果。
+状态语义：
+
+- `portal_accepted`：Portal 交互成功，但尚无 Accounting 在线事实。
+- `online`：由匹配 NAS 与终端 IP 的 `radius_online` Accounting 在线记录确认。
+- `offline`：由匹配 NAS 与终端 IP 的 Accounting Stop 记录确认。
+- `rejected`：NAS 明确拒绝 Portal 交互。
+- `logout_pending`：NAS 已 ACK Portal Logout；仍等待 Accounting Stop。
+- `unknown`：超时、状态缺失或无法建立事实关联；不得伪装为成功或失败。
+
+Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能只用终端 IP；不同 NAS 网络可能重复使用相同 RFC1918 地址。Authenticate、状态查询、Logout 和 NAS 通知清理均须校验同一 NAS 关联。
 
 ### 3.2 Self-Service Portal API
 
