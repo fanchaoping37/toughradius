@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,7 +44,7 @@ func verifySubscriberCredentials(c echo.Context) error {
 	}
 
 	secret := strings.TrimSpace(GetAppContext(c).Config().Web.PortalServiceSecret)
-	if secret == "" {
+	if len([]byte(secret)) < 32 {
 		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_API_DISABLED", "用户认证服务接口未配置", nil)
 	}
 
@@ -86,7 +87,7 @@ func verifySubscriberCredentials(c echo.Context) error {
 	return ok(c, map[string]interface{}{
 		"authenticated": true,
 		"subject": map[string]interface{}{
-			"user_id": identity.UserID,
+			"user_id": strconv.FormatInt(identity.UserID, 10),
 			"username": identity.Username,
 			"status": identity.Status,
 		},
