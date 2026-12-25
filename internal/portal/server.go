@@ -751,7 +751,6 @@ func (s *Server) SessionByNASIP(nasAddr, userIP string) (*Session, bool) {
 	return &copy, true
 }
 
-// SessionByIP is retained for legacy callers and refuses ambiguous duplicate terminal IPs.
 // SessionByIP returns a session only when the terminal IP maps to one unambiguous NAS session.\nfunc (s *Server) SessionByIP(userIP string) (*Session, bool) {
 	ip := net.ParseIP(userIP)
 	if ip == nil || ip.To4() == nil {
