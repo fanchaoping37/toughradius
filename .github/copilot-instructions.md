@@ -8,7 +8,8 @@ When working on this repository (including any AI agent session, however it is r
 - **`docs/feature-checklist.md`** — feature scope baseline. Anchor every task to a `TR-F` ID; do not pursue non-goals `TR-N001`–`TR-N005`.
 - **`docs/roadmap.md`** — long-term roadmap / milestones (the source of agent tasks).
 - **`.agents/skills/<name>/SKILL.md`** — reusable task SOPs (add vendor VSA, EAP method, admin API, React resource, config schema, acceptance test, sync upstream radius, reference RFC, align checklist, write Go tests, document Go APIs, release version). Pick the matching skill before starting.
-- **Quality gates**: open a PR (never push `main`), and pass `go build ./...`, `go test ./...`, `golangci-lint run` (v2.12.2); for protocol/E2E changes add a CI acceptance test under `test/integration/`; for frontend changes run `cd web && npm run build`.
+- **Branch policy**: `develop` is the only development and integration branch; make code and documentation changes directly on `develop`, do not create or continue feature branches, and never develop on `main`. Merge any other branch's changes back into `develop`.
+- **Quality gates**: run `go build ./...`, `go test ./...`, and `golangci-lint run` (v2.12.2) when permitted by the user's current instruction; for protocol/E2E changes add a CI acceptance test under `test/integration/`; for frontend changes run `cd web && npm run build` when permitted.
 - **Protocol changes** must cite the relevant spec under `docs/rfcs/`.
 
 ## 🔍 Mandatory Requirements Before Development
