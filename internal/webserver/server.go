@@ -81,10 +81,9 @@ var JwtSkipPrefix = []string{
 	apiBasePath + "/auth/login",
 	apiBasePath + "/auth/refresh",
 	apiBasePath + "/open",
-	// Browser Portal APIs do not use the management-operator JWT. Auth Portal and
-	// Self-Service Portal must each enforce their own authentication/session boundary;
-	// the legacy /portal/web routes currently use internal/portalweb sessions.
-	apiBasePath + "/portal/web",
+	// Auth Portal and Self-Service Portal use their own independent browser-session boundaries.
+	apiBasePath + "/auth-portal",
+	apiBasePath + "/self-service",
 	// The subscriber-auth API uses its own server-to-server HMAC signature.
 	apiBasePath + "/internal/subscriber-auth",
 	// Provider callbacks authenticate with their own channel signature
