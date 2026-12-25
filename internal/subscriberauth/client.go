@@ -20,6 +20,10 @@ const (
 	VerifyRoute = "/internal/subscriber-auth/verify"
 	// VerifyPath is the exact request path included in the service HMAC signature.
 	VerifyPath = "/api/v1" + VerifyRoute
+	// PasswordRoute updates a subscriber credential through the user-system boundary.
+	PasswordRoute = "/internal/subscriber-auth/password"
+	// PasswordPath is the exact password-update path included in the service HMAC signature.
+	PasswordPath = "/api/v1" + PasswordRoute
 )
 
 var (
@@ -119,4 +123,43 @@ func (c *APIClient) VerifyPassword(ctx context.Context, username, password strin
 		return Identity{}, ErrUnavailable
 	}
 	return identity, nil
+}
+
+type changePasswordAPIRequest struct {
+	UserID int64 `json:"user_id,string"`
+	CurrentPassword string `json:"current_password"`
+	NewPassword string `json:"new_password"`
+}
+type changePasswordAPIResponse struct {
+	Data struct { Changed bool `json:"changed"` } `json:"data"`
+	Error string `json:"error"`
+}
+
+// ChangePassword delegates credential verification and mutation to the user-system API.
+func (c *APIClient) ChangePassword(ctx context.Context, userID int64, currentPassword, newPassword string) error {
+	if c == nil || c.client == nil || userID <= 0 || currentPassword == "" || newPassword == "" { return ErrUnavailable }
+	body, err := json.Marshal(changePasswordAPIRequest{UserID:userID, CurrentPassword:currentPassword, NewPassword:newPassword})
+	if err != nil { return ErrUnavailable }
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	signature := SignRequest(c.secret, http.MethodPost, PasswordPath, timestamp, body)
+	endpoint := strings.TrimSuffix(c.endpoint, VerifyPath) + PasswordPath
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil { return ErrUnavailable }
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-TR-Service-Timestamp", timestamp)
+	req.Header.Set("X-TR-Service-Signature", signature)
+	resp, err := c.client.Do(req)
+	if err != nil { return fmt.Errorf("%w: %v", ErrUnavailable, err) }
+	defer func() { _ = resp.Body.Close() }()
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 16385))
+	if err != nil || len(responseBody) > 16384 { return ErrUnavailable }
+	var payload changePasswordAPIResponse
+	if err := json.Unmarshal(responseBody, &payload); err != nil { return ErrUnavailable }
+	if resp.StatusCode == http.StatusForbidden && payload.Error == "PASSWORD_MISMATCH" { return ErrPasswordMismatch }
+	if resp.StatusCode == http.StatusBadRequest && payload.Error == "PASSWORD_UNCHANGED" { return ErrPasswordUnchanged }
+	if resp.StatusCode == http.StatusConflict && payload.Error == "PASSWORD_CHANGED" { return ErrConcurrentPasswordChange }
+	if resp.StatusCode == http.StatusTooManyRequests { return ErrRateLimited }
+	if resp.StatusCode != http.StatusOK || !payload.Data.Changed { return ErrUnavailable }
+	return nil
 }
