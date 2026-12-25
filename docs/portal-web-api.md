@@ -134,13 +134,11 @@
 
 ### 2.2 密码修改接口
 
-建议逻辑路由：`POST /api/v1/internal/subscriber-auth/password`。
+已实现路由：`POST /api/v1/internal/subscriber-auth/password`。该接口只允许 Self-Service Portal 后端使用，与浏览器 API 分离。
 
-Self-Service Portal 后端将当前用户身份、当前密码和新密码提交给用户系统。用户系统验证当前密码并执行密码策略检查，再通过统一凭据管理服务更新密码。成功后应撤销或使该用户已有认证会话失效，并要求 Self-Service Portal 重新登录。
+请求包含稳定 `user_id`、当前密码和新密码；使用独立 `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET` 做 HMAC-SHA256 签名，签名覆盖方法、路径、时间戳和原始请求体，时间窗口为 5 分钟，body 上限 8 KiB。用户系统按 UserID 读取订户、验证当前密码，通过统一 Credential / SecretVault 服务更新托管凭据，并在事务内以旧凭据引用做并发条件更新。接口按来源 IP 和 UserID 分别限流，记录结果审计，不记录密码。
 
-禁止 Self-Service Portal 直接更新 `radius_user` 密码字段或操作 SecretVault。
-
-> 上述内部路由是契约建议；落地时须先检查现有路由与服务装配，避免与现有 `/api/v1/portal/*` Portal V2 管理桥接接口冲突。若在同一 Go 进程内实现，也必须保持清晰的用户系统服务接口边界，不能以直接读库代替认证 API 契约。
+Self-Service 后端只调用该内部 API，不读取密码字段、CredentialSecret 或 SecretVault。成功后撤销当前 Web Token 和当前进程内该 UserID 的其他 Self-Service 会话，并要求重新登录；多实例间撤销一致性仍属于 M19.10。
 
 ## 3. 浏览器 HTTP API 契约
 
@@ -183,17 +181,18 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 | POST | `/logout` | 撤销当前自助服务会话 |
 | — | — | 当前资料随 `/session` 与 `/account` 响应返回；独立 `/profile` 路由尚未接线 |
 | GET | `/account` | 已接线：账户余额、套餐、额度和有效期 |
-| GET | `/usage` | 已接线：资产流水、账单和订单记录；在线会话/用量明细仍需后续完善 |
+| GET | `/usage` | 已接线：资产流水、账单、订单、支付记录、当前在线会话和历史 Accounting 记录（各最多 20 条） |
 | GET | `/plans` | 已接线：可选套餐 |
 | POST | `/orders` | 已接线：创建订单 |
 | — | `/orders` | 后续：订单查询接口尚未接线；当前订单记录由 `/usage` 返回 |
 | POST | `/card` | 已接线：充值卡兑换 |
-| POST | `/password` | 已接线但仍直接操作凭据存储；M19.8 必须迁移到用户系统受控改密 API |
-| — | `/devices` | 后续：查询和管理当前用户授权的设备 / MAC 绑定（M19.8） |
+| POST | `/password` | 已接线：后端调用内部受控改密 API；成功后撤销该 UserID 当前进程内 Self-Service 会话并要求重新登录 |
+| GET | `/devices` | 查询当前订户自己的 MAC 绑定 |
+| POST | `/devices/unbind` | 清除当前订户自己的 `radius_user.mac_addr` / `bind_mac` 并审计；不主动断开在线 NAS 会话 |
 
 所有业务身份均从 Self-Service Portal 自己的会话取得，不接受客户端传入 username / user_id / account_id 覆盖会话身份。
 
-订单创建不等于支付完成；支付跳转、渠道回调、支付状态查询和账务入账必须复用既有支付与账务闭环。充值卡兑换必须限流、幂等（按既有机制）并审计。
+订单创建不等于支付完成；Self-Service 当前只读取已有支付记录并创建待支付订单，不自行模拟支付成功。支付跳转 / 收银台入口仍须接入既有支付渠道能力，渠道回调和账务入账继续由既有支付闭环处理。充值卡兑换必须限流、幂等（按既有机制）并审计。
 
 ## 4. 会话、令牌与安全要求
 
@@ -203,6 +202,8 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 - 两应用限流器实例独立，限流 key 分别使用 `auth-portal:*` 与 `self-service:*` 命名空间；不得共享计数状态。
 - 令牌不得包含密码、Secret、密码摘要或可逆凭据。
 - Self-Service Portal 所有数据查询和写操作都必须按会话中的稳定用户 ID / 用户身份进行授权。
+- 改密由用户系统内部 HMAC API 执行；Self-Service 浏览器 Handler 不得直接调用 Credential / SecretVault。
+- 用户 MAC 解绑只清除当前用户自身的 MAC 绑定字段，不代表 NAS 在线会话已断开；在线事实仍以 Accounting 为准。
 - Auth Portal 的 NAS 协议会话与 Self-Service Portal 的 Web 身份会话是不同对象；Auth Portal 下线网络不会自动注销自助服务会话，Self-Service Portal 退出也不会下线网络。
 - Auth Portal Logout 只执行 Portal V2 Logout；Self-Service Logout 只将当前 Web Token 加入自身撤销集合。Auth Portal 的一次性 auth_ticket 消费记录不是 Web 会话撤销集合。
 - 客户端 IP 只按可信代理配置解析，用于限流和安全审计；不得把不可信 URL 参数中的 IP / MAC 当作身份凭据。
