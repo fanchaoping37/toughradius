@@ -281,7 +281,7 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 ## 7. 明确禁止
 
 - 不得让 Auth Portal 直接连接 RADIUS UDP 1812 / 1813。
-- 不得让 Self-Service Portal 访问 NAS 或调用 Portal UDP。
+- 不得让 Self-Service Portal 发起 Portal Challenge/Auth、直接访问 NAS UDP 或发送 RADIUS Access-Request / Disconnect；唯一允许的网络控制动作是由后端对当前订户本人在线 Accounting 会话调用 Portal V2 `REQ_LOGOUT`，且 NAS 必须从该会话记录解析并匹配已启用 `portal_nas`。
 - 不得让 Self-Service Portal 直接查询密码表、凭据表或 SecretVault。
 - 不得让两个 Portal 共用登录 Token、Cookie、Session Manager 或登录状态。
 - 不得把 Portal UDP ACK、RADIUS Access-Accept、Accounting Start 混成一个成功状态。
