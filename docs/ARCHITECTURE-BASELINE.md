@@ -177,7 +177,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | DynAuth / CoA / DM | UDP 3799 | `radiusd.dynauth_port` | 关闭（`dynauth_enabled=false`） |
 | Portal V2（协议侧） | **单一 UDP 50100 收发共用**：既收 NAS 的 ACK_*、NTF_LOGOUT(8)、NTF_USER_HEARTBEAT(14)、NTF_MACUSER_LOGON(50)、NTF_MACUSER_LOGOUT(52)、REQ_MACBINDING_INFO(48)，也作为 REQ_* / ACK_MACBINDING_INFO(49) 的本地源端口；目标为 NAS UDP 2000 | `portal.bind_port=50100` / `portal.nas_port=2000` / `portal_nas.port=2000` | 关闭 |
 | Web 管理 + 用户 Portal 页面 | HTTP 1816 `/admin`、`/index`、`/indexv1`、`/indexv2`、`/indexv3` …（`/portal` 兼容）/ HTTPS 1817 | `web.port` / `web.tls_port` | 启用 |
-| Portal Web 自助 API | `/api/v1/portal/web/*`（免管理 JWT，签名绑定 / 会话令牌） | `portal.enabled` / `portal.web_session_hours` / `trust_redirect_user_ip` / `default_profile` | 随 Portal 启用 |
+| Portal Web 当前终端 API | `/api/v1/portal/web/*`（Bootstrap 公共状态探测；登录绑定令牌 / 精确 Accounting 会话令牌） | `portal.enabled` / `portal.web_session_hours` / `default_profile` | 随 Portal 启用 |
 | DHCPv4 / DNS / DHCPv6 / Captive | 67 / 53 / 547 / 80（**由 NAS 承担**） | 各段 `bind_addr`（仅参考实现） | 全部关闭 / **边界外** |
 
 - UDP 总开关 `radiusd.enabled`；关闭时不监听任何 RADIUS 端点。
@@ -188,12 +188,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
   **不是按源端口回包**；华为 iMaster NCE-Campus（固定 50100）、H3C iMC、火山飞连均不拆分端口。
   因此接收 type 48 与主动发 Challenge/Auth 共用同一端口，靠 `Type + SerialNo` 分发。
   设备侧把 Portal Server 指向本项目 50100，RADIUS Access-Request 仍由 NAS 发到本项目 1812。
-- **托管登录页与两种入口（2026-12-03 商业化更新）**：登录页由本系统托管，NAS 只配置 URL 并推送浏览器；
-  页面路径 `/index`（主动访问通用入口）与 `/indexv1`/`/indexv2`/`/indexv3` …（每台 NAS 一个，
-  `portal_nas.login_path`）。**NAS 推送**时终端信息取 URL 参数（`nasip` 必须在已登记 Portal NAS 白名单内）；
-  **主动访问**时默认无参数、终端 IP 取 TCP 请求源地址，目标 NAS 由页面路径识别并可手动切换；仅在明确部署反向代理 / NAT 且信任代理提供的终端 IP 时，才显式启用 `portal.trust_client_ip_hint` 允许 URL 提示覆盖 TCP 源地址。
-  组装 `REQ_CHALLENGE / REQ_AUTH` 的业务输入只有 **终端 IP + 账号 + 密码**，Challenge 由服务端自动完成。
-  登录页调用 `/api/v1/portal/web/*`，用签名 `binding_token` 固定终端 IP / NAS / 入口模式，用
+- **托管登录页与入口识别（2026-12-25 收敛）**：登录页由本系统托管，NAS 只配置 URL 并推送浏览器；页面路径 `/index`（通用入口）与 `/indexvN`（管理员配置的服务端 NAS 映射）。NAS 推送 URL 中的 `nasip` 仅用于匹配已登记 Portal NAS allowlist；终端 IP 当前只取 TCP 请求源地址，URL 中的 `user_ip/wlanuserip/uaddress` 均忽略。当前 Web 服务没有可信代理 allowlist，故不信任任意 forwarded header；未来只有显式配置可信代理 allowlist 后才可使用代理解析地址。页面不提供 NAS 选择器。Login 固定使用 Portal Service 默认 CHAP，ACK_AUTH 后等待 RADIUS Accounting Start。
   `auth_ticket` 防重放，最终成功或失败来自 NAS ACK_AUTH；成功后签发自助服务会话令牌。
 - **MAC 绑定查询（type 48/49）**：同一 50100 通道处理 `REQ_MACBINDING_INFO 0x30` /
   `ACK_MACBINDING_INFO 0x31`；Type 48 只查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，Type 49 始终响应且 ErrCode=0/1 表示成功/失败；
@@ -539,8 +534,7 @@ Portal 页面、NAS、RADIUS 是三个独立角色：托管登录页通过 Porta
 - 真实设备互通与抓包复核：重点复核 NAS 侧 2000 端口方向、`ACK_MACBINDING_INFO` 逐字节语义、
   RADIUS 用户 `bind_mac` / `mac_addr` 查询策略、Type 49 完整响应属性、NTF_LOGOUT / STATUS_NOTIFY 应答格式（Portal 不存在独立 MD5 Authenticator，具体 ACK 语义仍需抓包确认）；本轮源码格式修正尚未执行测试与真实设备验收。
 - Portal 协议会话状态、自助令牌撤销表、MAC 绑定查询并发状态仅在进程内存，多实例需 sticky 路由或共享缓存。
-- NAT / 反向代理：主动访问需 `portal.trust_client_ip_hint=true`；NAS 推送由
-  `portal.trust_redirect_user_ip`（默认 true）控制是否以 URL 终端 IP 为准。
+- NAT / 反向代理：当前 Portal Web 强制使用 TCP `RemoteAddr`，忽略浏览器 URL 中的终端 IP 提示；当前 Web 服务尚未配置可信代理 allowlist。部署在反向代理后时应先实现并配置可信代理 IP extractor，不能通过开放任意 `X-Forwarded-For` 或重新启用 URL IP 参数解决。
 - RADIUS 用户密码仍是明文兼容字段；密码哈希化需同步改造 RADIUS 认证管线。
 - **用户引流仍是 NAS 职责**（DHCP/DNS/DHCPv6 + Captive 302 + NAS 上配置 Portal Web URL），
   本项目只托管页面、不做引流；见第 11.1 节。
@@ -726,7 +720,7 @@ Schema 版本记录与默认租户回填、等保证据框架、开放 API 凭�
 三类对账、会话审计导出；配置发布/回滚、License 安装/吊销、Webhook CRUD/重试/探针、
 租户增删改、CoA 任务重试；新建 Secret 生命周期（含审计抽屉）、操作日志、迁移状态、
 计费目录（套餐/订阅/计费项）、开放 API 凭证 5 个此前完全缺失的资源页。
-本轮新增「Portal MAC 绑定」资源页与多 NAS 登录页路径配置；侧边栏按
+本轮新增「Portal MAC 绑定」资源页与多 NAS 登录页服务端路径映射配置（页面不提供设备选择）；侧边栏按
 RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可达。
 
 **部分落地 / 待验证**：多租户隔离仅完成 `sys_tenant` + 核心表 `tenant_id` 字段 + `TenantScope` helper，
@@ -782,12 +776,10 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
    与 Captive/DHCP/DNS 引流按证据门槛或 NAS 职责保持边界外。**Portal V2 标准 REQ_MACBINDING_INFO 0x30 / ACK_MACBINDING_INFO 0x31
    （type 48/49）已实现**，与私有 MAC-Trigger 编号相同但协议族不同，编号相同不构成兼容证据。
 7. 客户手册 `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md` 第 6.4 节已重写「用户 Portal Web 登录页自检」：
-   `/index` 通用入口、`/indexv1`/`/indexv2`/`/indexv3` 多 NAS 映射、`/portal` 兼容、NAS 推送 URL 示例、
-   主动访问取 TCP 源地址、Type 48 MAC 绑定查询配置；Secret 类型下拉与支付回调免 JWT 两处交付契约修复继续有效。
-8. 用户 Portal Web 与 Portal 协议侧已做源码级核对：NAS 只配置页面 URL（每台设备一个 `/indexvN`，
-   `portal_nas.login_path` 映射 + 页面下拉纠正）；**双入口**——NAS 推送从 URL 取 `nasip`/`wlanuserip`/`usermac`/`ssid`
-   并校验 `nasip` 白名单，主动访问默认无参数、终端 IP 取 TCP 请求源地址；仅在明确部署反向代理 / NAT 时可显式启用 `portal.trust_client_ip_hint` 信任 URL 提示覆盖，默认不信任；
-   组装 REQ_CHALLENGE / REQ_AUTH 的业务输入仅「终端 IP + 账号 + 密码」，Challenge 由服务端自动完成；
+   `/index` 通用入口、`/indexv1`/`/indexv2`/`/indexv3` 服务端 NAS 路径映射、`/portal` 兼容、NAS 推送 URL 示例、
+   当前终端仅取 TCP 源地址、Type 48 MAC 绑定查询配置；Secret 类型下拉与支付回调免 JWT 两处交付契约修复继续有效。
+8. 用户 Portal Web 与 Portal 协议侧已做源码级核对：NAS 只配置页面 URL（每台设备一个 `/indexvN`，由 `portal_nas.login_path` 服务端映射；页面无 NAS 下拉选择）；**双入口**——NAS 推送 URL 中的 `nasip` 只用于 allowlist 匹配，浏览器提交的 `wlanuserip/uaddress` 不作为终端 IP，主动访问终端 IP 取 TCP 请求源地址；当前 Web 服务没有可信代理 allowlist，不能信任任意 forwarded header；
+   页面 Bootstrap 先查唯一当前 `radius_online`，在线显示当前终端，离线才显示登录表单；Login 固定默认 CHAP，ACK_AUTH 后等待 Accounting Start；
    最终成功/失败取自 NAS ACK_AUTH；自助端点全部从签名令牌读取用户名，不信任请求体中的账号；
    支付下单金额取套餐价格、渠道取配置默认值；captive 参考实现显式放行 `/index` 与 `/indexv*`。
    未做浏览器交互、真实 NAS 或商户联调。
