@@ -417,6 +417,14 @@
       showNotice('认证已通过', '接入设备已接受认证请求，正在等待 RADIUS Accounting 确认终端上线…', '等待确认');
       pollAccounting();
     }).catch(function (error) {
+      if (error.code === 'ALREADY_ONLINE' ||
+          error.code === 'CURRENT_TERMINAL_AMBIGUOUS' ||
+          error.code === 'CLIENT_IDENTITY_CHANGED' ||
+          error.code === 'INVALID_BINDING') {
+        bindingToken = '';
+        checkBootstrap();
+        return;
+      }
       $('loginBtn').disabled = false;
       setMessage('loginMessage', error.message || '登录失败，请稍后重试。', 'error');
     });
