@@ -144,7 +144,7 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ## 3. 浏览器 HTTP API 契约
 
-路由以当前源码注册为准。Auth Portal 的 M19.5 登录、状态和下线路由已接线，仍处于源码审查 / 未验证阶段；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。不得覆盖已有 Portal V2 管理 API。
+路由以当前源码注册为准。Auth Portal 的 M19.5 登录、状态和下线路由已合入 develop，但尚未测试 / 联调；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。M19.6 登录认证切换当前在功能分支实现，尚未合入 develop。不得覆盖已有 Portal V2 管理 API。
 
 ### 3.1 Auth Portal API
 
@@ -178,7 +178,7 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/login` | 已接线；当前仍是临时直接凭据校验，M19.6 必须切换为调用用户系统认证 API |
+| POST | `/login` | M19.6 功能分支已改为通过 HMAC 服务身份调用 `/api/v1/internal/subscriber-auth/verify`；认证成功后以稳定 UserID 创建 Self-Service 会话。该变更尚未合入 develop / 未验证 |
 | GET | `/session` | 恢复并验证自助服务会话 |
 | POST | `/logout` | 撤销当前自助服务会话 |
 | — | — | 当前资料随 `/session` 与 `/account` 响应返回；独立 `/profile` 路由尚未接线 |
@@ -263,12 +263,12 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 迁移必须先盘点当前路由、静态资源映射、`internal/adminapi/portal_web.go` 的直接凭据访问、`internal/adminapi/portal.go` 的 Portal V2 管理桥接、现有令牌结构与限流状态，再拆分 Handler / 前端。不得在没有核对路由和副作用前直接重写。
 
-### 6.1 当前静态入口与 API 接线状态（M19.5 源码阶段）
+### 6.1 当前静态入口与 API 接线状态（M19.5 已合入；M19.6 功能分支实现中）
 
 - `/portal/auth/{index}`：独立 Auth Portal 页面；浏览器 API 为 `/api/v1/auth-portal/{index}/login|session|status|logout`。后端通过 NAS index 映射定位已启用 NAS，并以可信客户端 IPv4 执行 CHAP Challenge/Auth/AFF_ACK_AUTH；超时返回 unknown。Portal ACK 不作为在线事实，在线/离线由匹配 NAS 与终端 IP 的 Accounting 记录确认。
 - `/portal/self-service`：独立 Self-Service Portal 页面；现有自助 API 已迁移至 `/api/v1/self-service/*`。
 - `/portal` 与 `/portal/login`：仅作兼容重定向至 `/portal/self-service`，不再托管共享页面。
-- Self-Service Portal 当前登录 Handler 仍是迁移中的旧直接凭据验证实现；M19.6 必须改为调用 M19.3 用户系统认证 API 后才能符合最终架构。当前页面与 API 路由拆分不代表认证迁移完成。
+- Self-Service Portal 的 M19.6 功能分支已新增 `subscriberauth.APIClient`：后端向本机 HTTP listener 发起带 HMAC-SHA256 时间戳签名的服务端请求，调用 M19.3 `/api/v1/internal/subscriber-auth/verify`；只接受最小身份响应，并将稳定 `UserID` 与规范用户名写入 Self-Service 会话。登录 Handler 不再直接读取密码字段或调用 Credential / SecretVault。该实现未测试 / 未合入 develop；密码修改仍待 M19.8。
 
 ## 7. 明确禁止
 

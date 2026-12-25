@@ -17,9 +17,13 @@ import (
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
-const subscriberAuthVerifyPath = "/api/v1/internal/subscriber-auth/verify"
+const subscriberAuthVerifyPath = subscriberauth.VerifyPath
 
-var subscriberAuthAPILimiter = portalweb.NewRateLimiter(30, time.Minute)
+// Internal callers share the local listener IP; use separate service-wide and per-subscriber buckets.
+var (
+	subscriberAuthIPLimiter       = portalweb.NewRateLimiter(600, time.Minute)
+	subscriberAuthUsernameLimiter = portalweb.NewRateLimiter(30, time.Minute)
+)
 
 type subscriberAuthVerifyRequest struct {
 	Username string `json:"username"`
@@ -28,14 +32,14 @@ type subscriberAuthVerifyRequest struct {
 
 // registerSubscriberAuthRoutes registers the private user-system authentication API.
 func registerSubscriberAuthRoutes() {
-	webserver.ApiPOST("/internal/subscriber-auth/verify", verifySubscriberCredentials)
+	webserver.ApiPOST(subscriberauth.VerifyRoute, verifySubscriberCredentials)
 }
 
 // verifySubscriberCredentials authenticates a subscriber for trusted server-side callers.
 // It returns only minimal identity metadata and never exposes credential material.
 func verifySubscriberCredentials(c echo.Context) error {
 	clientIP := subscriberAuthClientIP(c)
-	if !subscriberAuthAPILimiter.Allow("ip:" + clientIP) {
+	if !subscriberAuthIPLimiter.Allow("ip:" + clientIP) {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试", nil)
 	}
 
@@ -62,7 +66,7 @@ func verifySubscriberCredentials(c echo.Context) error {
 	if payload.Username == "" || payload.Password == "" || len(payload.Username) > 128 || len(payload.Password) > 128 {
 		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "账号或密码格式无效", nil)
 	}
-	if !subscriberAuthAPILimiter.Allow("username:" + strings.ToLower(payload.Username)) {
+	if !subscriberAuthUsernameLimiter.Allow("username:" + strings.ToLower(payload.Username)) {
 		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试", nil)
 	}
 
