@@ -35,6 +35,7 @@ type Manager struct {
 	mu         sync.Mutex
 	revoked    map[string]time.Time
 	revokedUsers map[int64]time.Time
+	revokedUsernames map[string]time.Time
 	lastGC     time.Time
 }
 
@@ -54,6 +55,7 @@ func NewManager(secret string, sessionTTL time.Duration) *Manager {
 		sessionTTL: sessionTTL,
 		revoked:    make(map[string]time.Time),
 		revokedUsers: make(map[int64]time.Time),
+		revokedUsernames: make(map[string]time.Time),
 		lastGC:     time.Now(),
 	}
 }
@@ -157,6 +159,9 @@ func (m *Manager) VerifySession(token string) (*Session, error) {
 			return nil, errors.New("portal-web: subscriber sessions revoked")
 		}
 	}
+	if until, revoked := m.revokedUsernames[session.Username]; revoked && until.After(time.Now()) {
+		return nil, errors.New("portal-web: subscriber sessions revoked")
+	}
 	return &session, nil
 }
 
@@ -193,8 +198,19 @@ func (m *Manager) RevokeUser(userID int64) {
 		for id, until := range m.revokedUsers {
 			if until.Before(now) { delete(m.revokedUsers, id) }
 		}
+		for username, until := range m.revokedUsernames {
+			if until.Before(now) { delete(m.revokedUsernames, username) }
+		}
 		m.lastGC = now
 	}
+}
+
+// RevokeUsername also invalidates legacy username-only sessions during the token migration window.
+func (m *Manager) RevokeUsername(username string) {
+	if m == nil || username == "" { return }
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.revokedUsernames[username] = time.Now().Add(m.sessionTTL)
 }
 
 // SessionTTL exposes the configured session lifetime.
