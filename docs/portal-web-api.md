@@ -144,7 +144,7 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ## 3. 浏览器 HTTP API 契约
 
-下列路由为目标逻辑命名。实现前需与现有 Echo 路由注册、静态资源路由及中间件核对；不得覆盖已有 Portal V2 管理 API。
+路由以当前源码注册为准。Auth Portal 路由目前是明确未就绪的占位响应；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。不得覆盖已有 Portal V2 管理 API。
 
 ### 3.1 Auth Portal API
 
@@ -152,10 +152,10 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/login` | 接收账号密码，启动 Portal V2 Challenge/Auth 流程 |
-| GET | `/session` | 查询当前 Auth Portal 交互状态与可确认的网络在线状态 |
-| POST | `/logout` | 通过 Portal V2 UDP 请求 NAS 下线 |
-| GET | `/status` | 查询当前认证事务状态；不得将未知状态误报为认证失败 |
+| POST | `/login` | 接收账号密码，启动 Portal V2 Challenge/Auth 流程（M19.5 待实现） |
+| GET | `/session` | 查询当前 Auth Portal 交互状态与可确认的网络在线状态（M19.5 待实现） |
+| POST | `/logout` | 通过 Portal V2 UDP 请求 NAS 下线（M19.5 待实现） |
+| GET | `/status` | 查询当前认证事务状态；不得将未知状态误报为认证失败（M19.5 待实现） |
 
 要求：
 
@@ -172,18 +172,18 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/login` | 调用用户系统认证 API，成功后签发独立自助服务会话 |
+| POST | `/login` | 已接线；当前仍是临时直接凭据校验，M19.6 必须切换为调用用户系统认证 API |
 | GET | `/session` | 恢复并验证自助服务会话 |
 | POST | `/logout` | 撤销当前自助服务会话 |
-| GET | `/profile` | 当前用户资料 |
-| GET | `/account` | 账户余额、套餐、额度和有效期 |
-| GET | `/usage` | 上网记录、用量、消费流水和账单 |
-| GET | `/plans` | 可选套餐 |
-| POST | `/orders` | 创建订单 |
-| GET | `/orders` | 查询当前用户订单与支付状态 |
-| POST | `/cards/redeem` | 充值卡兑换 |
-| POST | `/password` | 通过用户系统凭据更新 API 修改密码 |
-| GET / POST | `/devices` | 查询和管理当前用户授权的设备 / MAC 绑定 |
+| — | — | 当前资料随 `/session` 与 `/account` 响应返回；独立 `/profile` 路由尚未接线 |
+| GET | `/account` | 已接线：账户余额、套餐、额度和有效期 |
+| GET | `/usage` | 已接线：资产流水、账单和订单记录；在线会话/用量明细仍需后续完善 |
+| GET | `/plans` | 已接线：可选套餐 |
+| POST | `/orders` | 已接线：创建订单 |
+| — | `/orders` | 后续：订单查询接口尚未接线；当前订单记录由 `/usage` 返回 |
+| POST | `/card` | 已接线：充值卡兑换 |
+| POST | `/password` | 已接线但仍直接操作凭据存储；M19.8 必须迁移到用户系统受控改密 API |
+| — | `/devices` | 后续：查询和管理当前用户授权的设备 / MAC 绑定（M19.8） |
 
 所有业务身份均从 Self-Service Portal 自己的会话取得，不接受客户端传入 username / user_id / account_id 覆盖会话身份。
 
