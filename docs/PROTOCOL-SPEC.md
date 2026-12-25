@@ -88,7 +88,7 @@
 | RADIUS Authentication | UDP 1812（历史 1645） | NAS → 本项目 | RADIUS Server | 已接线 | NORMATIVE / RFC 2865 |
 | RADIUS Accounting | UDP 1813（历史 1646） | NAS → 本项目 | RADIUS Server | 已接线 | NORMATIVE / RFC 2866 |
 | Dynamic Authorization | UDP 3799 | 双向 | CoA/DM Server 与 Client | 已接线（入站默认关闭） | NORMATIVE / RFC 5176 |
-| 华为/CMCC Portal V2 | 本项目**单一** UDP 50100（收发共用，源端口也是 50100）；发往 NAS 2000 | 双向 | Portal Server（UDP 协议侧 + 托管登录页） | 已接线，待设备验证 | VENDOR / 华为 S 系列 & iMaster NCE-Campus 文档 + 澄清 5 |
+| 华为/CMCC Portal V2 | 本项目**单一** UDP 50100（收发共用，源端口也是 50100）；发往 NAS 2000 | 双向 | 独立 Portal V2 UDP 协议服务 | 已接线，待设备验证；不包含浏览器 Portal Web | VENDOR / 华为 S 系列 & iMaster NCE-Campus 文档 + 澄清 5 |
 | NAS Portal Client | UDP 2000（NAS 侧） | Portal 应用 → NAS | **未实现该协议族** | UNVERIFIED / 边界外 | PROJECT-JAVA（参考范式 4.x） |
 | Portal MAC-Trigger（私有） | UDP 50100（Server 侧） | NAS → Server | **未实现该协议族** | UNVERIFIED / 边界外 | PROJECT-JAVA（参考范式 5.x） |
 
@@ -433,22 +433,20 @@ ToughRADIUS 现状：
 
 ## 5. Portal 协议族（厂商协议，非 RADIUS）
 
-### 5.1 Portal 登录与 MAC 绑定查询（本项目 UDP 50100 ↔ NAS UDP 2000）
+### 5.1 Portal V2 NAS 协议与 MAC 绑定查询（本项目 UDP 50100 ↔ NAS UDP 2000）
 
-完整报文算法、启用配置与 API 见 `docs/portal-v2-integration.md`。Portal 是 NAS 厂商协议，不属于 RADIUS / FreeRADIUS 标准协议。
+完整报文算法、启用配置与 API 见 `docs/portal-v2-integration.md`。Portal V2 是 NAS 厂商协议，不属于 RADIUS / FreeRADIUS 标准协议。**第一阶段 Portal Web 是独立浏览器 HTTP/HTTPS 应用，不参与以下 UDP 交换。**
 
-- **登录链路**：终端 → NAS（302 到本项目托管登录页）→ Portal `REQ_CHALLENGE / REQ_AUTH` → NAS → RADIUS 1812 → ToughRADIUS → NAS `ACK_AUTH` → 登录页显示最终结果。RADIUS Access-Request **由 NAS 发出**，本模块不代发。
+- **协议交互链**：Portal V2 服务与 NAS 交换 `REQ_CHALLENGE / REQ_AUTH / ACK_AUTH / AFF_ACK_AUTH` 等 Portal 报文；NAS 根据自身流程向 RADIUS 1812 发 Access-Request。RADIUS Access-Request **由 NAS 发出**，Portal V2 服务不代发。
 - **端口设计**：单一 UDP 50100 socket 收发共用；接收 NAS 的 Challenge/Auth ACK、通知与 Type 48 查询，同时作为 Portal 发往 NAS UDP 2000 的本地源端口。两种业务靠 Type / SerialNo / ReqID 区分；普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 均使用 16 字节 Version=1 固定头，TLV 从偏移 16 开始，不存在额外 Authenticator 字段，不拆监听端口。
 - **本次确认的 Type 48 原始报文（CAPTURE）**：报文开头为 `01 30`，没有 `00 00` 前缀；16 字节固定头按偏移解析：Version(1)、Type(1)、AuthType(1)、Reserved(1)、SerialNo(2)、ReqID(2)、UserIP(4)、UserPort(2)、ErrCode(1)、AttrNum(1)，TLV 从偏移 16 开始。该 Portal 报文没有独立 MD5 Authenticator 字段。
 - **Type 48 TLV 数值已确认**：`0x0b` 长度 8 为六字节二进制 MAC；`0x0a` 长度 6 为四字节二进制 BAS-IP；`0x30` 长度 12 为 NAS-ID 字符串。用户给出的样例解析为 MAC `7C:67:A2:C2:8C:AB`、BAS-IP `172.10.3.25`、NAS-ID `SX-QZY-bas`。
 - **Type 49 ErrCode**：`ErrCode=0` 表示 MAC 绑定查询成功；`ErrCode=1` 表示查询失败 / 没有有效绑定。无论命中与否都必须回复 Type 49；未命中不能静默丢弃请求。Type 49 原始响应抓包尚未提供，当前按 Type 48 的 16 字节头布局回显关联字段；完整响应属性布局仍待设备证据确认。
-- **唯一数据源**：查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。查询命中解析真实账号 `RadiusUser.Username` 作为内部绑定结果，供 Portal Web binding token 使用；Type 49 成功响应是否携带用户名 TLV 尚无抓包证据，当前不在报文中臆造该属性；重复绑定 fail-closed。
-- **认证身份边界**：Portal Web 登录使用 MAC 绑定解析出的用户账号作为账号识别/代理认证上下文，Web 密码认证仍走独立 Portal Challenge/Auth。RADIUS 普通账号认证的 User-Name 是账号；RADIUS MAC 认证的 User-Name 是小写 MAC，且同时携带 Calling-Station-Id。RADIUS MAC 认证检测必须规范化比较这两个 MAC 字段；MAC 格式 User-Name 缺少或不匹配 Calling-Station-Id 时拒绝认证。
-- **业务边界**：Type 48/49 查询本身不触发 Portal Challenge/Auth；NAS 根据 Type 49 结果决定后续行为。Portal Web 登录由浏览器提交账号密码，Portal 发 Challenge/Auth 给 NAS，NAS 再向 RADIUS 发 Access-Request。
+- **唯一数据源**：查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。内部解析 `RadiusUser.Username` 仅用于判断绑定结果，不把用户名放入 Type 49 响应，除非后续原始抓包确认对应线上属性；重复绑定 fail-closed。
+- **认证身份边界**：RADIUS 普通账号认证的 User-Name 是账号；RADIUS MAC 认证的 User-Name 是小写 MAC，且同时携带 Calling-Station-Id。RADIUS MAC 认证检测必须规范化比较这两个 MAC 字段；MAC 格式 User-Name 缺少或不匹配 Calling-Station-Id 时拒绝认证。
+- **业务边界**：Type 48/49 查询本身不触发 Portal Challenge/Auth；NAS 根据 Type 49 结果决定后续行为。Portal Web 登录、自助服务和 Web 会话不依赖本协议服务。
 - **与 PROJECT-JAVA 私有 MAC-Trigger 的区别**：5.3 节仍描述另一套独立私有协议，不能按相同 Type 48/49 编号推断报文兼容。
-- **托管登录页与自助服务**：登录页由本项目托管；NAS 只配置 URL 并推送用户浏览器。签名 `binding_token` 固定终端 IP / NAS / 入口模式，认证成功后签发自助服务令牌。
-- **两种入口**：NAS 推送时从 URL 读取终端参数并校验 NAS 白名单；主动访问时默认使用 TCP 请求源 IP，除非显式信任反向代理 / NAT 提示。
-- **未验证 / 未实现**：真实设备 Type 49 逐字节互通、未命中后的 NAS 页面跳转行为、多实例会话状态共享、V3 / H3C 私有方言仍待验证。
+- **未验证 / 未实现**：真实设备 Type 49 逐字节互通、未命中后的 NAS 行为、多实例 Portal 协议状态共享、V3 / H3C 私有方言仍待验证。
 
 ### 5.1.1 普通 Portal V2 请求、响应与 NAS 通知（CAPTURE）
 
@@ -505,9 +503,7 @@ Type 52 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID
 > 本节是**参考范式摘要，不是 ToughRADIUS 实现说明**。本项目未实现该协议族（见 2. 表）。
 > 状态：`UNVERIFIED / 边界外`。启用前必须补齐 Profile 与抓包证据。
 
-- 定位：Portal Client 是 NAS/AC/BRAS 与 Portal 认证服务之间的厂商协议。Portal Web 不直接向
-  RADIUS UDP 1812 发认证包，也不冒充 NAS Portal Client。
-  链路：终端 → NAS Captive Portal → Portal Web(HTTPS) → Portal 应用 → NAS Portal Client(UDP 2000) → NAS → RADIUS(1812)。
+- 定位：Portal Client 是 NAS/AC/BRAS 与 Portal 认证服务之间的厂商协议。本项目第一阶段 Portal Web 是独立浏览器自助应用，不实现 Portal Client，也不在本协议链路中。链路：NAS Portal Client(UDP 2000) ↔ Portal 协议服务 → NAS → RADIUS(1812)。
 - 报文模型：Portal 报文使用协议定义的固定头与可变 TLV 属性；普通 Portal V2 Challenge/Auth 的标准固定头为 16 字节（Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum）；MAC-Trigger Type 48/49/52 用户抓包同样确认使用 16 字节固定头。**Portal 报文没有独立 MD5 Authenticator 字段，不存在整包 MD5 + Secret 的请求/响应签名校验；不得按 RADIUS 头部 Authenticator 或 MA 的方式处理。** CHAP 的 MD5 仅用于 CHAP 响应数据本身，不是 Portal 报文签名。具体字段布局仍按各消息抓包/Profile 确认。
 - 常见 Type：1/2 REQ/ACK_CHALLENGE、3/4 REQ/ACK_AUTH、5/6 REQ/ACK_LOGOUT、7 AFF_ACK_AUTH、
   8 NTF_LOGOUT（NAS → Server）、9/10 REQ/ACK_INFO、11/12 确认类、13–20 心跳/挑战/通知类、
@@ -578,7 +574,7 @@ Type 52 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID
 
 | 事实 / 协议 | 权威产生方 | 不可替代的事实 |
 |---|---|---|
-| Portal Web Ticket | Portal 应用 | 浏览器访问票据 |
+| Portal Web Session | Portal Web 应用 | 浏览器自助服务登录状态（独立于 Portal V2 / RADIUS 会话） |
 | Portal Client ACK_AUTH | NAS | NAS 接受 / 拒绝 Portal 登录 |
 | MAC-Trigger Type 49 | MAC-Trigger 服务 | MAC 查询请求响应 |
 | RADIUS Access-Accept | RADIUS 服务 | AAA 授权并签发 Grant |
