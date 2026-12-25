@@ -196,7 +196,7 @@ func NewAdminServer(appCtx app.AppContext) *AdminServer {
 
 	// Serve React Admin web UI static files
 	s.setupReactAdminStatic()
-	// Serve the two independent browser Portal applications.
+	// Serve the two independent browser Portal applications: Auth Portal and Self-Service Portal.
 	s.setupPortalStatic()
 
 	s.root.HideBanner = true
