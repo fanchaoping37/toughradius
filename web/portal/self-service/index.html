@@ -409,8 +409,6 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
         {label:'状态',value:function(x){return x.status || '—';}},
         {label:'通知时间',value:function(x){return date(x.notified_at);}}
       ], data.payments, '暂无支付记录');
-      return request('/sessions').then(function(sessionData) { renderSessions(sessionData.sessions || []); })
-        .catch(function(err) { setMessage('sessionMessage', err.message || '在线终端加载失败', 'error'); });
       table('accountingTable', [
         {label:'NAS',value:function(x){return x.nas_id || x.nas_addr || '—';}},
         {label:'IP',value:function(x){return x.framed_ipaddr || '—';}},
@@ -420,6 +418,8 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
         {label:'结束',value:function(x){return date(x.acct_stop_time);}}
       ], data.accounting, '暂无历史上网记录');
       if (data.account) renderAccount(data.account, data.account.profile);
+      return request('/sessions').then(function(sessionData) { renderSessions(sessionData.sessions || []); })
+        .catch(function(err) { setMessage('sessionMessage', err.message || '在线终端加载失败', 'error'); });
     });
   }
   function loadPlans() {
