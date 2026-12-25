@@ -20,33 +20,33 @@ import (
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
-// Legacy Portal Web handlers currently back the original single-page subscriber self-service UI.
-// The target architecture separates Auth Portal (Portal V2/NAS authentication) from Self-Service
-// Portal (user-system authentication API); this file's direct credential verification is pending
-// migration to internal/subscriberauth and must not be reused by the new Auth Portal.
+// Self-Service Portal handlers own browser-facing subscriber self-service APIs only.
+// The login handler below remains a temporary migration step and must be replaced by the
+// dedicated user-system authentication API before this split is considered complete.
+// These handlers must never be called by Auth Portal or invoke Portal V2 / NAS operations.
 
 var (
-	portalWebManager *portalweb.Manager
-	portalWebLimiter = portalweb.NewRateLimiter(60, time.Minute)
+	selfServiceManager *portalweb.Manager
+	selfServiceLimiter = portalweb.NewRateLimiter(60, time.Minute)
 )
 
-var errPortalWebManagerUnavailable = errors.New("Portal Web 签名密钥未配置或仍为开发占位值")
+var errSelfServiceManagerUnavailable = errors.New("Portal Web 签名密钥未配置或仍为开发占位值")
 
-func initPortalWeb(appCtx app.AppContext) {
+func initSelfServicePortal(appCtx app.AppContext) {
 	cfg := appCtx.Config()
 	secret := strings.TrimSpace(cfg.Web.Secret)
 	if secret == "" || secret == appconfig.DefaultWebSecret {
-		portalWebManager = nil
+		selfServiceManager = nil
 		return
 	}
-	portalWebManager = portalweb.NewManager(secret, time.Duration(cfg.Web.SessionHours)*time.Hour)
+	selfServiceManager = portalweb.NewManager(secret, time.Duration(cfg.Web.SessionHours)*time.Hour)
 }
 
-func portalWeb() *portalweb.Manager {
-	return portalWebManager
+func selfService() *portalweb.Manager {
+	return selfServiceManager
 }
 
-func portalWebClientIP(c echo.Context) (string, error) {
+func selfServiceClientIP(c echo.Context) (string, error) {
 	cfg := GetAppContext(c).Config()
 	return portalweb.ResolveClientIP(
 		c.Request().RemoteAddr,
@@ -55,22 +55,22 @@ func portalWebClientIP(c echo.Context) (string, error) {
 	)
 }
 
-func portalWebAllow(c echo.Context, action string) bool {
-	ip, err := portalWebClientIP(c)
+func selfServiceAllow(c echo.Context, action string) bool {
+	ip, err := selfServiceClientIP(c)
 	if err != nil {
 		ip, _ = portalweb.RemoteIP(c.Request().RemoteAddr)
 	}
 	if ip == "" {
 		ip = "unresolved:" + c.Request().RemoteAddr
 	}
-	return portalWebLimiter.Allow(ip + ":" + action)
+	return selfServiceLimiter.Allow(ip + ":" + action)
 }
 
-func portalWebRateLimited(c echo.Context) error {
+func selfServiceRateLimited(c echo.Context) error {
 	return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试", nil)
 }
 
-func portalWebAudit(c echo.Context, username, action, description string) {
+func selfServiceAudit(c echo.Context, username, action, description string) {
 	db := GetDB(c)
 	if db == nil {
 		return
@@ -79,7 +79,7 @@ func portalWebAudit(c echo.Context, username, action, description string) {
 	if peerErr != nil {
 		operatorIP = "unresolved"
 	}
-	if clientIP, err := portalWebClientIP(c); err == nil {
+	if clientIP, err := selfServiceClientIP(c); err == nil {
 		operatorIP = clientIP
 	}
 	_ = db.Create(&domain.SysOprLog{
@@ -88,11 +88,11 @@ func portalWebAudit(c echo.Context, username, action, description string) {
 	}).Error
 }
 
-// PortalWebLogin verifies a subscriber credential for Web access only.
-func PortalWebLogin(c echo.Context) error {
-	if !portalWebAllow(c, "login") { return portalWebRateLimited(c) }
-	if portalWeb() == nil {
-		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
+// SelfServiceLogin verifies a subscriber credential for Web access only.
+func SelfServiceLogin(c echo.Context) error {
+	if !selfServiceAllow(c, "login") { return selfServiceRateLimited(c) }
+	if selfService() == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errSelfServiceManagerUnavailable.Error(), nil)
 	}
 	var payload struct {
 		Username string `json:"username" validate:"required,min=1,max=128"`
@@ -103,32 +103,32 @@ func PortalWebLogin(c echo.Context) error {
 	username := strings.TrimSpace(payload.Username)
 	var user domain.RadiusUser
 	if err := GetDB(c).Where("username = ?", username).First(&user).Error; err != nil || user.Status != "enabled" {
-		portalWebAudit(c, username, "portal_web:login", "status=rejected")
+		selfServiceAudit(c, username, "portal_web:login", "status=rejected")
 		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
 	}
 	manager, err := credential.New(GetDB(c))
 	if err != nil { return fail(c, http.StatusServiceUnavailable, "CREDENTIAL_STORE_UNAVAILABLE", "登录服务暂不可用，请稍后重试", nil) }
 	if !manager.VerifyPassword(c.Request().Context(), &user, payload.Password) {
-		portalWebAudit(c, username, "portal_web:login", "status=rejected")
+		selfServiceAudit(c, username, "portal_web:login", "status=rejected")
 		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
 	}
-	token, err := portalWeb().IssueSession(user.Username)
+	token, err := selfService().IssueSession(user.Username)
 	if err != nil { return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法建立 Web 登录会话", nil) }
-	portalWebAudit(c, username, "portal_web:login", "status=success")
-	account := portalAccountSummary(c, user.Username)
+	selfServiceAudit(c, username, "portal_web:login", "status=success")
+	account := selfServiceAccountSummary(c, user.Username)
 	return ok(c, map[string]interface{}{
 		"authenticated": true, "token": token,
-		"expires_in": int(portalWeb().SessionTTL().Seconds()),
+		"expires_in": int(selfService().SessionTTL().Seconds()),
 		"profile": account["profile"], "account": account,
 	})
 }
 
-func requirePortalWebSession(c echo.Context) (*portalweb.Session, string, error) {
-	if portalWeb() == nil { return nil, "", errPortalWebManagerUnavailable }
+func requireSelfServiceSession(c echo.Context) (*portalweb.Session, string, error) {
+	if selfService() == nil { return nil, "", errSelfServiceManagerUnavailable }
 	header := c.Request().Header.Get(echo.HeaderAuthorization)
 	if !strings.HasPrefix(header, "Bearer ") { return nil, "", errors.New("缺少 Portal Web 会话令牌") }
 	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
-	session, err := portalWeb().VerifySession(token)
+	session, err := selfService().VerifySession(token)
 	if err != nil { return nil, "", err }
 	var subscriber domain.RadiusUser
 	if err := GetDB(c).Select("id", "status").Where("username = ?", session.Username).First(&subscriber).Error; err != nil {
@@ -140,14 +140,14 @@ func requirePortalWebSession(c echo.Context) (*portalweb.Session, string, error)
 	return session, token, nil
 }
 
-func portalSessionError(c echo.Context, err error) error {
-	if errors.Is(err, errPortalWebManagerUnavailable) {
+func selfServiceSessionError(c echo.Context, err error) error {
+	if errors.Is(err, errSelfServiceManagerUnavailable) {
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", err.Error(), nil)
 	}
 	return fail(c, http.StatusUnauthorized, "PORTAL_SESSION_REQUIRED", err.Error(), nil)
 }
 
-func portalAccountSummary(c echo.Context, username string) map[string]interface{} {
+func selfServiceAccountSummary(c echo.Context, username string) map[string]interface{} {
 	var profile map[string]interface{}
 	var user domain.RadiusUser
 	if err := GetDB(c).Select("username", "realname", "email", "mobile", "status", "expire_time").
@@ -176,51 +176,51 @@ func portalAccountSummary(c echo.Context, username string) map[string]interface{
 	}
 }
 
-// PortalWebSession restores the current browser's Web login and self-service context.
-func PortalWebSession(c echo.Context) error {
-	if !portalWebAllow(c, "session") { return portalWebRateLimited(c) }
-	session, _, err := requirePortalWebSession(c)
-	if err != nil { return portalSessionError(c, err) }
-	account := portalAccountSummary(c, session.Username)
+// SelfServiceSession restores the current browser's Web login and self-service context.
+func SelfServiceSession(c echo.Context) error {
+	if !selfServiceAllow(c, "session") { return selfServiceRateLimited(c) }
+	session, _, err := requireSelfServiceSession(c)
+	if err != nil { return selfServiceSessionError(c, err) }
+	account := selfServiceAccountSummary(c, session.Username)
 	return ok(c, map[string]interface{}{"authenticated": true, "profile": account["profile"], "account": account})
 }
 
-// PortalWebLogout revokes only the current browser's Web session.
-func PortalWebLogout(c echo.Context) error {
-	if !portalWebAllow(c, "logout") { return portalWebRateLimited(c) }
-	session, token, err := requirePortalWebSession(c)
-	if err != nil { return portalSessionError(c, err) }
-	portalWeb().Revoke(token)
-	portalWebAudit(c, session.Username, "portal_web:logout", "status=success")
+// SelfServiceLogout revokes only the current browser's Web session.
+func SelfServiceLogout(c echo.Context) error {
+	if !selfServiceAllow(c, "logout") { return selfServiceRateLimited(c) }
+	session, token, err := requireSelfServiceSession(c)
+	if err != nil { return selfServiceSessionError(c, err) }
+	selfService().Revoke(token)
+	selfServiceAudit(c, session.Username, "portal_web:logout", "status=success")
 	return ok(c, map[string]interface{}{"success": true, "message": "已退出 Portal Web"})
 }
 
-// PortalWebAccount returns only the calling subscriber's billing account.
-func PortalWebAccount(c echo.Context) error {
-	if !portalWebAllow(c, "account") {
-		return portalWebRateLimited(c)
+// SelfServiceAccount returns only the calling subscriber's billing account.
+func SelfServiceAccount(c echo.Context) error {
+	if !selfServiceAllow(c, "account") {
+		return selfServiceRateLimited(c)
 	}
-	session, _, err := requirePortalWebSession(c)
+	session, _, err := requireSelfServiceSession(c)
 	if err != nil {
-		return portalSessionError(c, err)
+		return selfServiceSessionError(c, err)
 	}
-	return ok(c, portalAccountSummary(c, session.Username))
+	return ok(c, selfServiceAccountSummary(c, session.Username))
 }
 
-// PortalWebUsage returns recent asset flows and bills for the calling account
+// SelfServiceUsage returns recent asset flows and bills for the calling account
 // only. Account IDs are resolved from the bearer token, never from the request.
-func PortalWebUsage(c echo.Context) error {
-	if !portalWebAllow(c, "usage") {
-		return portalWebRateLimited(c)
+func SelfServiceUsage(c echo.Context) error {
+	if !selfServiceAllow(c, "usage") {
+		return selfServiceRateLimited(c)
 	}
-	session, _, err := requirePortalWebSession(c)
+	session, _, err := requireSelfServiceSession(c)
 	if err != nil {
-		return portalSessionError(c, err)
+		return selfServiceSessionError(c, err)
 	}
 	var account domain.BillingAccount
 	if err := GetDB(c).Where("username = ?", session.Username).First(&account).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}, "orders": []interface{}{}, "account": portalAccountSummary(c, session.Username)})
+			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}, "orders": []interface{}{}, "account": selfServiceAccountSummary(c, session.Username)})
 		}
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询账户失败", nil)
 	}
@@ -236,16 +236,16 @@ func PortalWebUsage(c echo.Context) error {
 	if err := GetDB(c).Where("account_id = ?", account.ID).Order("created_at DESC").Limit(20).Find(&orders).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询订单失败", nil)
 	}
-	return ok(c, map[string]interface{}{"flows": flows, "charges": charges, "orders": orders, "account": portalAccountSummary(c, session.Username)})
+	return ok(c, map[string]interface{}{"flows": flows, "charges": charges, "orders": orders, "account": selfServiceAccountSummary(c, session.Username)})
 }
 
-// PortalWebPlans lists only enabled plans; pricing rules are not exposed.
-func PortalWebPlans(c echo.Context) error {
-	if !portalWebAllow(c, "plans") {
-		return portalWebRateLimited(c)
+// SelfServicePlans lists only enabled plans; pricing rules are not exposed.
+func SelfServicePlans(c echo.Context) error {
+	if !selfServiceAllow(c, "plans") {
+		return selfServiceRateLimited(c)
 	}
-	if _, _, err := requirePortalWebSession(c); err != nil {
-		return portalSessionError(c, err)
+	if _, _, err := requireSelfServiceSession(c); err != nil {
+		return selfServiceSessionError(c, err)
 	}
 	var plans []domain.BillingPlan
 	if err := GetDB(c).Where("status = ?", "enabled").Order("id DESC").Limit(50).Find(&plans).Error; err != nil {
@@ -254,15 +254,15 @@ func PortalWebPlans(c echo.Context) error {
 	return ok(c, map[string]interface{}{"plans": plans})
 }
 
-// PortalWebOrder creates a pending recharge order using the plan's own price.
+// SelfServiceOrder creates a pending recharge order using the plan's own price.
 // The client cannot choose an account or an arbitrary amount.
-func PortalWebOrder(c echo.Context) error {
-	if !portalWebAllow(c, "order") {
-		return portalWebRateLimited(c)
+func SelfServiceOrder(c echo.Context) error {
+	if !selfServiceAllow(c, "order") {
+		return selfServiceRateLimited(c)
 	}
-	session, _, err := requirePortalWebSession(c)
+	session, _, err := requireSelfServiceSession(c)
 	if err != nil {
-		return portalSessionError(c, err)
+		return selfServiceSessionError(c, err)
 	}
 	cfg := GetAppContext(c).Config()
 	if !cfg.Payment.Enabled || cfg.Payment.DefaultChannel == "" {
@@ -301,18 +301,18 @@ func PortalWebOrder(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "ORDER_FAILED", "订单创建失败："+err.Error(), nil)
 	}
-	portalWebAudit(c, session.Username, "portal_web:order", "order="+order.OrderNo+" plan="+strconv.FormatInt(plan.ID, 10))
+	selfServiceAudit(c, session.Username, "portal_web:order", "order="+order.OrderNo+" plan="+strconv.FormatInt(plan.ID, 10))
 	return ok(c, map[string]interface{}{"order_no": order.OrderNo, "status": order.Status, "amount_fen": order.AmountFen})
 }
 
-// PortalWebCard redeems a prepaid card into the calling subscriber's account.
-func PortalWebCard(c echo.Context) error {
-	if !portalWebAllow(c, "card") {
-		return portalWebRateLimited(c)
+// SelfServiceCard redeems a prepaid card into the calling subscriber's account.
+func SelfServiceCard(c echo.Context) error {
+	if !selfServiceAllow(c, "card") {
+		return selfServiceRateLimited(c)
 	}
-	session, _, err := requirePortalWebSession(c)
+	session, _, err := requireSelfServiceSession(c)
 	if err != nil {
-		return portalSessionError(c, err)
+		return selfServiceSessionError(c, err)
 	}
 	if !GetAppContext(c).Config().Payment.Enabled {
 		return fail(c, http.StatusServiceUnavailable, "PAYMENT_DISABLED", "充值卡功能未启用", nil)
@@ -334,19 +334,19 @@ func PortalWebCard(c echo.Context) error {
 	if err := billingEngine(c).RedeemCard(c.Request().Context(), payload.CardNo, payload.Code, account.ID); err != nil {
 		return fail(c, http.StatusBadRequest, "CARD_REDEEM_FAILED", "充值失败："+err.Error(), nil)
 	}
-	portalWebAudit(c, session.Username, "portal_web:card", "status=success")
+	selfServiceAudit(c, session.Username, "portal_web:card", "status=success")
 	return ok(c, map[string]interface{}{"message": "充值成功"})
 }
 
-// PortalWebPassword changes the subscriber credential after verifying the current password.
+// SelfServicePassword changes the subscriber credential after verifying the current password.
 // The new value is stored as an SM4-GCM managed subscriber credential.
-func PortalWebPassword(c echo.Context) error {
-	if !portalWebAllow(c, "password") {
-		return portalWebRateLimited(c)
+func SelfServicePassword(c echo.Context) error {
+	if !selfServiceAllow(c, "password") {
+		return selfServiceRateLimited(c)
 	}
-	session, token, err := requirePortalWebSession(c)
+	session, token, err := requireSelfServiceSession(c)
 	if err != nil {
-		return portalSessionError(c, err)
+		return selfServiceSessionError(c, err)
 	}
 	var payload struct {
 		CurrentPassword string `json:"current_password" validate:"required"`
@@ -367,14 +367,14 @@ func PortalWebPassword(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码服务暂不可用", nil)
 	}
 	if !manager.VerifyPassword(c.Request().Context(), &user, payload.CurrentPassword) {
-		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=current_password_mismatch")
+		selfServiceAudit(c, session.Username, "portal_web:password", "status=rejected reason=current_password_mismatch")
 		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
 	}
 	if payload.NewPassword == payload.CurrentPassword {
-		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=password_unchanged")
+		selfServiceAudit(c, session.Username, "portal_web:password", "status=rejected reason=password_unchanged")
 		return fail(c, http.StatusBadRequest, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同", nil)
 	}
-	sourceIP, _ := portalWebClientIP(c)
+	sourceIP, _ := selfServiceClientIP(c)
 	record, err := manager.SetPasswordWithRef(c.Request().Context(), user.ID, user.PasswordSecretRef, payload.NewPassword, "portal-web:"+session.Username, sourceIP)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码安全存储失败", nil)
@@ -387,22 +387,22 @@ func PortalWebPassword(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
 	}
 	if res.RowsAffected != 1 {
-		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=concurrent_password_change")
+		selfServiceAudit(c, session.Username, "portal_web:password", "status=rejected reason=concurrent_password_change")
 		return fail(c, http.StatusConflict, "PASSWORD_CHANGED", "密码状态已变化，请重新登录后重试", nil)
 	}
-	portalWeb().Revoke(token)
-	portalWebAudit(c, session.Username, "portal_web:password", "status=changed")
+	selfService().Revoke(token)
+	selfServiceAudit(c, session.Username, "portal_web:password", "status=changed")
 	return ok(c, map[string]interface{}{"message": "密码已修改，请重新登录", "reauth_required": true})
 }
 
-func registerPortalWebRoutes() {
-	webserver.ApiPOST("/portal/web/login", PortalWebLogin)
-	webserver.ApiGET("/portal/web/session", PortalWebSession)
-	webserver.ApiPOST("/portal/web/logout", PortalWebLogout)
-	webserver.ApiGET("/portal/web/account", PortalWebAccount)
-	webserver.ApiGET("/portal/web/usage", PortalWebUsage)
-	webserver.ApiGET("/portal/web/plans", PortalWebPlans)
-	webserver.ApiPOST("/portal/web/orders", PortalWebOrder)
-	webserver.ApiPOST("/portal/web/card", PortalWebCard)
-	webserver.ApiPOST("/portal/web/password", PortalWebPassword)
+func registerSelfServiceRoutes() {
+	webserver.ApiPOST("/self-service/login", SelfServiceLogin)
+	webserver.ApiGET("/self-service/session", SelfServiceSession)
+	webserver.ApiPOST("/self-service/logout", SelfServiceLogout)
+	webserver.ApiGET("/self-service/account", SelfServiceAccount)
+	webserver.ApiGET("/self-service/usage", SelfServiceUsage)
+	webserver.ApiGET("/self-service/plans", SelfServicePlans)
+	webserver.ApiPOST("/self-service/orders", SelfServiceOrder)
+	webserver.ApiPOST("/self-service/card", SelfServiceCard)
+	webserver.ApiPOST("/self-service/password", SelfServicePassword)
 }
