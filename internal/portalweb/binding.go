@@ -192,7 +192,11 @@ func ParseRedirect(values url.Values, remote string, opts ParseOptions) (*Redire
 
 	hint := firstValue(values, userIPKeys...)
 	var hintedIP string
-	if hint != "" {
+	// Parse a URL-supplied terminal IP only when the deployment explicitly
+	// enables that hint for this entry mode. Untrusted hints are ignored
+	// completely, including malformed values; RemoteAddr remains authoritative.
+	trustHint := (pushed && opts.TrustRedirectUserIP) || (!pushed && opts.TrustHint)
+	if hint != "" && trustHint {
 		h, err := RemoteIPv4(hint)
 		if err != nil {
 			return nil, errors.New("portal-web: invalid user IP in redirect URL")
