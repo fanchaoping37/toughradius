@@ -511,7 +511,7 @@ Portal Web 是由 Go Web 服务托管的独立浏览器应用。它面向用户�
 - **页面**：`web/portal/index.html` 由 Go Web 服务嵌入托管，提供登录页与登录后的自助服务首页，适配桌面和移动浏览器。
 - **API**：`/api/v1/portal/web/*`；登录、会话恢复、退出、账户、用量、套餐、订单、充值卡和改密契约以 `docs/portal-web-api.md` 为准。
 - **安全**：Web 签名密钥为空或仍为开发占位值时 fail-closed；所有自助数据按会话身份隔离；客户端不得通过传入 username / account_id 访问其他用户数据；密码不得明文持久化或写入日志。
-- **当前状态**：产品范围与 API 契约已重定；Handler、会话声明和页面仍需按 M19 重构，尚不能视为已交付。
+- **当前状态**：产品范围与 API 契约已重定；Handler 已移除 NAS / Portal UDP / RADIUS 数据面依赖，页面已改为登录与自助服务首页，会话令牌仅保留订户身份/nonce/过期时间，Web 会话 TTL 已迁入 `web.session_hours`。本轮未运行测试、构建或部署验证，尚不能视为验收完成。
 
 ### 10.2 Portal V2：独立的 NAS 协议服务（不属于第一阶段 Portal Web）
 
