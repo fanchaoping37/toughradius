@@ -4,7 +4,7 @@
 > 更新日期：2026-12-25
 > 仓库：`fanchaoping37/toughradius`（上游 `talkincode/toughradius`）
 > 开发分支：`develop`（唯一开发分支；`dev-freeradius-compare` 已完成工作已全量快进合并至 develop，不再使用）
-> 基准提交：`d7cbb44396d7d4993c005f555406af218a934c7b`（当前 develop，M19.5 / M19.6 已合入）；M19.6 Self-Service 登录认证 API 切换与稳定用户身份会话已合入 PR #7。未运行测试、构建、浏览器或设备联调。
+> 基准提交：`498a8752e13fec987caf0a9050055653bb75fb21`（当前 develop，M19.5 / M19.6 / M19.7 源码已合入）；M19.7 已明确并实现 Auth Portal 协议态与 Self-Service Web 会话的独立安全边界。未运行测试、构建、浏览器或设备联调，M19.5–M19.7 均待验证。
 > 参考范式：用户提供的 Java 版《Radius-Vue-Plus 架构与开发基线》与《协议规范与业务流程手册》。
 > 本文合并此前四批二开的设计说明，历史审查证据见 `docs/freeradius-comparison.md`、
 > `docs/campus-aaa-second-dev.md`、`docs/campus-aaa-fourth-dev.md`、
