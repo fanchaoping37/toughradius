@@ -4,50 +4,38 @@
 
 This chapter defines the responsibility boundary for commercial Portal / Hotspot deployments.
 
-## Commercial boundary (updated 2026-12-03)
+## Commercial boundary (two independent Portals, user-confirmed 2026-12-25)
 
-**The commercial edition hosts the subscriber Portal login pages: `/index` (generic direct-visit entry) and `/indexv1` / `/indexv2` / `/indexv3` … (one page path per NAS; `/portal` is kept for compatibility). The NAS only redirects the browser to that URL and enforces network access.**
+The commercial edition hosts two independent browser applications. Their pages, HTTP APIs, authentication paths, tokens, and Web sessions must remain separate.
 
-Every page path maps to a specific NAS through `portal_nas.login_path`. This solves the case where a user types a URL manually without knowing which NAS applies, or types a page that does not match the NAS; the page also offers an "access device" selector so the choice can be corrected before authentication.
+### Internet access authentication Portal (Auth Portal)
 
-The RADIUS chain is unchanged: the page packages the credentials into Portal V2 packets for the NAS, the NAS sends a RADIUS Access-Request to this project on UDP 1812, and the final result is decided by the NAS ACK_AUTH. The page never calls RADIUS directly and never grants network access by itself.
+- A dedicated browser page collects the subscriber username and password, displays authentication/network status, and offers network logout.
+- The browser submits credentials to the Auth Portal backend over HTTP/HTTPS.
+- The backend uses Portal V2 UDP (this project UDP 50100 ↔ NAS UDP 2000) to perform Challenge/Auth/Logout exchanges with the NAS.
+- The NAS independently sends a RADIUS Access-Request to ToughRADIUS. The RADIUS Authentication Pipeline verifies the credentials and returns Access-Accept / Access-Reject.
+- Auth Portal does not read credential storage, send RADIUS packets, or invoke the RADIUS Authentication Pipeline directly.
+- Network online status is based on trusted NAS/RADIUS Accounting facts. A Portal ACK is not equivalent to Accounting Start. Network logout is requested through Portal V2 Logout and confirmed by Accounting/session state.
 
-**Port design (mainstream commercial practice, no split)**: the project listens on a **single UDP 50100 socket** — it receives ACK / NTF / STATUS / MAC_QUERY (0x30, type 48) from the NAS and also uses the same socket as the local source port for outbound REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT / AFF_ACK_AUTH / ACK_MAC_QUERY (0x31). The destination is always NAS UDP 2000. On Huawei devices, `port 50100` defines "the destination port used when the device sends packets to the Portal Server", not a reply based on the request source port; Huawei iMaster NCE-Campus (fixed 50100), H3C iMC and Volcano Feilian do not split the port either. RADIUS Access-Request still goes from the NAS to this project on 1812.
+### Subscriber self-service Portal (Self-Service Portal)
+
+- A separate browser application provides user login, profile, account balance, plans, quotas, usage records, billing, asset flows, prepaid cards, orders/payments, password changes, and device/MAC management.
+- The browser submits credentials to the Self-Service Portal backend, which calls a dedicated server-to-server authentication API owned by the ToughRADIUS user system.
+- The user system internally verifies credentials through Credential / SecretVault and returns only the authentication result and minimum user identity. The Self-Service Portal must never access password columns, CredentialSecret, or SecretVault directly.
+- Self-Service Portal does not call the NAS, Portal UDP, or the RADIUS network-authentication path.
+- Both Portals use separate tokens, cookies, session managers, signing-key domains, and revocation state. Their login states cannot be exchanged. Self-Service Portal logout only revokes its own Web session and never disconnects network access.
+
+### End-to-end relationship
 
 ```text
-Browser ──HTTPS──> ToughRADIUS /index | /indexv1… (hosted login + self-service)
-                        │ single UDP 50100 shared for RX/TX ↔ NAS UDP 2000
-                        ▼
-                  NAS / AC / WLAN controller ──RADIUS 1812/1813──> ToughRADIUS
+Auth Portal browser ─HTTP/HTTPS→ Auth Portal backend
+    └─ Portal V2 UDP → NAS ─RADIUS Access/Accounting→ ToughRADIUS
+
+Self-Service Portal browser ─HTTP/HTTPS→ Self-Service Portal backend
+    └─ User-system authentication API → Credential / SecretVault
 ```
 
-## Two entry modes and terminal information
-
-| Entry | Trigger | Terminal information | Target NAS |
-|---|---|---|---|
-| **NAS push** | The user opens any external site, the NAS intercepts it and 302-redirects to the configured login URL | Taken from URL parameters: `nasip` / `wlanuserip` / `usermac` / `ssid` / `url` (plus Huawei `ac-ip`/`uaddress`/`umac`, H3C `user-ipaddress`/`user-mac`, CMCC `wlanacip` aliases); `nasip` must match the `portal_nas` allowlist | Exact match on `nasip` |
-| **Direct visit** | The user types `http://<server>/index` or `/indexvN` directly; the NAS does not intercept or append parameters | No URL parameters; the terminal IP is taken **only from the TCP source address** and IP parameters in the URL are ignored (anti-spoofing). Only NAT / reverse-proxy setups may override it via `trust_client_ip_hint` | From the page path `portal_nas.login_path` / `default_profile`, or from the in-page selector |
-
-Building REQ_CHALLENGE / REQ_AUTH for the NAS requires only **terminal IP + account + password**; the Challenge step is handled automatically by the server.
-
-## Responsibilities
-
-### NAS / WLAN controller / Hotspot gateway
-
-- HTTP/HTTPS 302, DNS redirection, DHCP Option 160/243 for unauthenticated users;
-- configure the Portal Web login URL (one `/indexvN` per device) and append client IP, NAS IP, MAC, SSID and original URL parameters on redirect;
-- Portal V2 protocol exchange and RADIUS Access-Request / Accounting;
-- pre-auth and post-auth network admission and release.
-
-### This project
-
-- host the `/index` and `/indexv1`~`/indexv99` (`/portal` compatibility) login page and self-service screens;
-- parse terminal information for both entry modes and pin the terminal IP, target NAS, entry mode and Profile into a signed `binding_token` (10 minutes);
-- build REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT via `internal/portal` and send them to the NAS;
-- report the final success/failure from the NAS ErrCode, and issue a signed self-service session on success;
-- expose only the token-bound account for self-service: session status, usage, plans, prepaid cards and password change;
-- optional **MAC-first authentication**: handle Portal V2 standard `MAC_QUERY 0x30` (type 48) on the same 50100 socket and reply with `ACK_MAC_QUERY 0x31`; an interactive login writes a `portal_mac_binding` afterwards, never stores the user's plaintext password, is disabled by default and requires a dedicated RADIUS-side MAC credential plus real-device capture verification;
-- own RADIUS users, profiles, billing, orders, audit and CoA/Disconnect data.
+See the [architecture baseline](../../../docs/ARCHITECTURE-BASELINE.md) and [Portal Web API contract](../../../docs/portal-web-api.md) for the normative design. The existing single Portal page and direct credential-verification implementation still need refactoring; they do not constitute a completed dual-Portal implementation.
 
 ## Still out of scope
 
