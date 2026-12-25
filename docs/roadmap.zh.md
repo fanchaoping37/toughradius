@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Portal Web 浏览器端独立登录与用户自助服务 | TR-F007 / TR-F018 / TR-F022 | P1 | 需求/API 契约已重定；Handler 与页面待重构；未测试 / 待验收 |
+| M19 | Portal Web 浏览器端独立登录与用户自助服务 | TR-F007 / TR-F018 / TR-F022 | P1 | 范围/API、Handler、页面、会话令牌和配置已重构；未测试 / 待验收 |
 
 ---
 
@@ -417,10 +417,10 @@
 
 - [x] M19.1 重新定义 Portal Web 产品范围：只面向浏览器，区分 Web 登录状态与网络接入状态；明确不依赖 NAS、Portal UDP 和 RADIUS 核心。
 - [x] M19.2 重写 HTTP API 契约：直接订户凭据登录、独立 Web 会话、会话恢复、Web 退出，以及账户/资料/用量/账单/套餐/订单/充值卡/改密 API。
-- [ ] M19.3 重构 `internal/adminapi/portal_web.go`：移除 Portal Service、NAS 解析、RadiusOnline、CoA/Disconnect 依赖；登录直接校验订户托管凭据；Web Logout 只撤销当前 Web 会话；自助 API 仅按会话身份访问数据。
-- [ ] M19.4 重构 `web/portal/index.html`：建立登录页与自助服务首页；加入个人资料、账户余额、用量/流水/账单/订单、套餐充值、充值卡兑换、密码修改和退出；保留 PC/移动端适配。
-- [ ] M19.5 清理 `internal/portalweb` 会话声明：移除 NAS/IP/MAC/Accounting 会话绑定语义；保留签名、过期、撤销与限流；明确多实例撤销一致性限制。
-- [ ] M19.6 清理配置与文档：Portal Web 不再依赖 `portal.enabled`、`portal.default_profile`、Portal NAS 映射或可信代理终端身份解析；同步架构基线、项目导读与配置示例。
+- [x] M19.3 重构 `internal/adminapi/portal_web.go`：移除 Portal Service、NAS 解析、RadiusOnline、CoA/Disconnect 依赖；登录直接校验订户托管凭据；Web Logout 只撤销当前 Web 会话；自助 API 仅按会话身份访问数据。
+- [x] M19.4 重构 `web/portal/index.html`：建立登录页与自助服务首页；加入个人资料、账户余额、用量/流水/账单/订单、套餐充值、充值卡兑换、密码修改和退出；保留 PC/移动端适配。
+- [x] M19.5 清理 `internal/portalweb` 会话声明：移除 NAS/IP/MAC/Accounting 会话绑定语义；保留签名、过期、撤销与限流；客户端 IP 仅用于限流和审计；明确多实例撤销一致性限制。
+- [x] M19.6 清理配置与文档：Portal Web 会话有效期迁入 `web.session_hours`；移除 NAS 页面映射与旧 indexvN 静态路由；可信代理解析仅用于客户端 IP 限流和审计；同步架构基线、项目导读与配置示例。
 - [ ] M19.7 补齐登录、会话恢复、退出、自助数据隔离、充值/订单、改密与安全边界验收用例；按用户当前指令不运行测试、构建、lint 或设备联调。
 
 验收口径：Portal Web 可独立通过 HTTP/HTTPS 使用；没有 NAS 配置、Portal UDP 服务或 RADIUS 在线记录时，用户仍能登录和使用已实现的自助功能；登录只验证 Web 用户身份；Web Logout 不影响 NAS 网络连接；所有用户数据访问严格绑定当前 Web 会话。未执行的测试、构建和部署验证必须如实标记。
