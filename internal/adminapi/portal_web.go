@@ -138,13 +138,13 @@ func resolvePortalWebNAS(c echo.Context, params *portalweb.RedirectParams) (stri
 	return "", errPortalWebNASAmbiguous
 }
 
-// portalWebCurrentOnline returns at most two candidate sessions. More than one
-// candidate is deliberately treated as ambiguous; choosing the newest row
-// could expose or disconnect another terminal behind NAT/shared addressing.
-func portalWebCurrentOnline(db *gorm.DB, userIP, nasAddr string) ([]domain.RadiusOnline, error) {
+// portalWebCurrentOnline returns at most two candidate sessions for the
+// server-resolved terminal IP across all NAS devices. More than one candidate
+// is deliberately ambiguous; selecting the newest row could expose or
+// disconnect another terminal behind NAT/shared addressing.
+func portalWebCurrentOnline(db *gorm.DB, userIP string) ([]domain.RadiusOnline, error) {
 	var rows []domain.RadiusOnline
-	err := db.Where("framed_ipaddr = ? AND nas_addr = ?", userIP, portalNASHost(nasAddr)).
-		Order("id DESC").Limit(2).Find(&rows).Error
+	err := db.Where("framed_ipaddr = ?", userIP).Order("id DESC").Limit(2).Find(&rows).Error
 	return rows, err
 }
 
@@ -210,18 +210,7 @@ func PortalWebBootstrap(c echo.Context) error {
 	}
 	// The terminal IP always comes from the server-observed request source.
 	// URL hints such as wlanuserip / uaddress are never authoritative.
-	nasAddr, err := resolvePortalWebNAS(c, params)
-	if err != nil {
-		if errors.Is(err, errPortalWebNASAmbiguous) {
-			return fail(c, http.StatusConflict, "NAS_AMBIGUOUS", err.Error(), nil)
-		}
-		if errors.Is(err, errPortalWebNASNotFound) {
-			return fail(c, http.StatusNotFound, "NAS_NOT_FOUND", err.Error(), nil)
-		}
-		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "解析接入设备失败", nil)
-	}
-
-	rows, err := portalWebCurrentOnline(GetDB(c), params.UserIP, nasAddr)
+	rows, err := portalWebCurrentOnline(GetDB(c), params.UserIP)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询当前终端在线状态失败", nil)
 	}
@@ -247,6 +236,16 @@ func PortalWebBootstrap(c echo.Context) error {
 		})
 	}
 
+	nasAddr, err := resolvePortalWebNAS(c, params)
+	if err != nil {
+		if errors.Is(err, errPortalWebNASAmbiguous) {
+			return fail(c, http.StatusConflict, "NAS_AMBIGUOUS", err.Error(), nil)
+		}
+		if errors.Is(err, errPortalWebNASNotFound) {
+			return fail(c, http.StatusNotFound, "NAS_NOT_FOUND", err.Error(), nil)
+		}
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "解析接入设备失败", nil)
+	}
 	if portal.GetActiveService() == nil {
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 登录服务暂不可用", nil)
 	}
@@ -294,7 +293,7 @@ func PortalWebLogin(c echo.Context) error {
 	if err != nil || clientIP != binding.UserIP {
 		return fail(c, http.StatusForbidden, "CLIENT_IDENTITY_CHANGED", "当前终端地址已变化，请刷新页面", nil)
 	}
-	rows, err := portalWebCurrentOnline(GetDB(c), binding.UserIP, binding.NASAddr)
+	rows, err := portalWebCurrentOnline(GetDB(c), binding.UserIP)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "复查当前终端在线状态失败", nil)
 	}
@@ -413,7 +412,7 @@ func PortalWebSession(c echo.Context) error {
 	if err != nil {
 		return portalSessionError(c, err)
 	}
-	rows, err := portalWebCurrentOnline(GetDB(c), session.UserIP, session.NASAddr)
+	rows, err := portalWebCurrentOnline(GetDB(c), session.UserIP)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询当前终端在线状态失败", nil)
 	}
@@ -424,7 +423,8 @@ func PortalWebSession(c echo.Context) error {
 		return ok(c, map[string]interface{}{"state": "offline"})
 	}
 	row := &rows[0]
-	if row.ID != session.OnlineID || row.AcctSessionId != session.AcctSessionID || row.Username != session.Username {
+	if row.ID != session.OnlineID || row.AcctSessionId != session.AcctSessionID ||
+		row.Username != session.Username || portalNASHost(row.NasAddr) != portalNASHost(session.NASAddr) {
 		return ok(c, map[string]interface{}{"state": "offline"})
 	}
 	return ok(c, map[string]interface{}{
@@ -454,7 +454,8 @@ func PortalWebLogout(c echo.Context) error {
 		return ok(c, map[string]interface{}{"state": "offline", "success": true, "message": "当前终端已离线"})
 	}
 	online := &rows[0]
-	if online.ID != session.OnlineID || online.AcctSessionId != session.AcctSessionID || online.Username != session.Username {
+	if online.ID != session.OnlineID || online.AcctSessionId != session.AcctSessionID ||
+		online.Username != session.Username || portalNASHost(online.NasAddr) != portalNASHost(session.NASAddr) {
 		return ok(c, map[string]interface{}{"state": "offline", "success": true, "message": "当前终端会话已变化"})
 	}
 
