@@ -463,6 +463,13 @@
       pollAccounting();
     }).catch(function (error) {
       disconnectPending = false;
+      if (error.code === 'CURRENT_TERMINAL_AMBIGUOUS' ||
+          error.code === 'PORTAL_SESSION_REQUIRED' ||
+          error.code === 'CLIENT_IDENTITY_CHANGED') {
+        terminalToken = '';
+        checkBootstrap();
+        return;
+      }
       setMessage('onlineMessage', error.message || '下线请求失败，请稍后重试。', 'error');
       $('logoutBtn').disabled = false;
     });
