@@ -210,7 +210,7 @@ func (s *Service) AuthenticateCredential(nasAddr, userIP, username, password str
 	}
 	unlock := s.Server.lockSessionFlow(nasHost(nas, s.Server.cfg.NASPort), ip)
 	defer unlock()
-	session, err := s.Server.Challenge(nas, username, ip)
+	session, err := s.Server.challenge(nas, username, ip)
 	if err != nil {
 		return nil, err
 	}
