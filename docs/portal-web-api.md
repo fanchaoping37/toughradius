@@ -34,8 +34,8 @@ Portal Web 是 NAS 重定向到 ToughRADIUS 托管的终端登录页。当前交
 
 ### 2.2 当前终端身份
 
-- 终端 IP 必须由服务端从 TCP `RemoteAddr` 解析；只有当请求来自明确配置的可信反向代理时，才使用 Web 服务信任代理链解析出的客户端地址。
-- 不得直接信任浏览器提交的 `user_ip`、`wlanuserip`、`uaddress`、`X-Forwarded-For` 或其他可伪造值。NAS 重定向参数不能覆盖服务端解析出的终端 IP。
+- 终端 IP 必须由服务端从 TCP `RemoteAddr` 解析。只有 Web 层显式配置可信代理 allowlist 与可信 IP extractor 后，才可使用代理链解析结果；当前 Web 服务尚未配置该 allowlist，因此当前实现只使用 `RemoteAddr`。
+- 不得直接信任浏览器提交的 `user_ip`、`wlanuserip`、`uaddress`、`X-Forwarded-For` 或其他可伪造值。当前 Bootstrap 强制忽略 URL 终端 IP 提示；NAS 重定向参数不能覆盖服务端解析出的终端 IP。
 - NAS 仅由服务端根据已登记且启用的 Portal NAS 白名单解析：NAS 推送入口可用已登记的 NAS 地址提示做 allowlist 匹配；主动访问入口按请求页面路径 `portal_nas.login_path` 映射，`/index` 可使用 `portal.default_profile` 或唯一启用设备回退。
 - 页面不得显示 NAS 信息，也不得允许用户选择 NAS。目标 NAS 无法唯一确定时返回明确的 `NAS_AMBIGUOUS` / `NAS_NOT_FOUND` 状态，要求管理员修正 NAS 页面路径或默认映射。
 - 浏览器 URL 中的 MAC 只是不可信提示，不能单独用于定位、授权或披露某个账号的在线会话。MAC 只有在匹配到 NAS Accounting 记录后才可展示。
