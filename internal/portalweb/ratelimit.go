@@ -10,9 +10,9 @@ type bucket struct {
 	reset time.Time
 }
 
-// RateLimiter is a small fixed-window limiter for unauthenticated bootstrap
-// and login endpoints. It uses process memory only; multi-instance
-// deployments should enforce the same limit at the reverse proxy.
+// RateLimiter is a small fixed-window limiter for public Portal Web endpoints.
+// It uses process memory only; multi-instance deployments should enforce the
+// same limit at the reverse proxy.
 type RateLimiter struct {
 	mu      sync.Mutex
 	buckets map[string]*bucket
