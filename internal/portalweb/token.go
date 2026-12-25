@@ -1,5 +1,6 @@
-// Package portalweb provides signed browser-session primitives for the
-// standalone subscriber self-service application.
+// Package portalweb provides signed browser-session primitives exclusively for
+// the standalone subscriber Self-Service application. Auth Portal protocol state
+// and its one-time challenge tickets live in internal/portal and use separate keys.
 package portalweb
 
 import (
@@ -15,8 +16,9 @@ import (
 	"time"
 )
 
-// Session is the signed identity context for one Portal Web browser session.
-// It deliberately contains no NAS, terminal, IP, MAC, or RADIUS accounting data.
+// Session is the signed identity context for one Self-Service browser session.
+// It is not an Auth Portal protocol session and deliberately contains no NAS,
+// terminal, IP, MAC, or RADIUS accounting data.
 type Session struct {
 	UserID   int64  `json:"id,omitempty"`
 	Username string `json:"u"`
@@ -24,8 +26,9 @@ type Session struct {
 	Expires  int64  `json:"e"`
 }
 
-// Manager signs and verifies Portal Web sessions. Its key is domain-separated
-// from management JWT, payment, webhook, and protocol credentials.
+// Manager signs, verifies, and revokes Self-Service browser sessions only. Its
+// key is domain-separated from Auth Portal challenge tickets, management JWT,
+// payment, webhook, and protocol credentials.
 type Manager struct {
 	sessionKey []byte
 	sessionTTL time.Duration
