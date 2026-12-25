@@ -574,7 +574,7 @@ Self-Service Portal 浏览器
 
 - `internal/portal` 已有 Portal V2 UDP 协议服务；后续 Auth Portal 应复用该服务及其请求关联、超时和协议校验能力，不重复实现协议栈。
 - M19.5 NAS 定位规则已由用户确认：Auth Portal 页面使用 `/portal/auth/{index}` 路径段；后端查询全局唯一 `portal_nas_index.index` 映射到一个已启用 `PortalNas`，多个不同 index 可指向同一 NAS。浏览器不选择 NAS、不提交 NAS IP；终端 IPv4 由可信客户端地址解析取得。Portal 内存会话键为 `NAS IP + terminal IP`，防止不同 NAS 下重复私网 IP 串会话。相关源码已在 M19.5 功能分支实现，未测试/未联调。
-- `internal/adminapi/portal.go` 保留管理端 Portal NAS / 协议桥接 API；`internal/adminapi/portal_nas_index.go` 提供受管理员保护的 path index 映射 CRUD；`internal/adminapi/auth_portal.go` 实现浏览器登录、状态和下线 API。
+- `internal/adminapi/portal.go` 保留管理端 Portal NAS / 协议桥接 API；`internal/adminapi/portal_nas_index.go` 提供受管理员保护的 path index 映射 CRUD；`web/src/resources/proxy.tsx` 已增加 Portal 入口映射管理页；`internal/adminapi/auth_portal.go` 实现浏览器登录、状态和下线 API。
 - `internal/adminapi/portal_web.go` 已改为 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；登录暂时仍直接调用 credential.Manager，M19.6 必须切换到用户系统独立认证 API，改密仍待 M19.8。
 - `web/portal/self-service/index.html` 是迁移后的自助服务页面，`web/portal/auth/index.html` 是独立上网认证页面；分别由 `/portal/self-service` 与 `/portal/auth/{index}` 托管；Auth Portal path index 用于服务端 NAS 映射。旧 `/portal` 只重定向至自助服务页面。
 - `internal/portal.Server` 的临时 Portal 会话按 NAS IP + 终端 IP 关联，并保存 Challenge/Auth 完成状态；Auth Portal API 由后端执行 CHAP Challenge → Auth → 单向 AFF_ACK_AUTH。Portal ACK 不代表 RADIUS 在线；状态优先查询匹配 NAS IP + Framed-IP 的 `radius_online`，离线须有 Accounting Stop 事实。Auth Portal 暂未建立 M19.7 独立 Token / Session / Cookie / 撤销域。
