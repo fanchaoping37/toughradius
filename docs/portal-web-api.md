@@ -160,8 +160,10 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 要求：
 
 - 浏览器只与 Auth Portal HTTP API 通信，不能自行拼装 Portal UDP 报文。
-- 浏览器登录请求只采集账号密码，不提供 NAS 选择控件；浏览器不得提交可直接用于 UDP 目标地址的任意 `nas_addr`。Auth Portal 后端必须通过经确认的可信映射定位 NAS。
-- **当前阻塞项（M19.5）**：`internal/portal.Service` 的 Challenge / Authenticate / Logout 均需要 `NASAddr`，而现有 `PortalNas` 仅登记 NAS 地址，没有默认 NAS、终端 IP 网段映射或可靠的请求来源关联。NAS 定位策略尚待用户确认；确认前不得实现猜测式 NAS 选择或将浏览器地址直接透传到 UDP。
+- 浏览器登录请求只采集账号密码，不提供 NAS 选择控件，也不提交 NAS IP。NAS 在自身配置 Portal 重定向 URL 时附带唯一 `index` 标识（例如 `indexv1`、`indexv2`、`indexv3`），终端浏览器访问 Auth Portal 时原样携带该标识。
+- Auth Portal 后端以 `index` 查询服务端维护的 index→Portal NAS 映射，再取得已登记的 `PortalNas`。一个 index 只能映射一个 NAS IP；同一个 index 不得重复绑定到不同 NAS；不同 index 可以映射到同一个 NAS IP（例如 `indexv1`、`indexv2` 均映射到 `192.168.1.1`）。
+- `index` 是 NAS 预配置的定位键，不是 NAS IP，也不是身份凭据。浏览器篡改 index 最多只能选择另一条已配置映射，不能提供任意 UDP 目标地址；后端必须校验映射存在、关联 NAS 已启用，并且只使用数据库登记的 NAS 地址/端口发送 Portal V2 UDP。未知 index、映射冲突、NAS 不存在或已禁用时必须拒绝处理，不得回退到默认 NAS 或猜测目标。
+- M19.5 的 NAS 定位决策已由用户确认：采用 NAS 重定向 URL 携带的唯一 index 与服务端映射；不使用用户 IP 推断 NAS，不提供 NAS 选择，也不信任浏览器提交的 `nas_addr`。
 
 - 后端必须按 Portal V2 协议处理请求关联、超时、重试、重复报文和结果状态；复用现有 `internal/portal` 能力，禁止另建不兼容的协议实现。
 - 账号密码只在当前认证事务中使用，禁止写入日志、审计明细或持久化快照。
