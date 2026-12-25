@@ -117,7 +117,7 @@ type Server struct {
 	conn      net.PacketConn
 	serial    atomic.Uint32
 	sessions  map[uint16]*Session
-	byUserIP  map[string]uint16
+	byNASUserIP map[string]uint16
 	pending   map[uint16]*pendingRequest
 	nasByHost map[string]*NAS
 	mu        sync.RWMutex
@@ -130,7 +130,7 @@ func NewServer(cfg ServerConfig) *Server {
 	s := &Server{
 		cfg:       cfg,
 		sessions:  make(map[uint16]*Session),
-		byUserIP:  make(map[string]uint16),
+		byNASUserIP: make(map[string]uint16),
 		pending:   make(map[uint16]*pendingRequest),
 		nasByHost: make(map[string]*NAS),
 		done:      make(chan struct{}),
@@ -334,9 +334,9 @@ func (s *Server) handleNtfLogout(packet *Packet, remote net.Addr, host string) {
 	// Only clear the Portal attempt created through this NAS. Portal logout
 	// never synthesizes or terminates a RADIUS Accounting session.
 	s.mu.Lock()
-	if serial, ok := s.byUserIP[userIP]; ok {
+	if serial, ok := s.byNASUserIP[portalSessionKey(host, userIP)]; ok {
 		if session := s.sessions[serial]; session != nil && session.NASHost == host {
-			delete(s.byUserIP, userIP)
+			delete(s.byNASUserIP, portalSessionKey(host, userIP))
 			delete(s.sessions, serial)
 		}
 	}
@@ -608,7 +608,7 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 	}
 	s.mu.Lock()
 	s.sessions[serial] = session
-	s.byUserIP[userIP.String()] = serial
+	s.byNASUserIP[portalSessionKey(session.NASHost, userIP.String())] = serial
 	s.mu.Unlock()
 	return session, nil
 }
@@ -621,7 +621,7 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 		return ErrFailed, "", errors.New("portal: user IP must be IPv4")
 	}
 	s.mu.RLock()
-	serial, ok := s.byUserIP[userIP.String()]
+	serial, ok := s.byNASUserIP[portalSessionKey(nasHost(nas, s.cfg.NASPort), userIP.String())]
 	session := s.sessions[serial]
 	s.mu.RUnlock()
 	if !ok || session == nil {
@@ -693,7 +693,7 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 		return errors.New("portal: user IP must be IPv4")
 	}
 	s.mu.RLock()
-	serial, ok := s.byUserIP[userIP.String()]
+	serial, ok := s.byNASUserIP[portalSessionKey(nasHost(nas, s.cfg.NASPort), userIP.String())]
 	s.mu.RUnlock()
 	if !ok {
 		return ErrNoSession
@@ -704,28 +704,45 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 		return err
 	}
 	s.mu.Lock()
-	delete(s.byUserIP, userIP.String())
+	delete(s.byNASUserIP, portalSessionKey(nasHost(nas, s.cfg.NASPort), userIP.String()))
 	delete(s.sessions, serial)
 	s.mu.Unlock()
 	return nil
 }
 
-// SessionByIP returns a copy of the active session for a user IP.
-func (s *Server) SessionByIP(userIP string) (*Session, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	serial, ok := s.byUserIP[userIP]
-	if !ok {
-		return nil, false
-	}
+// portalSessionKey isolates identical private terminal addresses behind different NAS devices.
+func portalSessionKey(nasHost, userIP string) string { return nasHost + "|" + userIP }
+
+// SessionByNASIP returns the session bound to the exact NAS and terminal IP pair.
+func (s *Server) SessionByNASIP(nasAddr, userIP string) (*Session, bool) {
+	host, _, err := nasHostPort(&NAS{Addr: nasAddr}, s.cfg.NASPort)
+	if err != nil { return nil, false }
+	ip := net.ParseIP(userIP)
+	if ip == nil || ip.To4() == nil { return nil, false }
+	s.mu.RLock(); defer s.mu.RUnlock()
+	serial, ok := s.byNASUserIP[portalSessionKey(host, ip.To4().String())]
+	if !ok { return nil, false }
 	session, ok := s.sessions[serial]
-	if !ok {
-		return nil, false
-	}
+	if !ok { return nil, false }
 	copy := *session
 	return &copy, true
 }
 
+// SessionByIP is retained for legacy callers and refuses ambiguous duplicate terminal IPs.
+func (s *Server) SessionByIP(userIP string) (*Session, bool) {
+	ip := net.ParseIP(userIP)
+	if ip == nil || ip.To4() == nil { return nil, false }
+	s.mu.RLock(); defer s.mu.RUnlock()
+	var found *Session
+	for _, session := range s.sessions {
+		if session.UserIP.Equal(ip.To4()) {
+			if found != nil { return nil, false }
+			copy := *session
+			found = &copy
+		}
+	}
+	return found, found != nil
+}
 func (s *Server) cleanupLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -736,7 +753,7 @@ func (s *Server) cleanupLoop() {
 			now := time.Now()
 			for serial, session := range s.sessions {
 				if now.Sub(session.UpdatedAt) > s.cfg.SessionTTL {
-					delete(s.byUserIP, session.UserIP.String())
+					delete(s.byNASUserIP, portalSessionKey(session.NASHost, session.UserIP.String()))
 					delete(s.sessions, serial)
 				}
 			}
