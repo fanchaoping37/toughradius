@@ -75,6 +75,7 @@ import {
   ProxyUpstreamList, ProxyUpstreamEdit, ProxyUpstreamCreate, ProxyUpstreamShow, ProxyUpstreamIcon,
   RealmRouteList, RealmRouteEdit, RealmRouteCreate, RealmRouteShow, RealmRouteIcon,
   PortalNasList, PortalNasEdit, PortalNasCreate, PortalNasShow, PortalNasIcon,
+  PortalNasIndexList, PortalNasIndexEdit, PortalNasIndexCreate, PortalNasIndexShow, PortalNasIndexIcon,
   PortalMacBindingList, PortalMacBindingShow, PortalMacBindingIcon,
   BillingAccountList, BillingAccountShow, BillingIconExport,
   BillingOrderList, BillingOrderShow,
@@ -194,6 +195,8 @@ const App = () => (
       create={RealmRouteCreate} show={RealmRouteShow} icon={RealmRouteIcon} />
     <Resource name="portal-nases" list={PortalNasList} edit={PortalNasEdit}
       create={PortalNasCreate} show={PortalNasShow} icon={PortalNasIcon} />
+    <Resource name="portal-nas-indexes" list={PortalNasIndexList} edit={PortalNasIndexEdit}
+      create={PortalNasIndexCreate} show={PortalNasIndexShow} icon={PortalNasIndexIcon} />
     <Resource name="portal-mac-bindings" list={PortalMacBindingList}
       show={PortalMacBindingShow} icon={PortalMacBindingIcon} />
     <Resource name="billing/accounts" list={BillingAccountList} show={BillingAccountShow} icon={BillingIconExport} />

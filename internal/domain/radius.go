@@ -140,10 +140,10 @@ type RadiusOnline struct {
 	TenantID            int64     `json:"tenant_id,string" gorm:"index;default:1"` // Owning tenant (1 = default)
 	Username            string    `gorm:"index" json:"username"`
 	NasId               string    `json:"nas_id"`
-	NasAddr             string    `json:"nas_addr"`
+	NasAddr             string    `gorm:"index:idx_radius_online_nas_framed_ip,priority:1" json:"nas_addr"`
 	NasPaddr            string    `json:"nas_paddr"`
 	SessionTimeout      int       `json:"session_timeout"`
-	FramedIpaddr        string    `json:"framed_ipaddr"`
+	FramedIpaddr        string    `gorm:"index:idx_radius_online_nas_framed_ip,priority:2" json:"framed_ipaddr"`
 	FramedNetmask       string    `json:"framed_netmask"`
 	FramedIpv6Prefix    string    `json:"framed_ipv6_prefix"`
 	FramedIpv6Address   string    `json:"framed_ipv6_address"`
@@ -222,10 +222,10 @@ type RadiusAccounting struct {
 	Username            string    `gorm:"index" json:"username"`
 	AcctSessionId       string    `gorm:"index" json:"acct_session_id"`
 	NasId               string    `json:"nas_id"`
-	NasAddr             string    `json:"nas_addr"`
+	NasAddr             string    `gorm:"index:idx_radius_acct_nas_framed_status,priority:1" json:"nas_addr"`
 	NasPaddr            string    `json:"nas_paddr"`
 	SessionTimeout      int       `json:"session_timeout"`
-	FramedIpaddr        string    `json:"framed_ipaddr"`
+	FramedIpaddr        string    `gorm:"index:idx_radius_acct_nas_framed_status,priority:2" json:"framed_ipaddr"`
 	FramedNetmask       string    `json:"framed_netmask"`
 	FramedIpv6Prefix    string    `json:"framed_ipv6_prefix"`
 	FramedIpv6Address   string    `json:"framed_ipv6_address"`
@@ -243,13 +243,13 @@ type RadiusAccounting struct {
 	AcctOutputPackets   int       `json:"acct_output_packets"`
 	LastUpdate          time.Time `json:"last_update"`
 	AcctStartTime       time.Time `gorm:"index" json:"acct_start_time"`
-	AcctStopTime        time.Time `gorm:"index" json:"acct_stop_time"`
+	AcctStopTime        time.Time `gorm:"index:idx_radius_acct_nas_framed_status,priority:4" json:"acct_stop_time"`
 	// EventTimestamp/AcctDelayTime are kept on the historical ledger so
 	// billing can attribute usage to the NAS event time, not DB insert time.
 	EventTimestamp time.Time `gorm:"index" json:"event_timestamp"`
 	AcctDelayTime  int       `json:"acct_delay_time"`
 	// AcctStatusType is RFC 2866 §5.1: 1=Start, 2=Stop, 3=Interim-Update.
-	AcctStatusType int `json:"acct_status_type"`
+	AcctStatusType int `gorm:"index:idx_radius_acct_nas_framed_status,priority:3" json:"acct_status_type"`
 	// DedupKey is derived per RFC 5080 §2.2.2 from source endpoint,
 	// Identifier and Acct-Session-Id/Event-Timestamp.
 	DedupKey string `gorm:"index" json:"dedup_key"`

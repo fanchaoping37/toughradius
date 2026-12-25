@@ -99,6 +99,7 @@ type Session struct {
 	Challenge []byte
 	UpdatedAt time.Time
 	NASHost   string
+	AuthState string
 }
 
 type pendingRequest struct {
@@ -117,7 +118,8 @@ type Server struct {
 	conn      net.PacketConn
 	serial    atomic.Uint32
 	sessions  map[uint16]*Session
-	byUserIP  map[string]uint16
+	byNASUserIP map[string]uint16
+	flowLocks  [256]sync.Mutex
 	pending   map[uint16]*pendingRequest
 	nasByHost map[string]*NAS
 	mu        sync.RWMutex
@@ -130,7 +132,7 @@ func NewServer(cfg ServerConfig) *Server {
 	s := &Server{
 		cfg:       cfg,
 		sessions:  make(map[uint16]*Session),
-		byUserIP:  make(map[string]uint16),
+		byNASUserIP: make(map[string]uint16),
 		pending:   make(map[uint16]*pendingRequest),
 		nasByHost: make(map[string]*NAS),
 		done:      make(chan struct{}),
@@ -334,9 +336,10 @@ func (s *Server) handleNtfLogout(packet *Packet, remote net.Addr, host string) {
 	// Only clear the Portal attempt created through this NAS. Portal logout
 	// never synthesizes or terminates a RADIUS Accounting session.
 	s.mu.Lock()
-	if serial, ok := s.byUserIP[userIP]; ok {
+	key := portalSessionKey(host, net.ParseIP(userIP))
+	if serial, ok := s.byNASUserIP[key]; ok {
 		if session := s.sessions[serial]; session != nil && session.NASHost == host {
-			delete(s.byUserIP, userIP)
+			delete(s.byNASUserIP, key)
 			delete(s.sessions, serial)
 		}
 	}
@@ -584,6 +587,15 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 	if userIP == nil || userIP.To4() == nil {
 		return nil, errors.New("portal: user IP must be IPv4")
 	}
+	unlock := s.lockSessionFlow(nasHost(nas, s.cfg.NASPort), userIP)
+	defer unlock()
+	return s.challenge(nas, username, userIP)
+}
+
+func (s *Server) challenge(nas *NAS, username string, userIP net.IP) (*Session, error) {
+	if userIP == nil || userIP.To4() == nil {
+		return nil, errors.New("portal: user IP must be IPv4")
+	}
 	serial := s.nextSerial()
 	p := NewPacket(TypeReqChallenge, AuthChap, serial, 0, userIP, 0)
 	resp, err := s.sendAndWait(nas, p)
@@ -605,10 +617,15 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 		Challenge: append([]byte(nil), challenge...),
 		UpdatedAt: time.Now(),
 		NASHost:   nasHost(nas, s.cfg.NASPort),
+		AuthState: "challenge_ready",
 	}
+	key := portalSessionKey(session.NASHost, userIP)
 	s.mu.Lock()
+	if previous, exists := s.byNASUserIP[key]; exists {
+		delete(s.sessions, previous)
+	}
 	s.sessions[serial] = session
-	s.byUserIP[userIP.String()] = serial
+	s.byNASUserIP[key] = serial
 	s.mu.Unlock()
 	return session, nil
 }
@@ -620,11 +637,22 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 	if userIP == nil || userIP.To4() == nil {
 		return ErrFailed, "", errors.New("portal: user IP must be IPv4")
 	}
+	unlock := s.lockSessionFlow(nasHost(nas, s.cfg.NASPort), userIP)
+	defer unlock()
+	return s.authenticate(nas, userIP, username, password, pap)
+}
+
+func (s *Server) authenticate(nas *NAS, userIP net.IP, username, password string, pap bool) (byte, string, error) {
+	if userIP == nil || userIP.To4() == nil {
+		return ErrFailed, "", errors.New("portal: user IP must be IPv4")
+	}
+	host := nasHost(nas, s.cfg.NASPort)
+	key := portalSessionKey(host, userIP)
 	s.mu.RLock()
-	serial, ok := s.byUserIP[userIP.String()]
+	serial, ok := s.byNASUserIP[key]
 	session := s.sessions[serial]
 	s.mu.RUnlock()
-	if !ok || session == nil {
+	if !ok || session == nil || session.NASHost != host || session.Username != username {
 		return ErrFailed, "", ErrNoSession
 	}
 
@@ -692,39 +720,120 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 	if userIP == nil || userIP.To4() == nil {
 		return errors.New("portal: user IP must be IPv4")
 	}
+	host := nasHost(nas, s.cfg.NASPort)
+	unlock := s.lockSessionFlow(host, userIP)
+	defer unlock()
+	key := portalSessionKey(host, userIP)
 	s.mu.RLock()
-	serial, ok := s.byUserIP[userIP.String()]
+	serial, ok := s.byNASUserIP[key]
+	session := s.sessions[serial]
 	s.mu.RUnlock()
-	if !ok {
+	if ok && (session == nil || session.NASHost != host) {
 		return ErrNoSession
 	}
+	// REQ_LOGOUT carries the terminal IP and does not require a prior
+	// Challenge ReqID. Allow a mapped NAS logout after process restart even
+	// when the in-memory Portal transaction has expired.
 	logoutSerial := s.nextSerial()
 	p := NewPacket(TypeReqLogout, 0, logoutSerial, 0, userIP, 0)
 	if _, err := s.sendAndWait(nas, p); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	delete(s.byUserIP, userIP.String())
-	delete(s.sessions, serial)
+	if ok {
+		delete(s.byNASUserIP, key)
+		delete(s.sessions, serial)
+	}
 	s.mu.Unlock()
 	return nil
 }
 
-// SessionByIP returns a copy of the active session for a user IP.
-func (s *Server) SessionByIP(userIP string) (*Session, bool) {
+// SessionByNASIP returns a copy of the active session scoped to a NAS IP and terminal IP.
+func (s *Server) SessionByNASIP(nasAddr, userIP string) (*Session, bool) {
+	host := nasAddr
+	if h, _, err := net.SplitHostPort(nasAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(userIP)
+	if ip == nil || ip.To4() == nil || host == "" {
+		return nil, false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	serial, ok := s.byUserIP[userIP]
+	serial, ok := s.byNASUserIP[portalSessionKey(host, ip)]
 	if !ok {
 		return nil, false
 	}
 	session, ok := s.sessions[serial]
-	if !ok {
+	if !ok || session.NASHost != host {
 		return nil, false
 	}
 	copy := *session
 	return &copy, true
 }
+
+// SessionByIP is retained for legacy callers. It returns a result only when the
+// terminal IP maps to exactly one Portal session; ambiguous multi-NAS matches fail closed.
+func (s *Server) SessionByIP(userIP string) (*Session, bool) {
+	ip := net.ParseIP(userIP)
+	if ip == nil || ip.To4() == nil {
+		return nil, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var found *Session
+	for _, session := range s.sessions {
+		if session.UserIP.Equal(ip) {
+			if found != nil {
+				return nil, false
+			}
+			found = session
+		}
+	}
+	if found == nil {
+		return nil, false
+	}
+	copy := *found
+	return &copy, true
+}
+
+func portalSessionKey(nasHost string, userIP net.IP) string {
+	return nasHost + "|" + userIP.To4().String()
+}
+
+// lockSessionFlow serializes a complete Portal login/logout flow for one NAS and terminal pair.
+func (s *Server) lockSessionFlow(nasHost string, userIP net.IP) func() {
+	key := portalSessionKey(nasHost, userIP)
+	var hash uint32 = 2166136261
+	for i := 0; i < len(key); i++ {
+		hash ^= uint32(key[i])
+		hash *= 16777619
+	}
+	lock := &s.flowLocks[hash%uint32(len(s.flowLocks))]
+	lock.Lock()
+	return lock.Unlock
+}
+
+// SetSessionAuthState updates the in-memory Portal transaction state for one NAS and terminal IP.
+func (s *Server) SetSessionAuthState(nasAddr string, userIP net.IP, state string) {
+	host := nasAddr
+	if h, _, err := net.SplitHostPort(nasAddr); err == nil {
+		host = h
+	}
+	if userIP == nil || userIP.To4() == nil || state == "" {
+		return
+	}
+	key := portalSessionKey(host, userIP)
+	s.mu.Lock()
+	if serial, ok := s.byNASUserIP[key]; ok {
+		if session := s.sessions[serial]; session != nil && session.NASHost == host {
+			session.AuthState = state
+			session.UpdatedAt = time.Now()
+		}
+	}
+	s.mu.Unlock()
+}
+
 
 func (s *Server) cleanupLoop() {
 	ticker := time.NewTicker(time.Minute)
@@ -736,7 +845,7 @@ func (s *Server) cleanupLoop() {
 			now := time.Now()
 			for serial, session := range s.sessions {
 				if now.Sub(session.UpdatedAt) > s.cfg.SessionTTL {
-					delete(s.byUserIP, session.UserIP.String())
+					delete(s.byNASUserIP, portalSessionKey(session.NASHost, session.UserIP))
 					delete(s.sessions, serial)
 				}
 			}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 )
 
 // Service is the Portal use-case layer: it validates inputs, delegates the
@@ -44,7 +45,7 @@ type ChallengeResult struct {
 }
 
 // AuthRequest completes authentication. AuthMode is "chap" (default) or
-// "pap"; NASAddr may be omitted when the session already exists.
+// "pap". NASAddr is required to scope the challenge to the correct NAS.
 type AuthRequest struct {
 	NASAddr  string `json:"nas_addr"`
 	Username string `json:"username"`
@@ -148,6 +149,12 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	nas, err := s.Server.ResolveNAS(req.NASAddr)
+	if err != nil {
+		return nil, err
+	}
+	unlock := s.Server.lockSessionFlow(nasHost(nas, s.Server.cfg.NASPort), ip)
+	defer unlock()
 	if s.Tickets != nil || s.RequireTicket {
 		if s.Tickets == nil {
 			return nil, errors.New("portal: ticket manager is not configured")
@@ -156,8 +163,9 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		if session, ok := s.Server.SessionByIP(req.UserIP); ok && serial != session.SerialNo {
-			return nil, errors.New("portal: auth_ticket does not match the active challenge")
+		session, ok := s.Server.SessionByNASIP(nas.Addr, req.UserIP)
+		if !ok || serial != session.SerialNo {
+			return nil, errors.New("portal: auth_ticket does not match the active NAS-scoped challenge")
 		}
 	}
 	pap := false
@@ -168,11 +176,7 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	default:
 		return nil, fmt.Errorf("portal: unsupported auth_mode %q", req.AuthMode)
 	}
-	nas, err := s.Server.ResolveNAS(req.NASAddr)
-	if err != nil {
-		return nil, err
-	}
-	code, info, err := s.Server.Authenticate(nas, ip, req.Username, req.Password, pap)
+	code, info, err := s.Server.authenticate(nas, ip, req.Username, req.Password, pap)
 	if err != nil {
 		return nil, err
 	}
@@ -187,10 +191,50 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	if success {
 		result.Code = "ACCEPT"
 	}
-	if session, ok := s.Server.SessionByIP(req.UserIP); ok {
+	if session, ok := s.Server.SessionByNASIP(nas.Addr, req.UserIP); ok {
 		result.Serial = session.SerialNo
 	}
 	return result, nil
+}
+
+// AuthenticateCredential performs the complete server-side CHAP flow for an Auth Portal login.
+func (s *Service) AuthenticateCredential(nasAddr, userIP, username, password string) (*AuthResult, error) {
+	if strings.TrimSpace(username) == "" || password == "" {
+		return nil, errors.New("portal: username and password are required")
+	}
+	ip, err := parseUserIP(userIP)
+	if err != nil {
+		return nil, err
+	}
+	nas, err := s.Server.ResolveNAS(nasAddr)
+	if err != nil {
+		return nil, err
+	}
+	unlock := s.Server.lockSessionFlow(nasHost(nas, s.Server.cfg.NASPort), ip)
+	defer unlock()
+	session, err := s.Server.challenge(nas, username, ip)
+	if err != nil {
+		return nil, err
+	}
+	code, info, err := s.Server.authenticate(nas, ip, username, password, false)
+	if err != nil {
+		if errors.Is(err, ErrRequestTimeout) {
+			s.Server.SetSessionAuthState(nas.Addr, ip, "unknown")
+		}
+		return nil, err
+	}
+	success := code == ErrSuccess || code == ErrLinkEstablished
+	state := "rejected"
+	resultCode := "REJECT"
+	if success {
+		state = "portal_accepted"
+		resultCode = "ACCEPT"
+	}
+	s.Server.SetSessionAuthState(nas.Addr, ip, state)
+	return &AuthResult{
+		Code: resultCode, ErrCode: code, Message: errCodeMessage(code),
+		NASInfo: info, Serial: session.SerialNo, Authenticated: success,
+	}, nil
 }
 
 // Logout ends a Portal session via REQ_LOGOUT.

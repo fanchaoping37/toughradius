@@ -161,6 +161,13 @@ func DeletePortalNAS(c echo.Context) error {
 	if err := GetDB(c).First(&item, id).Error; err != nil {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Portal NAS not found", nil)
 	}
+	var indexCount int64
+	if err := GetDB(c).Model(&domain.PortalNasIndex{}).Where("portal_nas_id = ?", item.ID).Count(&indexCount).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "Failed to check Portal NAS path mappings", nil)
+	}
+	if indexCount > 0 {
+		return fail(c, http.StatusConflict, "PORTAL_NAS_HAS_INDEXES", "请先删除或迁移该 NAS 的 Auth Portal 路径索引", nil)
+	}
 	if err := GetDB(c).Delete(&item).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DELETE_FAILED", "Failed to delete Portal NAS", err.Error())
 	}
