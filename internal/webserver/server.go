@@ -312,7 +312,7 @@ func (s *AdminServer) setupReactAdminStatic() {
 	zap.S().Info("React Admin static files loaded successfully")
 }
 
-// setupPortalWebStatic registers two independent browser applications under separate URL spaces.
+// setupPortalStatic registers two independent browser applications under separate URL spaces.
 func (s *AdminServer) setupPortalStatic() {
 	s.setupPortalStaticApplication(
 		"/portal/self-service",
