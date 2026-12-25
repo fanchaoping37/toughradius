@@ -157,8 +157,8 @@ func portalWebOnlineSessionView(row *domain.RadiusOnline) map[string]interface{}
 		"terminal_ip": row.FramedIpaddr,
 		"acct_start_time": row.AcctStartTime,
 		"acct_session_time": row.AcctSessionTime,
-		"acct_input_total": row.AcctInputTotal,
-		"acct_output_total": row.AcctOutputTotal,
+		"acct_input_total": strconv.FormatInt(row.AcctInputTotal, 10),
+		"acct_output_total": strconv.FormatInt(row.AcctOutputTotal, 10),
 	}
 	if mac := portal.NormalizeMACAddress(row.MacAddr); mac != "" {
 		view["mac"] = mac
@@ -169,11 +169,11 @@ func portalWebOnlineSessionView(row *domain.RadiusOnline) map[string]interface{}
 // PortalWebBootstrap checks the current terminal's RADIUS Accounting state before
 // deciding whether the browser may see the login form.
 func PortalWebBootstrap(c echo.Context) error {
-	if portalWeb() == nil {
-		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
-	}
 	if !portalWebAllow(c, "bootstrap") {
 		return portalWebRateLimited(c)
+	}
+	if portalWeb() == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
 	}
 	params, err := portalweb.ParseRedirect(c.QueryParams(), c.Request().RemoteAddr, portalweb.ParseOptions{})
 	if err != nil {
@@ -238,11 +238,11 @@ func PortalWebBootstrap(c echo.Context) error {
 // Portal ACK is not treated as an online session; the browser must wait for
 // the corresponding RADIUS Accounting row to appear.
 func PortalWebLogin(c echo.Context) error {
-	if portalWeb() == nil {
-		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
-	}
 	if !portalWebAllow(c, "login") {
 		return portalWebRateLimited(c)
+	}
+	if portalWeb() == nil {
+		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errPortalWebManagerUnavailable.Error(), nil)
 	}
 	svc := portal.GetActiveService()
 	if svc == nil {
