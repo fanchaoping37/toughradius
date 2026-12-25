@@ -574,10 +574,10 @@ Self-Service Portal 浏览器
 
 - `internal/portal` 已有 Portal V2 UDP 协议服务；后续 Auth Portal 应复用该服务及其请求关联、超时和协议校验能力，不重复实现协议栈。
 - M19.5 NAS 定位规则已由用户确认：Auth Portal 页面使用 `/portal/auth/{index}` 路径段；后端查询全局唯一 `portal_nas_index.index` 映射到一个已启用 `PortalNas`，多个不同 index 可指向同一 NAS。浏览器不选择 NAS、不提交 NAS IP；终端 IPv4 由可信客户端地址解析取得。Portal 内存会话键为 `NAS IP + terminal IP`，防止不同 NAS 下重复私网 IP 串会话。相关源码已在 M19.5 功能分支实现，未测试/未联调。
-- `internal/adminapi/portal.go` 已有 Portal NAS 管理与 Portal V2 HTTP 桥接入口；需要区分管理端协议桥接 API 与面向终端浏览器的 Auth Portal API。
+- `internal/adminapi/portal.go` 保留管理端 Portal NAS / 协议桥接 API；`internal/adminapi/portal_nas_index.go` 提供受管理员保护的 path index 映射 CRUD；`internal/adminapi/auth_portal.go` 实现浏览器登录、状态和下线 API。
 - `internal/adminapi/portal_web.go` 已改为 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；登录暂时仍直接调用 credential.Manager，M19.6 必须切换到用户系统独立认证 API，改密仍待 M19.8。
 - `web/portal/self-service/index.html` 是迁移后的自助服务页面，`web/portal/auth/index.html` 是独立上网认证页面；分别由 `/portal/self-service` 与 `/portal/auth` 托管。旧 `/portal` 只重定向至自助服务页面。
-- `internal/portalweb` 当前会话管理器只供 Self-Service 使用；Auth Portal API 命名空间已注册但暂时返回 `503 AUTH_PORTAL_NOT_READY`，M19.5 实现 Portal V2 编排，M19.7 再完成两套 Token / Session / Cookie / 撤销域的最终隔离。
+- `internal/portal.Server` 的临时 Portal 会话按 NAS IP + 终端 IP 关联，并保存 Challenge/Auth 完成状态；Auth Portal API 由后端执行 CHAP Challenge → Auth → 单向 AFF_ACK_AUTH。Portal ACK 不代表 RADIUS 在线；状态优先查询匹配 NAS IP + Framed-IP 的 `radius_online`，离线须有 Accounting Stop 事实。Auth Portal 暂未建立 M19.7 独立 Token / Session / Cookie / 撤销域。
 - 新增 `internal/subscriberauth` 用户系统认证服务与 `POST /api/v1/internal/subscriber-auth/verify` 服务端 API；通过独立 `web.portal_service_secret` / `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET`（至少 32 字节）做 HMAC-SHA256 时间戳签名验证，返回最小用户身份，不返回凭据。该 API 已有源码实现，但未运行测试或安全验收；Self-Service Portal 尚未切换调用该 API。
 - 以上是当前代码审查与首个 API 实现状态，不代表双 Portal 重构已经完成；旧 M19 的“单一 Portal Web 直接验证订户凭据且不调用 Portal UDP”方案已被本节用户最新决策取代，不得继续作为实现目标。
 
@@ -597,8 +597,8 @@ Self-Service Portal 浏览器
 - NAS 通过 DHCPv4 / DHCPv6 给用户分配地址，并下发 Option 160 / 243（Portal Web URL）、
   Option 82（电路/远端 ID）、Option 103（DHCPv6 Portal URL）；
 - NAS 做未认证用户的 DNS 重定向与 Captive 302，把浏览器带到登录页；
-- Auth Portal 与 Self-Service Portal 分别通过 `/portal/auth` 和 `/portal/self-service` 提供浏览器页面；旧 `/portal` 仅重定向至 Self-Service Portal，不要求 NAS 配置页面路径，也不依赖 NAS 重定向参数；
-- RADIUS（UDP 1812/1813）与 Portal V2（本项目 UDP 50100 ↔ NAS UDP 2000）是两条独立协议链路：Auth Portal 后端通过 Portal V2 与 NAS 交互，NAS 再独立向 ToughRADIUS 发起 RADIUS 认证；Self-Service Portal 只通过 HTTP/HTTPS 与用户浏览器交互，并调用用户系统认证 API，不接触 NAS / Portal UDP。两个浏览器页面分别托管在 `/portal/auth` 与 `/portal/self-service`，不解析 NAS 重定向参数。
+- NAS 将浏览器重定向到配置的 Auth Portal URL，例如 `/portal/auth/indexv1`；`indexv1` 是路径段，后端通过 `portal_nas_index` 映射到 NAS。不同 index 可映射同一 NAS，一个 index 只能映射一个 NAS；旧 `/portal` 仅重定向至 Self-Service Portal；
+- RADIUS（UDP 1812/1813）与 Portal V2（本项目 UDP 50100 ↔ NAS UDP 2000）是两条独立协议链路：Auth Portal 后端通过 Portal V2 与 NAS 交互，NAS 再独立向 ToughRADIUS 发起 RADIUS 认证；Self-Service Portal 只通过 HTTP/HTTPS 与用户浏览器交互，并调用用户系统认证 API，不接触 NAS / Portal UDP。两个浏览器页面分别托管在 `/portal/auth/{index}` 与 `/portal/self-service`；Auth Portal 只解析 path index，不从浏览器接受 NAS IP。
 
 | 模块（仓库内） | 依据 | 归属 | 状态 |
 |---|---|---|---|
