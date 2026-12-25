@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -41,6 +42,9 @@ func CreatePortalNasIndex(c echo.Context) error {
 	if err := GetDB(c).Where("id = ? AND status = ?", payload.NASID, "enabled").First(&nas).Error; err != nil {
 		return fail(c, http.StatusBadRequest, "NAS_NOT_AVAILABLE", "目标 Portal NAS 不存在或未启用", nil)
 	}
+	if ip := net.ParseIP(nas.Addr); ip == nil || ip.To4() == nil {
+		return fail(c, http.StatusBadRequest, "NAS_IP_INVALID", "Auth Portal 映射要求 Portal NAS 配置有效的 IPv4 地址", nil)
+	}
 	status := payload.Status
 	if status == "" { status = "enabled" }
 	item := domain.PortalNasIndex{Index: payload.Index, NASID: payload.NASID, Status: status, Remark: payload.Remark}
@@ -62,6 +66,9 @@ func UpdatePortalNasIndex(c echo.Context) error {
 	var nas domain.PortalNas
 	if err := GetDB(c).Where("id = ? AND status = ?", payload.NASID, "enabled").First(&nas).Error; err != nil {
 		return fail(c, http.StatusBadRequest, "NAS_NOT_AVAILABLE", "目标 Portal NAS 不存在或未启用", nil)
+	}
+	if ip := net.ParseIP(nas.Addr); ip == nil || ip.To4() == nil {
+		return fail(c, http.StatusBadRequest, "NAS_IP_INVALID", "Auth Portal 映射要求 Portal NAS 配置有效的 IPv4 地址", nil)
 	}
 	item.Index, item.NASID, item.Remark, item.UpdatedAt = payload.Index, payload.NASID, payload.Remark, time.Now().UTC()
 	if payload.Status != "" { item.Status = payload.Status }
