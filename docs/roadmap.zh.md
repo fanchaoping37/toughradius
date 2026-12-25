@@ -367,7 +367,7 @@
 - [x] M17.2 密码修改增加确认密码、长度/重复密码检查、当前密码条件更新、失败原因反馈与不含口令的审计日志。
 - [x] M17.2a **本地订户凭据安全迁移**：已由 M18 统一为 SM4-GCM 可逆托管，PAP / CHAP / MS-CHAP 均在认证管线内解析原口令。
 - [x] M17.3 自助服务展示账户资料、充值流水（`recharge` / `card_redeem`）、资产流水、账单与最近订单；订单按当前令牌账号查询。
-- [x] M17.4（历史实现，已由 M19 新边界取代）旧 Portal 页面用户主动下线状态反馈；当前 Portal Web 退出仅清除 Web 登录会话，不执行网络下线。
+- [x] M17.4（历史单页实现，已由 M19 双 Portal 边界取代）旧 Portal 页面曾混合展示在线状态与下线反馈；当前架构中 Auth Portal 通过 Portal V2 Logout 请求 NAS 下线，Self-Service Portal 退出只撤销自己的 Web 会话。
 - [x] M17.5 管理后台「Portal MAC绑定」详情页与「RADIUS 用户详情」均增加真正解绑动作；分别按 Portal 登记 ID / 用户 ID 定位，事务内校验并清空 `radius_user.mac_addr`、设置 `bind_mac=0`、禁用关联登记并写管理员审计。删除 Portal 登记记录与真正解绑明确区分。
 - **登录页历史实现**：此前 Portal Web 曾与 NAS 重定向、Portal Challenge/Auth、Accounting 在线状态和设备管理耦合；M19 已重新定义为独立浏览器登录与用户自助服务，上述协议与网络会话行为不属于第一阶段。
 - **交付状态**：代码直接提交 `develop`；按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调。数据库事务 / 方言 SQL、管理权限、Accounting 轮询和前端展示待验证。支付订单目前展示创建与状态，不代表在线支付闭环完成。
