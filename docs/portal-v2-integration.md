@@ -11,7 +11,7 @@
 - **本系统 Portal V2 服务**：监听 UDP 50100，按协议与已登记 NAS 交互，处理 Challenge/Auth/Logout、通知与 Type 48/49 MAC 绑定查询。
 - **RADIUS 服务**：独立监听 RADIUS 认证/计费端口，处理 NAS 发来的 Access / Accounting。Portal V2 服务不代发 RADIUS。
 - **上网认证 Portal（Auth Portal）**：通过 HTTP/HTTPS 承接浏览器账号密码采集、状态展示与下线操作；其后端调用本协议服务与 NAS 交互。NAS 再独立向 ToughRADIUS RADIUS Server 发起 Access-Request；Auth Portal 不直接发送 RADIUS 报文。
-- **用户自助服务 Portal（Self-Service Portal）**：独立浏览器应用，通过 ToughRADIUS 用户系统独立认证 API 验证账号密码，不调用本协议服务，不直接访问凭据存储。两套 Portal 的 API、令牌和会话相互隔离；详细契约见 [Portal Web API 契约](./portal-web-api.md)。
+- **用户自助服务 Portal（Self-Service Portal）**：独立浏览器应用，通过 ToughRADIUS 用户系统独立认证 API 验证账号密码，不直接访问凭据存储；用户主动下线自己名下的在线终端时，由后端依据该 Accounting 会话关联的 NAS 调用本协议服务发送 `REQ_LOGOUT`。浏览器不直接访问 UDP，也不允许提交任意 NAS / IP。两套 Portal 的 API、令牌和会话相互隔离；详细契约见 [Portal Web API 契约](./portal-web-api.md)。
 
 协议族辨析：UDP 2000 / 50100 在华为/CMCC Portal V2、NAS Portal Client、Portal MAC-Trigger 三族协议中含义不同；RADIUS Attribute 52（`Acct-Input-Gigawords`）与 MAC-Trigger Type 52（`NTF_MACUSER_LOGOUT`）完全不同。新增设备前先查 [`PROTOCOL-SPEC.md`](./PROTOCOL-SPEC.md) 第 2 节端口辨析与第 5.4 节 Profile 证据门槛。
 
