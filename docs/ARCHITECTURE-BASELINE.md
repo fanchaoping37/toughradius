@@ -505,30 +505,14 @@ Start 计数为零故跳过；无计费账户 / 有效订阅返回 `ErrNoBillabl
 
 ## 10. Portal 协议侧与托管用户 Portal Web
 
-### 10.1 角色边界（2026-12-03 商业化更新）
+### 10.1 角色边界（2026-12-25 Portal Web 流程收敛）
 
-Portal 页面、NAS、RADIUS 是三个独立角色：托管登录页把用户输入封装为 Portal 协议报文发给 NAS，
-NAS 再向 RADIUS 发 Access-Request；**Portal 页面不直接调用 RADIUS，也不自行放行网络**。
-最终认证成功或失败以 NAS 的 ACK_AUTH ErrCode 为准；Portal 认证成功不等于用户上线或计费开始。
+Portal 页面、NAS、RADIUS 是三个独立角色：托管登录页通过 Portal V2 与 NAS 交互，NAS 再向 RADIUS 发 Access-Request；**Portal 页面不直接调用 RADIUS，也不自行放行网络**。Portal ACK_AUTH 只代表 NAS 接受 Portal 认证请求，不代表 RADIUS Accounting Start 已到达或终端已在线。
 
-**端口设计（澄清 5，采用主流商业产品，不分离）**：**单一 UDP 50100 socket** 同时承担
-① 接收 NAS→Portal 全部报文（ACK_CHALLENGE / ACK_AUTH / NTF_LOGOUT / STATUS_NOTIFY /
-**REQ_MACBINDING_INFO 0x30=48** / 心跳 ACK）；② 主动发送 REQ_CHALLENGE / REQ_AUTH / REQ_LOGOUT /
-AFF_ACK_AUTH / **ACK_MACBINDING_INFO 0x31=49** 的**本地（源）端口**，目标为 **NAS UDP 2000**
-（`portal.nas_port=2000`、`portal_nas.port=2000`）。华为设备命令 `port 50100` 定义是
-「设备向 Portal Server 发送报文时使用的**目的端口**」，**不是按源端口回包**；华为 iMaster NCE-Campus
-（作为 Portal Server 时固定 50100）、H3C iMC、火山飞连均不拆分端口。因此**接收 type 48 与主动发
-Challenge/Auth 共用同一端口**，靠 `Type + SerialNo/ReqID` 分发。设备侧把 Portal Server 指向本项目
-50100，并在 NAS 上为每台设备配置一个登录页 URL（`/indexv1`、`/indexv2`、`/indexv3` …）；
-RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-integration.md`。
+**端口设计**：Portal V2 使用单一 UDP 50100 socket 与 NAS UDP 2000 交互；具体协议方向、字段和报文时序详见 `docs/portal-v2-integration.md`。
 
-**两种入口与多 NAS 页面映射**：① **NAS 推送**：URL 带 `nasip/wlanuserip/usermac/ssid/url`，
-终端信息取 URL，`nasip` 必须在已登记 `portal_nas` 白名单内；② **主动访问**：用户直接输入
-`/index` 或 `/indexvN`，默认无参数，终端 IP **取 TCP 请求源地址**、忽略 URL 中的 IP 参数；如部署反向代理 / NAT 并明确启用 `portal.trust_client_ip_hint=true`，则允许受信 URL 提示覆盖，
-目标 NAS 由 `portal_nas.login_path` 页面路径识别，页面提供下拉纠正输错的不匹配页面，
-`/index` 可用 `portal.default_profile` 指定默认设备。组装 `REQ_CHALLENGE / REQ_AUTH` 的业务输入
-只有 **终端 IP + 账号 + 密码**，Challenge 由服务端自动完成。
-
+**入口识别与 NAS 解析（无页面设备选择）**：① NAS 推送 URL 中的 NAS 地址提示仅用于匹配已登记且启用的 `portal_nas` allowlist；② 主动访问 `/index` 或 `/indexvN` 时，终端 IP 由服务端从 TCP `RemoteAddr` 解析，只有请求来自明确配置的可信反向代理时才使用可信代理链地址。浏览器提交的 `user_ip/wlanuserip/uaddress/X-Forwarded-For` 等值不得覆盖服务端解析的终端 IP。目标 NAS 由 `portal_nas.login_path` 映射；`/index` 可使用 `portal.default_profile` 或唯一启用设备回退。若 NAS 无法唯一解析，返回明确错误，**不向用户展示 NAS 信息或多 NAS 选择器**。
+ 
 ### 10.2 Portal V2 协议源码已修正（未测试，待设备验收）
 
 - **协议侧（`internal/portal`）**：Portal V2 Challenge/Auth/Logout 等消息的协议固定头为 16 字节（Ver/Type/Pap-Chap/Rsv/SerialNo/ReqID/UserIP/UserPort/ErrCode/AttrNum），TLV 从偏移 16 开始；不包含独立 MD5 Authenticator 字段，也不执行 RADIUS Response Authenticator / Message-Authenticator 校验。CHAP 的 MD5 仅用于 `ChapPassWord` 属性，不是 Portal 报文签名。Type 48/49 MAC 绑定查询同为 16 字节 Version=1 固定头，无 `00 00` 前缀；**当前源码已统一使用 16 字节固定头与偏移 16 的 TLV；旧 20/32 字节头、Portal 整包 MD5 编码/校验均已删除**；NAS 通过登记源地址 / trusted-NAS allow-list 约束，ACK 按精确 NAS 源 endpoint + UserIP + SerialNo + 预期响应 Type 关联；本轮未运行测试，真实设备互通仍待验收；CHAP
@@ -538,9 +522,7 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
   管理桥 `/api/v1/portal/challenge|auth|logout|session` 保留给小程序，`RequireTicket=true`。
   Type 48 由应用层 `OnMacQuery` 调用 `LookupRadiusUserMACBinding` 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部结果使用真实账号 `RadiusUser.Username` 判断唯一绑定；Portal Web bootstrap 可使用该账号；Type 49 线上用户名属性尚未由成功响应抓包确认，当前只回显已确认的 MAC/BAS-IP/NAS-ID 上下文 TLV；
   Type 49 以 ErrCode 0/1 返回命中/未命中，重复 MAC 绑定 fail-closed；不主动触发 Challenge/Auth。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且同时携带 Calling-Station-Id；MAC 身份识别与绑定校验规范化比较。
-- **托管登录页（`web/portal`）**：账号密码输入、CHAP/PAP 选择、入口模式与终端信息来源展示；MAC 绑定开关启用时，bootstrap 复用 `radius_user.mac_addr` 查找真实账号，将账号写入签名 binding token 并预填/锁定用户名字段，用户仍需输入密码完成 Portal Challenge/Auth；
-  多 NAS 设备下拉切换、最终认证结果、登录成功后自助服务入口；同一嵌入页面由
-  `/index`、`/indexv1` ~ `/indexv99`（`/portal` 兼容）多路径渲染，随管理面 1816/1817 提供。
+- **托管登录页（`web/portal`）**：精简为登录表单与当前终端在线信息页。页面加载先执行 Bootstrap：若当前终端唯一命中 `radius_online`，直接展示账号、终端 IP、Accounting MAC（可验证时）、上线时间和在线时长；若无在线记录，才展示用户名 / 密码登录表单。认证方式固定使用 Portal Service 默认 CHAP，不向用户暴露 CHAP/PAP 选择。页面不展示 NAS 信息、不提供多 NAS 选择器、不嵌入账单 / 充值 / 资料 / 密码 / 设备等自助服务导航。静态页面仍由 Go Web 服务嵌入，`/index`、`/indexv1` ~ `/indexv99`（`/portal` 兼容）继续用于 NAS 页面路径映射。
 - **绑定与安全（`internal/portalweb`）**：`binding_token` 把终端 IP、目标 NAS、入口模式签名绑定 10 分钟；
   `ParseRedirect` 区分 NAS 推送（终端信息取 URL，`trust_redirect_user_ip` 默认开）与主动访问
   （默认忽略 URL IP 参数、使用 TCP 源地址；仅显式启用 `portal.trust_client_ip_hint` 才允许受信提示覆盖），兼容华为 `ac-ip/uaddress/umac/redirect-url`、
@@ -551,11 +533,9 @@ RADIUS Access-Request 仍由 NAS 发到本项目 1812。详见 `docs/portal-v2-i
 - **管理端**：`portal_nas.login_path`（`/index` 或 `/indexv1`~`/indexv999`）作为多 NAS 页面选择器，
   管理后台「Portal 设备」可配置；「Portal MAC 绑定」资源页支持查看 / 真正解绑 / 删除登记记录，
   对应 `/api/v1/portal-mac-bindings` 的 GET / PUT / DELETE。PUT disabled 是管理员 / 超级管理员专用的权威解绑：事务内核对登记 MAC 与 `radius_user.mac_addr` / `bind_mac`，清空权威字段、禁用登记并写 `sys_opr_log`；DELETE 只删除 Portal 登记历史，不修改 RADIUS 用户绑定。
-- **自助服务 API（`/api/v1/portal/web/*`，免管理 JWT 但受上述令牌保护）**：`bootstrap`、`login`、
-  `session`、`logout`、`account`、`usage`、`plans`、`orders`、`card`、`password`、`device`、`device/unbind`。所有查询只按令牌中的用户名取数，
-  下单金额取 `billing_plan.price_fen`，支付渠道取 `payment.default_channel`，操作写入 `sys_opr_log`；`usage` 同时返回最近订单与账户资料。
+- **Portal Web HTTP API 契约**：以 `docs/portal-web-api.md` 为准。当前精简页面只调用 `bootstrap`、`login`、`session`、`logout`。Bootstrap 无 Portal 登录令牌，先按服务端解析的终端 IP + 唯一 NAS 查询 `radius_online`；online 返回当前终端信息与短时终端令牌，offline 返回登录绑定令牌，ambiguous 不返回任何账号 / 会话详情。Login 只接收 username / password / binding_token，固定默认 CHAP；NAS ACK_AUTH 后进入 `pending_accounting`，等待真实 Accounting Start。Session / Logout 只允许访问令牌绑定的当前终端精确会话。既有 `account/usage/plans/orders/card/password/device` API 可保留给后续独立自助功能，但不属于当前页面。
 - **用户设备管理（第二阶段 / 第四阶段）**：`GET /device` 只按当前令牌账号读取权威绑定，并合并 `portal_mac_binding` 终端登记与 `radius_online` 在线会话形成设备列表；这些列表记录仅作展示。`POST /device/unbind` 不接受客户端账号、用户 ID 或 MAC，只允许解绑当前会话 MAC 与数据库实际绑定 MAC 规范化一致、`bind_mac > 0` 且由同账号 / IP / NAS 的 `radius_online` NAS Accounting 记录交叉确认的记录。事务内清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写入 `sys_opr_log`，并把对应 `portal_mac_binding` 登记记录标为 disabled。Type 48 与 RADIUS `MacBindChecker` 共用 `RadiusUser` 权威字段；不自动踢除现有在线会话，也不合成 Accounting 事件。
-- **用户自助服务完善（第四阶段）**：`usage` 返回资产流水、账单、订单及账户资料；充值记录按 `recharge` / `card_redeem` 资产流水展示。密码修改采用当前密码条件更新、确认密码前端校验、失败 / 成功审计；当前 `RadiusUser.Password` 仍为明文兼容字段，哈希迁移必须与 RADIUS 认证管线同步，不能 Portal 单独哈希。用户主动下线只发送 Portal `REQ_LOGOUT`，保留自助令牌以轮询 NAS Accounting Stop；`session.online` 只由 `radius_online` 决定，Portal 进程内会话仅为辅助元数据，不能覆盖 Accounting Stop 后的离线状态。不能将请求发送成功直接标记为离线。
+- **当前终端下线**：用户 Portal 下线只对 Bootstrap / Session 唯一定位的当前 `radius_online` 记录发送 RADIUS Disconnect-Request，复用现有 CoA task、`CoAService` 与审计路径；不接受浏览器提交的账号 / 会话 / NAS 目标，不使用 Portal `REQ_LOGOUT` 代替网络下线。Disconnect-ACK 仅表示 NAS 确认命令，`radius_online` 必须等待 Accounting-Stop 关闭；NAK / timeout / UNKNOWN 不得显示为已离线。
 - **内置 Captive 表单（`internal/captive`）仍为边界外参考实现**：默认关闭、默认路径 `/captive/login`，
   托管登录页不依赖它；`captive` 中间件显式放行 `/portal`、`/index`、`/indexv*`，避免与 NAS 推送的 URL 冲突。
 
