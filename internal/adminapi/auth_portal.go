@@ -177,9 +177,7 @@ func authPortalAccountingState(c echo.Context, nasIP, userIP string, session *po
 	err = db.Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?) AND acct_status_type = 2",
 		userIP, nasIP, nasIP).Order("acct_stop_time DESC").First(&stopped).Error
 	if err == nil {
-		if session != nil && session.AuthCompleted &&
-			(session.AuthErrCode == portal.ErrSuccess || session.AuthErrCode == portal.ErrLinkEstablished) &&
-			session.UpdatedAt.After(stopped.AcctStopTime) {
+		if session != nil && session.UpdatedAt.After(stopped.AcctStopTime) {
 			return "", "", nil
 		}
 		return "offline", "Accounting Stop 已确认网络离线", nil
