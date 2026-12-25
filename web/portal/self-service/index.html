@@ -165,7 +165,7 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
         <h2>支付记录</h2><div class="table-wrap" id="paymentsTable"></div>
       </div>
       <div class="card" style="margin-top:16px">
-        <h2>当前在线会话</h2><div class="table-wrap" id="sessionsTable"></div>
+        <h2>当前在线终端</h2><div class="table-wrap" id="sessionsTable"></div><div class="message" id="sessionMessage" role="status" aria-live="polite"></div>
       </div>
       <div class="card" style="margin-top:16px">
         <h2>历史上网记录</h2><div class="table-wrap" id="accountingTable"></div>
@@ -203,7 +203,12 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
       </div>
       <div class="card" style="margin-top:16px">
         <h2>设备与 MAC 绑定</h2>
-        <p class="hint">仅显示当前订户账号登记的 MAC 绑定。解除绑定不会主动断开 NAS 上的在线连接。</p>
+        <p class="hint">仅管理当前登录账号的 MAC 绑定。绑定 MAC 将作为该账号的权威设备标识；解绑不会主动断开在线连接。</p>
+        <form id="bindDeviceForm">
+          <label for="deviceMac">绑定 MAC 地址</label>
+          <input id="deviceMac" maxlength="64" placeholder="例如 AA:BB:CC:DD:EE:FF" autocomplete="off" required>
+          <button class="btn" id="bindDeviceBtn" type="submit">绑定设备</button>
+        </form>
         <div class="table-wrap" id="devicesTable"></div>
         <button class="btn light" id="unbindDeviceBtn" type="button">解除当前 MAC 绑定</button>
         <div class="message" id="deviceMessage" role="status" aria-live="polite"></div>
@@ -300,6 +305,49 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
     });
     t.appendChild(tbody); root.appendChild(t);
   }
+  function renderSessions(rows) {
+    var root = $('sessionsTable'); root.textContent = '';
+    if (!rows || !rows.length) {
+      var empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '当前无在线终端';
+      root.appendChild(empty); return;
+    }
+    var t = document.createElement('table'), thead = document.createElement('thead'), head = document.createElement('tr');
+    ['NAS','终端 IP','MAC','NAS 端口','在线时长','开始时间','操作'].forEach(function(label) {
+      var th = document.createElement('th'); th.textContent = label; head.appendChild(th);
+    });
+    thead.appendChild(head); t.appendChild(thead);
+    var tbody = document.createElement('tbody');
+    rows.forEach(function(row) {
+      var tr = document.createElement('tr');
+      [row.nas_id || row.nas_addr || row.nas_paddr || '—', row.framed_ipaddr || '—',
+       row.mac_addr || '—', row.nas_port_id || '—', duration(row.acct_session_time), date(row.acct_start_time)]
+        .forEach(function(value) {
+          var td = document.createElement('td'); td.textContent = value == null ? '—' : String(value); tr.appendChild(td);
+        });
+      var actionCell = document.createElement('td');
+      var button = document.createElement('button'); button.className = 'btn danger'; button.type = 'button';
+      button.textContent = '下线终端';
+      button.addEventListener('click', function() {
+        if (!window.confirm('确认通过 Portal V2 请求 NAS 下线该终端？')) return;
+        logoutSession(row, button);
+      });
+      actionCell.appendChild(button); tr.appendChild(actionCell); tbody.appendChild(tr);
+    });
+    t.appendChild(tbody); root.appendChild(t);
+  }
+  function logoutSession(row, button) {
+    button.disabled = true;
+    setMessage('sessionMessage', '正在向所属 NAS 发送 Portal V2 Logout 请求…', 'info');
+    request('/sessions/' + encodeURIComponent(row.id) + '/logout', {method:'POST'})
+      .then(function(data) {
+        setMessage('sessionMessage', data.message || 'NAS 已确认下线请求，等待 Accounting Stop。', 'success');
+        return loadUsage();
+      })
+      .catch(function(err) {
+        setMessage('sessionMessage', err.message || '终端下线请求失败', 'error');
+      })
+      .finally(function() { button.disabled = false; });
+  }
   function renderAccount(account, profile) {
     account = account || {}; profile = profile || account.profile || {};
     currentAccount = account;
@@ -361,13 +409,7 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
         {label:'状态',value:function(x){return x.status || '—';}},
         {label:'通知时间',value:function(x){return date(x.notified_at);}}
       ], data.payments, '暂无支付记录');
-      table('sessionsTable', [
-        {label:'NAS',value:function(x){return x.nas_id || x.nas_addr || '—';}},
-        {label:'IP',value:function(x){return x.framed_ipaddr || '—';}},
-        {label:'MAC',value:function(x){return x.mac_addr || '—';}},
-        {label:'在线时长',value:function(x){return duration(x.acct_session_time);}},
-        {label:'开始时间',value:function(x){return date(x.acct_start_time);}}
-      ], data.sessions, '当前无在线会话');
+      renderSessions(data.sessions || []);
       table('accountingTable', [
         {label:'NAS',value:function(x){return x.nas_id || x.nas_addr || '—';}},
         {label:'IP',value:function(x){return x.framed_ipaddr || '—';}},
@@ -442,6 +484,21 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
       $('unbindDeviceBtn').disabled = !devices.length;
     });
   }
+  $('bindDeviceForm').addEventListener('submit', function(event) {
+    event.preventDefault();
+    var mac = $('deviceMac').value.trim();
+    if (!mac) return;
+    $('bindDeviceBtn').disabled = true;
+    setMessage('deviceMessage', '正在绑定设备…', 'info');
+    request('/devices/bind', {method:'POST',body:{mac:mac}})
+      .then(function(data) {
+        $('deviceMac').value = '';
+        setMessage('deviceMessage', data.message || '设备绑定成功', 'success');
+        return loadDevices();
+      })
+      .catch(function(err) { setMessage('deviceMessage', err.message || '设备绑定失败', 'error'); })
+      .finally(function() { $('bindDeviceBtn').disabled = false; });
+  });
   $('unbindDeviceBtn').addEventListener('click', function() {
     if (!window.confirm('确认解除当前账户的 MAC 绑定？此操作不会主动断开正在使用的网络连接。')) return;
     $('unbindDeviceBtn').disabled = true;
