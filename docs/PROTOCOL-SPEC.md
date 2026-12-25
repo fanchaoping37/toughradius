@@ -435,7 +435,7 @@ ToughRADIUS 现状：
 
 ### 5.1 Portal V2 NAS 协议与 MAC 绑定查询（本项目 UDP 50100 ↔ NAS UDP 2000）
 
-完整报文算法、启用配置与 API 见 `docs/portal-v2-integration.md`。Portal V2 是 NAS 厂商协议，不属于 RADIUS / FreeRADIUS 标准协议。**第一阶段 Portal Web 是独立浏览器 HTTP/HTTPS 应用，不参与以下 UDP 交换。**
+完整报文算法、启用配置与 API 见 `docs/portal-v2-integration.md`。Portal V2 是 NAS 厂商协议，不属于 RADIUS / FreeRADIUS 标准协议。Auth Portal 浏览器认证由后端通过 Portal V2 Challenge/Auth 与 NAS 交互；Self-Service Portal 的登录 / 改密仍走用户系统 API，只有订户主动选择本人在线终端下线时，后端才调用 Portal V2 `REQ_LOGOUT`。浏览器不直接参与 UDP 交换。
 
 - **协议交互链**：Portal V2 服务与 NAS 交换 `REQ_CHALLENGE / REQ_AUTH / ACK_AUTH / AFF_ACK_AUTH` 等 Portal 报文；NAS 根据自身流程向 RADIUS 1812 发 Access-Request。RADIUS Access-Request **由 NAS 发出**，Portal V2 服务不代发。
 - **端口设计**：单一 UDP 50100 socket 收发共用；接收 NAS 的 Challenge/Auth ACK、通知与 Type 48 查询，同时作为 Portal 发往 NAS UDP 2000 的本地源端口。两种业务靠 Type / SerialNo / ReqID 区分；普通 Portal V2 Challenge/Auth/Logout 与 Type 48/49 均使用 16 字节 Version=1 固定头，TLV 从偏移 16 开始，不存在额外 Authenticator 字段，不拆监听端口。
@@ -444,7 +444,7 @@ ToughRADIUS 现状：
 - **Type 49 ErrCode**：`ErrCode=0` 表示 MAC 绑定查询成功；`ErrCode=1` 表示查询失败 / 没有有效绑定。无论命中与否都必须回复 Type 49；未命中不能静默丢弃请求。Type 49 原始响应抓包尚未提供，当前按 Type 48 的 16 字节头布局回显关联字段；完整响应属性布局仍待设备证据确认。
 - **唯一数据源**：查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，与 RADIUS 用户 MAC 绑定策略共用同一份数据；只接受状态为 enabled 的唯一匹配用户。内部解析 `RadiusUser.Username` 仅用于判断绑定结果，不把用户名放入 Type 49 响应，除非后续原始抓包确认对应线上属性；重复绑定 fail-closed。
 - **认证身份边界**：RADIUS 普通账号认证的 User-Name 是账号；RADIUS MAC 认证的 User-Name 是小写 MAC，且同时携带 Calling-Station-Id。RADIUS MAC 认证检测必须规范化比较这两个 MAC 字段；MAC 格式 User-Name 缺少或不匹配 Calling-Station-Id 时拒绝认证。
-- **业务边界**：Type 48/49 查询本身不触发 Portal Challenge/Auth；NAS 根据 Type 49 结果决定后续行为。Portal Web 登录、自助服务和 Web 会话不依赖本协议服务。
+- **业务边界**：Type 48/49 查询本身不触发 Portal Challenge/Auth；NAS 根据 Type 49 结果决定后续行为。Auth Portal 登录通过本协议服务完成；Self-Service 登录、改密和 Web 会话不依赖本协议服务，但用户主动下线本人在线终端时会由后端调用 `REQ_LOGOUT`。
 - **与 PROJECT-JAVA 私有 MAC-Trigger 的区别**：5.3 节仍描述另一套独立私有协议，不能按相同 Type 48/49 编号推断报文兼容。
 - **未验证 / 未实现**：真实设备 Type 49 逐字节互通、未命中后的 NAS 行为、多实例 Portal 协议状态共享、V3 / H3C 私有方言仍待验证。
 
@@ -497,6 +497,18 @@ Type 52 TLV 编号：Session-ID/MAC 0x0b、BAS-IP 0x0a、User-Name 0x01、NAS-ID
 - Type 52 的流量计数可组合为 Gigawords * 2^32 + Octets，但只作为 Portal 通知提供的计数；不能替代 RADIUS Accounting-Stop、不能合成 Stop，也不能直接作为权威计费事实。
 - 本轮提供的 Type 50/52 属于本小节普通 Portal V2 抓包；不得与 5.3 节 PROJECT-JAVA 私有 MAC-Trigger 中同编号消息混为一谈。编号相同不表示协议族、方向、字段或 ACK 语义相同。
 - Type 9/10 REQ_INFO / ACK_INFO 当前仅保留代码兼容常量，本次没有对应抓包；Type 0x81/0x82 STATUS_NOTIFY / ACK_STATUS_NOTIFY 也没有本次抓包证据，不能列为已确认消息或发送应答。
+
+### 5.1.2 Self-Service 指定在线终端下线
+
+Self-Service Portal 只允许已登录订户对自己名下的在线 Accounting 会话发起下线。此流程复用本节已实现的 Portal V2 `REQ_LOGOUT`，不新增协议消息，也不改用 RADIUS Disconnect。
+
+1. 浏览器只提交 `radius_online.id`；后端以当前 Self-Service 会话中的规范用户名与该 ID 查询在线记录，不接受浏览器提交 NAS 地址、终端 IP 或 `Acct-Session-Id`。
+2. 后端要求在线记录具有 `Acct-Session-Id`、IPv4 `Framed-IP-Address`，并从该记录的 NAS 地址匹配一个 `status=enabled` 的 `portal_nas`。未登记、未启用或地址不兼容 Portal V2 的 NAS 必须拒绝。
+3. Portal V2 `REQ_LOGOUT` 的目标标识是 NAS + terminal IPv4，报文不携带 RADIUS `Acct-Session-Id`。因此后端必须检查同一 NAS / terminal IP 只对应一条当前在线会话；存在多条候选时拒绝操作，避免误断其他终端会话。
+4. 收到 `ACK_LOGOUT` 只表示 NAS 确认 Portal Logout 请求，接口返回 `logout_pending`；超时返回 `unknown`。两者都不能删除或伪造 `radius_online` / `radius_accounting` 数据。
+5. 最终离线事实仍由 NAS 发来的 Accounting Stop 或在线记录消失确认。Portal ACK 不能替代 Accounting Stop，也不能直接视为计费会话已结束。
+
+此功能属于 Self-Service 后端受当前订户会话授权的网络控制动作；它不改变 Self-Service Web Logout 只撤销 Web Token 的语义。
 
 ### 5.2 NAS Portal Client 协议（UDP 2000，PROJECT-JAVA 参考语义）
 
