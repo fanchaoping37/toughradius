@@ -141,7 +141,7 @@
   </section>
 
   <footer>
-    登录页面由 ToughRADIUS 托管。在线状态以 NAS 上报的 RADIUS Accounting 记录为准。
+    登录页面由 ToughRADIUS 托管。在线状态以 RADIUS Accounting 记录为准。
   </footer>
 </div>
 
@@ -155,6 +155,7 @@
   var pollTimer = null;
   var pollCount = 0;
   var maxPolls = 20;
+  var disconnectPending = false;
 
   function $(id) { return document.getElementById(id); }
 
@@ -259,8 +260,13 @@
     if (session.acct_output_total != null) addSessionItem('累计下行', formatBytes(session.acct_output_total));
     showView('online');
     setBadge('已在线', 'ok');
-    setMessage('onlineMessage', '', '');
-    $('logoutBtn').disabled = false;
+    if (disconnectPending) {
+      setMessage('onlineMessage', '接入设备已确认下线请求，正在等待 RADIUS Accounting-Stop。', 'info');
+      $('logoutBtn').disabled = true;
+    } else {
+      setMessage('onlineMessage', '', '');
+      $('logoutBtn').disabled = false;
+    }
   }
 
   function showNotice(title, message, badgeText) {
@@ -284,10 +290,12 @@
         return;
       }
       renderOnline(data.session);
+      if (disconnectPending) pollAccounting();
       return;
     }
     if (data.state === 'offline') {
       clearPolling();
+      disconnectPending = false;
       terminalToken = '';
       bindingToken = data.binding_token || '';
       if (!bindingToken) {
@@ -302,6 +310,7 @@
     }
     if (data.state === 'ambiguous') {
       clearPolling();
+      disconnectPending = false;
       terminalToken = '';
       bindingToken = '';
       showNotice('无法唯一识别当前终端', data.message || '当前网络地址对应多个在线终端，无法安全确定当前会话。请联系网络管理员。', '需要处理');
@@ -329,23 +338,51 @@
     clearPolling();
     pollCount += 1;
     if (pollCount > maxPolls) {
-      showNotice('等待网络上线确认超时', '认证请求已被接入设备接受，但暂未收到对应的 RADIUS Accounting 在线记录。请稍后重新检查，不要重复提交登录。', '等待确认');
+      if (disconnectPending) {
+        setMessage('onlineMessage', '下线请求已确认，但尚未收到 Accounting-Stop。当前状态仍按在线处理，请稍后刷新。', 'info');
+        $('logoutBtn').disabled = true;
+      } else {
+        showNotice('等待网络上线确认超时', '认证请求已被接入设备接受，但暂未收到对应的 RADIUS Accounting 在线记录。请稍后重新检查，不要重复提交登录。', '等待确认');
+      }
       return;
     }
     pollTimer = window.setTimeout(function () {
       request(bootstrapURL()).then(function (data) {
-        if (data.state === 'online' || data.state === 'ambiguous') {
+        if (data.state === 'online') {
+          if (disconnectPending) {
+            terminalToken = data.terminal_token || terminalToken;
+            renderOnline(data.session);
+            pollAccounting();
+          } else {
+            handleBootstrap(data);
+          }
+          return;
+        }
+        if (data.state === 'ambiguous') {
           handleBootstrap(data);
           return;
         }
         if (data.state === 'offline') {
-          pollAccounting();
+          if (disconnectPending) {
+            disconnectPending = false;
+            handleBootstrap(data);
+          } else {
+            pollAccounting();
+          }
           return;
         }
-        showNotice('等待网络上线确认', data.message || '正在等待接入设备上报在线记录…', '等待确认');
+        if (disconnectPending) {
+          setMessage('onlineMessage', '正在等待 Accounting-Stop，当前状态仍按在线处理。', 'info');
+        } else {
+          showNotice('等待网络上线确认', data.message || '正在等待接入设备上报在线记录…', '等待确认');
+        }
         pollAccounting();
       }).catch(function () {
-        showNotice('等待网络上线确认', '正在等待接入设备上报在线记录…', '等待确认');
+        if (disconnectPending) {
+          setMessage('onlineMessage', '正在等待 Accounting-Stop，当前状态仍按在线处理。', 'info');
+        } else {
+          showNotice('等待网络上线确认', '正在等待接入设备上报在线记录…', '等待确认');
+        }
         pollAccounting();
       });
     }, 1500);
@@ -391,8 +428,13 @@
       return;
     }
     request('/session').then(function (data) {
-      if (data.state === 'online') renderOnline(data.session);
-      else if (data.state === 'ambiguous') handleBootstrap(data);
+      if (data.state === 'online') {
+        renderOnline(data.session);
+        if (disconnectPending) {
+          pollCount = 0;
+          pollAccounting();
+        }
+      } else if (data.state === 'ambiguous') handleBootstrap(data);
       else checkBootstrap();
     }).catch(checkBootstrap).finally(function () {
       $('refreshBtn').disabled = false;
@@ -408,14 +450,18 @@
     setMessage('onlineMessage', '正在向接入设备发送当前终端下线请求…', 'info');
     request('/logout', { method: 'POST' }).then(function (data) {
       if (!data.success) {
+        disconnectPending = false;
         setMessage('onlineMessage', data.message || '接入设备尚未确认下线，请稍后刷新状态。', 'error');
         $('logoutBtn').disabled = false;
         return;
       }
-      showNotice('下线请求已确认', data.message || '接入设备已确认下线请求，正在等待 Accounting-Stop。', '等待离线确认');
+      disconnectPending = true;
+      setMessage('onlineMessage', data.message || '接入设备已确认下线请求，正在等待 Accounting-Stop。', 'info');
+      $('logoutBtn').disabled = true;
       pollCount = 0;
       pollAccounting();
     }).catch(function (error) {
+      disconnectPending = false;
       setMessage('onlineMessage', error.message || '下线请求失败，请稍后重试。', 'error');
       $('logoutBtn').disabled = false;
     });
