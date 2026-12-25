@@ -214,7 +214,7 @@ func (s *Service) AuthenticateCredential(nasAddr, userIP, username, password str
 	if err != nil {
 		return nil, err
 	}
-	code, info, err := s.Server.Authenticate(nas, ip, username, password, false)
+	code, info, err := s.Server.authenticate(nas, ip, username, password, false)
 	if err != nil {
 		if errors.Is(err, ErrRequestTimeout) {
 			s.Server.SetSessionAuthState(nas.Addr, ip, "unknown")
