@@ -13,6 +13,7 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/portal"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
+	"gorm.io/gorm"
 )
 
 var authPortalLoginLimiter = portalweb.NewRateLimiter(10, time.Minute)
@@ -129,17 +130,27 @@ func authPortalLogin(c echo.Context) error {
 	})
 }
 
-func authPortalAccountingState(c echo.Context, nasIP, userIP string) (string, string) {
+func authPortalAccountingState(c echo.Context, nasIP, userIP string) (string, string, error) {
 	db := GetDB(c)
 	var online domain.RadiusOnline
 	err := db.Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?)", userIP, nasIP, nasIP).
 		Order("acct_start_time DESC").First(&online).Error
-	if err == nil { return "online", "已根据 NAS Accounting 在线会话确认网络连接" }
+	if err == nil {
+		return "online", "已根据 NAS Accounting 在线会话确认网络连接", nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", "", err
+	}
 	var stopped domain.RadiusAccounting
 	err = db.Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?) AND acct_status_type = 2",
 		userIP, nasIP, nasIP).Order("acct_stop_time DESC").First(&stopped).Error
-	if err == nil { return "offline", "Accounting Stop 已确认网络离线" }
-	return "", ""
+	if err == nil {
+		return "offline", "Accounting Stop 已确认网络离线", nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", "", err
+	}
+	return "", "", nil
 }
 
 func authPortalStatus(c echo.Context) error {
@@ -156,7 +167,9 @@ func authPortalStatus(c echo.Context) error {
 	if err != nil { return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil) }
 	userIP, err := authPortalUserIP(c)
 	if err != nil { return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil) }
-	if state, message := authPortalAccountingState(c, nasIP, userIP); state != "" {
+	if state, message, accountingErr := authPortalAccountingState(c, nasIP, userIP); accountingErr != nil {
+		return fail(c, http.StatusServiceUnavailable, "ACCOUNTING_UNAVAILABLE", "暂时无法查询网络 Accounting 状态", nil)
+	} else if state != "" {
 		return ok(c, map[string]interface{}{"state": state, "message": message})
 	}
 	if session, found := svc.Server.SessionByNASIP(authPortalNasAddress(nas, nasIP), userIP); found {
