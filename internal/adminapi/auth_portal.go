@@ -130,7 +130,7 @@ func authPortalLogin(c echo.Context) error {
 	})
 }
 
-func authPortalAccountingState(c echo.Context, nasIP, userIP string) (string, string, error) {
+func authPortalAccountingState(c echo.Context, nasIP, userIP string, session *portal.Session) (string, string, error) {
 	db := GetDB(c)
 	var online domain.RadiusOnline
 	err := db.Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?)", userIP, nasIP, nasIP).
@@ -145,6 +145,11 @@ func authPortalAccountingState(c echo.Context, nasIP, userIP string) (string, st
 	err = db.Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?) AND acct_status_type = 2",
 		userIP, nasIP, nasIP).Order("acct_stop_time DESC").First(&stopped).Error
 	if err == nil {
+		if session != nil && session.AuthCompleted &&
+			(session.AuthErrCode == portal.ErrSuccess || session.AuthErrCode == portal.ErrLinkEstablished) &&
+			session.UpdatedAt.After(stopped.AcctStopTime) {
+			return "", "", nil
+		}
 		return "offline", "Accounting Stop 已确认网络离线", nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -167,12 +172,17 @@ func authPortalStatus(c echo.Context) error {
 	if err != nil { return fail(c, http.StatusNotFound, "PORTAL_INDEX_NOT_FOUND", "认证入口不存在或未启用", nil) }
 	userIP, err := authPortalUserIP(c)
 	if err != nil { return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IPv4 地址", nil) }
-	if state, message, accountingErr := authPortalAccountingState(c, nasIP, userIP); accountingErr != nil {
+	session, found := svc.Server.SessionByNASIP(authPortalNasAddress(nas, nasIP), userIP)
+	var activeSession *portal.Session
+	if found {
+		activeSession = session
+	}
+	if state, message, accountingErr := authPortalAccountingState(c, nasIP, userIP, activeSession); accountingErr != nil {
 		return fail(c, http.StatusServiceUnavailable, "ACCOUNTING_UNAVAILABLE", "暂时无法查询网络 Accounting 状态", nil)
 	} else if state != "" {
 		return ok(c, map[string]interface{}{"state": state, "message": message})
 	}
-	if session, found := svc.Server.SessionByNASIP(authPortalNasAddress(nas, nasIP), userIP); found {
+	if found {
 		if session.AuthCompleted && (session.AuthErrCode == portal.ErrSuccess || session.AuthErrCode == portal.ErrLinkEstablished) {
 			return ok(c, map[string]interface{}{
 				"state": "portal_accepted",
