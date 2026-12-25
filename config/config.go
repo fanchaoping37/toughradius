@@ -106,6 +106,7 @@ type SysConfig struct {
 //   - TOUGHRADIUS_WEB_TLS_ENABLED
 //   - TOUGHRADIUS_WEB_TLS_PORT
 //   - TOUGHRADIUS_WEB_SECRET
+//   - TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET (server-to-server Self-Service Portal API HMAC secret)
 //   - TOUGHRADIUS_WEB_TRUSTED_PROXIES (comma-separated IP addresses / CIDRs)
 //   - TOUGHRADIUS_WEB_SESSION_HOURS
 type WebConfig struct {
@@ -114,6 +115,7 @@ type WebConfig struct {
 	TlsEnabled     *bool    `yaml:"tls_enabled"`
 	TlsPort        int      `yaml:"tls_port"`
 	Secret         string   `yaml:"secret"`
+	PortalServiceSecret string `yaml:"portal_service_secret" json:"-"
 	SessionHours   int      `yaml:"session_hours" json:"session_hours"`
 	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 }
@@ -673,6 +675,7 @@ var DefaultAppConfig = &AppConfig{
 		TlsEnabled: boolPtr(true),
 		TlsPort:    1817,
 		Secret:         DefaultWebSecret,
+		PortalServiceSecret: "",
 		SessionHours:   12,
 		TrustedProxies: []string{},
 	},
@@ -807,6 +810,7 @@ func LoadConfig(cfile string) *AppConfig {
 	// WEB
 	setEnvValue("TOUGHRADIUS_WEB_HOST", &cfg.Web.Host)
 	setEnvValue("TOUGHRADIUS_WEB_SECRET", &cfg.Web.Secret)
+	setEnvValue("TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET", &cfg.Web.PortalServiceSecret)
 	setEnvIntValue("TOUGHRADIUS_WEB_SESSION_HOURS", &cfg.Web.SessionHours)
 	if raw := strings.TrimSpace(os.Getenv("TOUGHRADIUS_WEB_TRUSTED_PROXIES")); raw != "" {
 		cfg.Web.TrustedProxies = nil
