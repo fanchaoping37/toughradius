@@ -43,7 +43,7 @@ func Init(appCtx app.AppContext) {
 	registerProxyRoutes()
 	registerPortalRoutes()
 	registerSelfServiceRoutes()
-registerAuthPortalRoutes()
+	registerAuthPortalRoutes()
 	registerSubscriberAuthRoutes()
 	registerBillingRoutes()
 	registerCoATaskRoutes()
