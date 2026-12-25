@@ -100,7 +100,7 @@ func CreatePortalNAS(c echo.Context) error {
 	}
 	if item.Status == "enabled" {
 		if svc := portal.GetActiveService(); svc != nil {
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr})
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: net.JoinHostPort(item.Addr, strconv.Itoa(item.Port))})
 		}
 	}
 	return ok(c, item)
