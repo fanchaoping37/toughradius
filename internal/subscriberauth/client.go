@@ -50,7 +50,7 @@ func NewAPIClient(baseURL, secret string) (*APIClient, error) {
 		secret:   secret,
 		client: &http.Client{
 			Timeout: 5 * time.Second,
-			Transport: &http.Transport{Proxy: nil},
+			Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
