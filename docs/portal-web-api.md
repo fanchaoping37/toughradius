@@ -39,7 +39,7 @@ Portal Web 是 NAS 重定向到 ToughRADIUS 托管的终端登录页。当前交
 - NAS 仅由服务端根据已登记且启用的 Portal NAS 白名单解析：NAS 推送入口可用已登记的 NAS 地址提示做 allowlist 匹配；主动访问入口按请求页面路径 `portal_nas.login_path` 映射，`/index` 可使用 `portal.default_profile` 或唯一启用设备回退。
 - 页面不得显示 NAS 信息，也不得允许用户选择 NAS。目标 NAS 无法唯一确定时返回明确的 `NAS_AMBIGUOUS` / `NAS_NOT_FOUND` 状态，要求管理员修正 NAS 页面路径或默认映射。
 - 浏览器 URL 中的 MAC 只是不可信提示，不能单独用于定位、授权或披露某个账号的在线会话。MAC 只有在匹配到 NAS Accounting 记录后才可展示。
-- 通过当前终端 IP 与已解析 NAS 查询 `radius_online`。若候选记录为 0 条则为 offline；恰好 1 条才可返回该记录；多条记录必须返回 ambiguous，不得任选最新记录或泄露任一账号信息。NAT、共享出口或同 IP 多终端场景无法唯一确定时，页面显示「无法唯一识别当前终端」，不展示账号和会话详情，也不允许下线。
+- Bootstrap 先按当前终端 IP 查询所有 NAS 的 `radius_online`。若候选记录为 0 条，才解析离线登录所需 NAS；恰好 1 条才可返回该记录；多条记录必须返回 ambiguous，不得任选最新记录或泄露任一账号信息。NAT、共享出口或同 IP 多终端场景无法唯一确定时，页面显示「无法唯一识别当前终端」，不展示账号和会话详情，也不允许下线。
 
 ### 2.3 当前终端下线
 
@@ -55,7 +55,7 @@ Base path：`/api/v1/portal/web`。
 
 - Portal Web API 不使用管理端 JWT；公开入口必须限流，错误响应不得泄露其他用户或 NAS 的敏感信息。
 - 统一使用项目现有 `ok(data)` / `fail(...)` 响应封装。
-- 服务端签发短时 HMAC 签名的终端上下文令牌；令牌绑定解析后的终端 IP、目标 NAS、入口上下文、过期时间和随机 nonce。任何 API 都不得把浏览器传来的身份字段当作权威。
+- 服务端签发短时 HMAC 签名令牌：离线 `binding_token` 绑定终端 IP、目标 NAS、入口上下文；在线 `terminal_token` 绑定终端 IP、Accounting NAS、`RadiusOnline.ID` 与 `Acct-Session-Id`。任何 API 都不得把浏览器传来的身份字段当作权威。
 - 当前精简页面只调用 `bootstrap`、`login`、`session`、`logout` 四个端点。既有 account / usage / plans / orders / card / password / device 等 API 可暂时保留供独立后续功能使用，但不属于当前页面流程。
 
 ### 3.1 GET `/bootstrap` — 页面初始化与在线状态探测
@@ -92,7 +92,7 @@ Base path：`/api/v1/portal/web`。
 }
 ```
 
-`session` 仅在唯一命中时返回；`mac` 仅在 RADIUS Accounting MAC 与服务端当前终端上下文匹配时返回。不得返回 RadiusOnline 主键、NAS Secret、NAS 内部配置或其他用户会话。
+`session` 仅在终端 IP 唯一命中时返回；`mac` 仅展示该唯一 `radius_online` 记录中由 NAS Accounting 上报的 MAC。不得返回 RadiusOnline 主键、NAS Secret、NAS 内部配置或其他用户会话。
 
 ### 3.2 POST `/login` — Portal 认证
 
