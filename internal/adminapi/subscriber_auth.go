@@ -17,9 +17,10 @@ import (
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
-const subscriberAuthVerifyPath = "/api/v1/internal/subscriber-auth/verify"
+const subscriberAuthVerifyPath = subscriberauth.VerifyPath
 
-var subscriberAuthAPILimiter = portalweb.NewRateLimiter(30, time.Minute)
+// Internal callers share the local listener IP; keep the service-wide bucket above the per-subscriber limit.
+var subscriberAuthAPILimiter = portalweb.NewRateLimiter(600, time.Minute)
 
 type subscriberAuthVerifyRequest struct {
 	Username string `json:"username"`
@@ -28,7 +29,7 @@ type subscriberAuthVerifyRequest struct {
 
 // registerSubscriberAuthRoutes registers the private user-system authentication API.
 func registerSubscriberAuthRoutes() {
-	webserver.ApiPOST("/internal/subscriber-auth/verify", verifySubscriberCredentials)
+	webserver.ApiPOST(subscriberauth.VerifyRoute, verifySubscriberCredentials)
 }
 
 // verifySubscriberCredentials authenticates a subscriber for trusted server-side callers.
