@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// SignatureWindow is the maximum accepted age or future skew for service API signatures.
 const SignatureWindow = 5 * time.Minute
 
 var (
