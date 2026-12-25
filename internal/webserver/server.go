@@ -311,9 +311,8 @@ func (s *AdminServer) setupReactAdminStatic() {
 	zap.S().Info("React Admin static files loaded successfully")
 }
 
-// setupPortalWebStatic serves the subscriber-facing login page. The NAS is
-// configured with this URL; it performs the browser redirect and Portal V2
-// exchange, while the page itself is embedded in the same binary.
+// setupPortalWebStatic serves the standalone browser-facing Portal Web
+// login and subscriber self-service application from the embedded filesystem.
 func (s *AdminServer) setupPortalWebStatic() {
 	fsys, err := webui.GetPortalFileSystem()
 	if err != nil {
