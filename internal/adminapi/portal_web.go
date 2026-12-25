@@ -13,20 +13,21 @@ import (
 
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/billing"
-	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/credential"
+	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portal"
-	"github.com/talkincode/toughradius/v9/internal/radiusd"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
+	"github.com/talkincode/toughradius/v9/internal/radiusd"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
 // The hosted Portal Web page is served by ToughRADIUS; the NAS only redirects
-// the browser to /portal and executes the Portal V2 / RADIUS exchange. These
-// endpoints are intentionally outside the management JWT group, but every
-// call is protected by either a short-lived NAS redirect binding token or a
-// signed subscriber session token issued after a successful NAS auth.
+// the browser to /portal and executes the Portal V2 exchange with the NAS.
+// Bootstrap is an unauthenticated, rate-limited status probe; Login requires a
+// short-lived terminal binding token; Session and Logout require a signed token
+// bound to one exact RADIUS Accounting online row. These routes are outside the
+// management JWT group and never expose other sessions owned by the same account.
 
 var (
 	portalWebManager *portalweb.Manager
