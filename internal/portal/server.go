@@ -627,6 +627,9 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 	if !ok || session == nil {
 		return ErrFailed, "", ErrNoSession
 	}
+	if session.Username != username || session.NASHost != nasHost(nas, s.cfg.NASPort) {
+		return ErrFailed, "", ErrNoSession
+	}
 
 	authType := AuthChap
 	authSerial := s.nextSerial()
@@ -711,19 +714,31 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 }
 
 // portalSessionKey isolates identical private terminal addresses behind different NAS devices.
-func portalSessionKey(nasHost, userIP string) string { return nasHost + "|" + userIP }
+func portalSessionKey(nasHost, userIP string) string {
+	return nasHost + "|" + userIP
+}
 
 // SessionByNASIP returns the session bound to the exact NAS and terminal IP pair.
 func (s *Server) SessionByNASIP(nasAddr, userIP string) (*Session, bool) {
 	host, _, err := nasHostPort(&NAS{Addr: nasAddr}, s.cfg.NASPort)
-	if err != nil { return nil, false }
+	if err != nil {
+		return nil, false
+	}
 	ip := net.ParseIP(userIP)
-	if ip == nil || ip.To4() == nil { return nil, false }
-	s.mu.RLock(); defer s.mu.RUnlock()
+	if ip == nil || ip.To4() == nil {
+		return nil, false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	serial, ok := s.byNASUserIP[portalSessionKey(host, ip.To4().String())]
-	if !ok { return nil, false }
+	if !ok {
+		return nil, false
+	}
 	session, ok := s.sessions[serial]
-	if !ok { return nil, false }
+	if !ok {
+		return nil, false
+	}
 	copy := *session
 	return &copy, true
 }
@@ -731,12 +746,18 @@ func (s *Server) SessionByNASIP(nasAddr, userIP string) (*Session, bool) {
 // SessionByIP is retained for legacy callers and refuses ambiguous duplicate terminal IPs.
 func (s *Server) SessionByIP(userIP string) (*Session, bool) {
 	ip := net.ParseIP(userIP)
-	if ip == nil || ip.To4() == nil { return nil, false }
-	s.mu.RLock(); defer s.mu.RUnlock()
+	if ip == nil || ip.To4() == nil {
+		return nil, false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var found *Session
 	for _, session := range s.sessions {
 		if session.UserIP.Equal(ip.To4()) {
-			if found != nil { return nil, false }
+			if found != nil {
+				return nil, false
+			}
 			copy := *session
 			found = &copy
 		}
