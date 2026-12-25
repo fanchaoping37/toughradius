@@ -170,8 +170,13 @@ func DeletePortalNAS(c echo.Context) error {
 	if err := GetDB(c).First(&item, id).Error; err != nil {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Portal NAS not found", nil)
 	}
-	if err := GetDB(c).Delete(&item).Error; err != nil {
-		return fail(c, http.StatusInternalServerError, "DELETE_FAILED", "Failed to delete Portal NAS", err.Error())
+	if err := GetDB(c).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("nas_id = ?", item.ID).Delete(&domain.PortalNasIndex{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&item).Error
+	}); err != nil {
+		return fail(c, http.StatusInternalServerError, "DELETE_FAILED", "Failed to delete Portal NAS and its path mappings", err.Error())
 	}
 	if svc := portal.GetActiveService(); svc != nil {
 		svc.Server.UnregisterNAS(item.Addr)
