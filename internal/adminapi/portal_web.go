@@ -129,6 +129,13 @@ func requirePortalWebSession(c echo.Context) (*portalweb.Session, string, error)
 	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 	session, err := portalWeb().VerifySession(token)
 	if err != nil { return nil, "", err }
+	var subscriber domain.RadiusUser
+	if err := GetDB(c).Select("id", "status").Where("username = ?", session.Username).First(&subscriber).Error; err != nil {
+		return nil, "", errors.New("订户账号不可用")
+	}
+	if subscriber.Status != "enabled" {
+		return nil, "", errors.New("订户账号不可用")
+	}
 	return session, token, nil
 }
 
