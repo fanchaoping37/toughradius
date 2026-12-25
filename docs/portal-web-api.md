@@ -65,7 +65,7 @@ Base path：`/api/v1/portal/web`。
 
 服务端处理顺序：
 
-1. 依据 `RemoteAddr` 解析终端 IP；只有 Web 层已显式配置可信代理 allowlist 时，才可使用其可信 IP extractor。
+1. 依据 `RemoteAddr` 解析终端 IP；只有 TCP 对端命中 `web.trusted_proxies` 时才解析 `X-Forwarded-For`，从右向左跳过可信代理并取第一个非可信地址。
 2. **先**按终端 IP 查询所有 NAS 的 `radius_online` 候选记录，不先要求浏览器提供 NAS 或登录令牌。
 3. 0 条记录：再依据 NAS allowlist / 页面路径解析登录目标；映射唯一时返回 `offline` 与短时 `binding_token`，允许展示登录表单。
 4. 1 条记录：返回 `online`、当前终端安全展示字段和短时 `terminal_token`，页面直接展示在线信息，不显示登录表单；该在线会话的 NAS 来自 Accounting 记录。
