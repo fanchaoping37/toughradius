@@ -30,7 +30,7 @@ var (
 	selfServiceLimiter = portalweb.NewRateLimiter(60, time.Minute)
 )
 
-var errSelfServiceManagerUnavailable = errors.New("Portal Web 签名密钥未配置或仍为开发占位值")
+var errSelfServiceManagerUnavailable = errors.New("Self-Service Portal 签名密钥未配置或仍为开发占位值")
 
 func initSelfServicePortal(appCtx app.AppContext) {
 	cfg := appCtx.Config()
@@ -83,16 +83,16 @@ func selfServiceAudit(c echo.Context, username, action, description string) {
 		operatorIP = clientIP
 	}
 	_ = db.Create(&domain.SysOprLog{
-		ID: common.UUIDint64(), OprName: "portal_web:" + username, OprIp: operatorIP,
+		ID: common.UUIDint64(), OprName: "self_service:" + username, OprIp: operatorIP,
 		OptAction: action, OptDesc: description, OptTime: time.Now().UTC(),
 	}).Error
 }
 
-// SelfServiceLogin verifies a subscriber credential for Web access only.
+// SelfServiceLogin is transitional; M19.6 replaces direct credential access with the user-system authentication API.
 func SelfServiceLogin(c echo.Context) error {
 	if !selfServiceAllow(c, "login") { return selfServiceRateLimited(c) }
 	if selfService() == nil {
-		return fail(c, http.StatusServiceUnavailable, "PORTAL_WEB_UNAVAILABLE", errSelfServiceManagerUnavailable.Error(), nil)
+		return fail(c, http.StatusServiceUnavailable, "SELF_SERVICE_UNAVAILABLE", errSelfServiceManagerUnavailable.Error(), nil)
 	}
 	var payload struct {
 		Username string `json:"username" validate:"required,min=1,max=128"`
@@ -103,18 +103,18 @@ func SelfServiceLogin(c echo.Context) error {
 	username := strings.TrimSpace(payload.Username)
 	var user domain.RadiusUser
 	if err := GetDB(c).Where("username = ?", username).First(&user).Error; err != nil || user.Status != "enabled" {
-		selfServiceAudit(c, username, "portal_web:login", "status=rejected")
+		selfServiceAudit(c, username, "self_service:login", "status=rejected")
 		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
 	}
 	manager, err := credential.New(GetDB(c))
 	if err != nil { return fail(c, http.StatusServiceUnavailable, "CREDENTIAL_STORE_UNAVAILABLE", "登录服务暂不可用，请稍后重试", nil) }
 	if !manager.VerifyPassword(c.Request().Context(), &user, payload.Password) {
-		selfServiceAudit(c, username, "portal_web:login", "status=rejected")
+		selfServiceAudit(c, username, "self_service:login", "status=rejected")
 		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
 	}
 	token, err := selfService().IssueSession(user.Username)
 	if err != nil { return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法建立 Web 登录会话", nil) }
-	selfServiceAudit(c, username, "portal_web:login", "status=success")
+	selfServiceAudit(c, username, "self_service:login", "status=success")
 	account := selfServiceAccountSummary(c, user.Username)
 	return ok(c, map[string]interface{}{
 		"authenticated": true, "token": token,
@@ -191,7 +191,7 @@ func SelfServiceLogout(c echo.Context) error {
 	session, token, err := requireSelfServiceSession(c)
 	if err != nil { return selfServiceSessionError(c, err) }
 	selfService().Revoke(token)
-	selfServiceAudit(c, session.Username, "portal_web:logout", "status=success")
+	selfServiceAudit(c, session.Username, "self_service:logout", "status=success")
 	return ok(c, map[string]interface{}{"success": true, "message": "已退出 Portal Web"})
 }
 
@@ -301,7 +301,7 @@ func SelfServiceOrder(c echo.Context) error {
 	if err != nil {
 		return fail(c, http.StatusBadRequest, "ORDER_FAILED", "订单创建失败："+err.Error(), nil)
 	}
-	selfServiceAudit(c, session.Username, "portal_web:order", "order="+order.OrderNo+" plan="+strconv.FormatInt(plan.ID, 10))
+	selfServiceAudit(c, session.Username, "self_service:order", "order="+order.OrderNo+" plan="+strconv.FormatInt(plan.ID, 10))
 	return ok(c, map[string]interface{}{"order_no": order.OrderNo, "status": order.Status, "amount_fen": order.AmountFen})
 }
 
@@ -334,7 +334,7 @@ func SelfServiceCard(c echo.Context) error {
 	if err := billingEngine(c).RedeemCard(c.Request().Context(), payload.CardNo, payload.Code, account.ID); err != nil {
 		return fail(c, http.StatusBadRequest, "CARD_REDEEM_FAILED", "充值失败："+err.Error(), nil)
 	}
-	selfServiceAudit(c, session.Username, "portal_web:card", "status=success")
+	selfServiceAudit(c, session.Username, "self_service:card", "status=success")
 	return ok(c, map[string]interface{}{"message": "充值成功"})
 }
 
@@ -367,11 +367,11 @@ func SelfServicePassword(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码服务暂不可用", nil)
 	}
 	if !manager.VerifyPassword(c.Request().Context(), &user, payload.CurrentPassword) {
-		selfServiceAudit(c, session.Username, "portal_web:password", "status=rejected reason=current_password_mismatch")
+		selfServiceAudit(c, session.Username, "self_service:password", "status=rejected reason=current_password_mismatch")
 		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
 	}
 	if payload.NewPassword == payload.CurrentPassword {
-		selfServiceAudit(c, session.Username, "portal_web:password", "status=rejected reason=password_unchanged")
+		selfServiceAudit(c, session.Username, "self_service:password", "status=rejected reason=password_unchanged")
 		return fail(c, http.StatusBadRequest, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同", nil)
 	}
 	sourceIP, _ := selfServiceClientIP(c)
@@ -387,11 +387,11 @@ func SelfServicePassword(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
 	}
 	if res.RowsAffected != 1 {
-		selfServiceAudit(c, session.Username, "portal_web:password", "status=rejected reason=concurrent_password_change")
+		selfServiceAudit(c, session.Username, "self_service:password", "status=rejected reason=concurrent_password_change")
 		return fail(c, http.StatusConflict, "PASSWORD_CHANGED", "密码状态已变化，请重新登录后重试", nil)
 	}
 	selfService().Revoke(token)
-	selfServiceAudit(c, session.Username, "portal_web:password", "status=changed")
+	selfServiceAudit(c, session.Username, "self_service:password", "status=changed")
 	return ok(c, map[string]interface{}{"message": "密码已修改，请重新登录", "reauth_required": true})
 }
 
