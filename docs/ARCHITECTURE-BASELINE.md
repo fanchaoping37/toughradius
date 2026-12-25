@@ -130,9 +130,9 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
 | `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、Challenge/Auth/Logout、AFF_ACK_AUTH、Type 8 NTF_LOGOUT + Type 13 ACK_NTF_LOGOUT、Type 14 Portal→NAS 心跳、Type 50/52 NAS 通知、Type 48/49 MAC 绑定查询、auth_ticket | 源码按 16 字节头、逐请求 SerialNo/认证 ReqID 与抓包字段实现；通知只解析分发、不猜 ACK；未测试、待真实设备验收 |
-| `internal/portalweb` | Auth Portal 与 Self-Service Portal 的独立会话、安全令牌和限流组件；必须隔离令牌类型、密钥域、issuer/audience 与撤销状态 | 待按双 Portal 架构拆分 |
+| `internal/portalweb` | 当前 Self-Service Portal Web 会话签名与限流；Auth Portal 认证事务状态后续独立实现，禁止共用 Self-Service Token | 当前只接线 Self-Service，Auth Portal 状态待 M19.5/M19.7 |
 | `internal/subscriberauth` | 用户系统独立订户凭据验证服务；内部使用 Credential / SecretVault，向调用方只返回最小身份 | 已实现首个验证接口，未测试 / 待验收 |
-| `web/portal` | Go Web 服务嵌入式托管的 Auth Portal 与 Self-Service Portal 两套独立浏览器应用 | 待拆分（现有页面仍为单一自助服务应用） |
+| `web/portal` | Go Web 服务嵌入式托管的 Auth Portal 与 Self-Service Portal 两套独立浏览器应用 | 已拆分 `auth/index.html` 与 `self-service/index.html`，独立静态入口已接线；未做浏览器验收 |
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
 | `internal/dhcp` / `dnsintercept` / `dhcpv6` | RFC 2131 / 1035 / 3315 接入网服务 | **边界外**：同上，仅保留为实验室/协议参考代码 |
 | `internal/captive` | HTTP 302 与内置表单 | **边界外**：托管登录页不依赖它；默认关闭，默认路径改为 `/captive/login` 避免与 `/portal` 冲突；captive 中间件同时放行 `/index` 与 `/indexv*` |
@@ -570,13 +570,13 @@ Self-Service Portal 浏览器
 
 ### 10.4 现有代码盘点与重构状态
 
-截至当前 develop 代码基线：
+截至当前功能分支代码基线（基于 develop + M19.3 用户系统认证 API）：
 
 - `internal/portal` 已有 Portal V2 UDP 协议服务；后续 Auth Portal 应复用该服务及其请求关联、超时和协议校验能力，不重复实现协议栈。
 - `internal/adminapi/portal.go` 已有 Portal NAS 管理与 Portal V2 HTTP 桥接入口；需要区分管理端协议桥接 API 与面向终端浏览器的 Auth Portal API。
-- `internal/adminapi/portal_web.go` 当前包含单一 Portal Web 登录、自助业务和直接凭据校验逻辑；必须拆分职责，Self-Service Portal 登录改为调用用户系统独立认证 API。
-- `web/portal/index.html` 当前是自助服务页面，不应继续同时承担 Auth Portal；应迁移为 Self-Service Portal 页面，并新增独立 Auth Portal 页面。
-- `internal/portalweb` 当前令牌组件需要按两种 Portal 的会话隔离要求拆分或类型化，禁止两个应用共享令牌验证上下文。
+- `internal/adminapi/portal_web.go` 已改为 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；登录暂时仍直接调用 credential.Manager，M19.6 必须切换到用户系统独立认证 API，改密仍待 M19.8。
+- `web/portal/self-service/index.html` 是迁移后的自助服务页面，`web/portal/auth/index.html` 是独立上网认证页面；分别由 `/portal/self-service` 与 `/portal/auth` 托管。旧 `/portal` 只重定向至自助服务页面。
+- `internal/portalweb` 当前会话管理器只供 Self-Service 使用；Auth Portal API 命名空间已注册但暂时返回 `503 AUTH_PORTAL_NOT_READY`，M19.5 实现 Portal V2 编排，M19.7 再完成两套 Token / Session / Cookie / 撤销域的最终隔离。
 - 新增 `internal/subscriberauth` 用户系统认证服务与 `POST /api/v1/internal/subscriber-auth/verify` 服务端 API；通过独立 `web.portal_service_secret` / `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET`（至少 32 字节）做 HMAC-SHA256 时间戳签名验证，返回最小用户身份，不返回凭据。该 API 已有源码实现，但未运行测试或安全验收；Self-Service Portal 尚未切换调用该 API。
 - 以上是当前代码审查与首个 API 实现状态，不代表双 Portal 重构已经完成；旧 M19 的“单一 Portal Web 直接验证订户凭据且不调用 Portal UDP”方案已被本节用户最新决策取代，不得继续作为实现目标。
 
