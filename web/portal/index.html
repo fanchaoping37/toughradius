@@ -412,6 +412,7 @@
         return;
       }
       bindingToken = '';
+      $('password').value = '';
       pollCount = 0;
       showNotice('认证已通过', '接入设备已接受认证请求，正在等待 RADIUS Accounting 确认终端上线…', '等待确认');
       pollAccounting();
