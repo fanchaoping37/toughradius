@@ -44,11 +44,8 @@
 这是与 Auth Portal 分离的独立用户服务应用，职责包括：
 
 - 独立的用户登录页面、登录态恢复、退出和 Web 会话管理。
-- 用户资料、账户余额、套餐、额度和到期时间。
-- 在线状态（如产品页面需要展示，只读使用可信会话/Accounting 数据）、上网记录和用量。
-- 账单、消费流水、充值卡、订单和支付。
-- 用户密码修改。
-- 设备 / MAC 绑定管理（仅限已定义的用户授权业务能力）。
+- 当前交付范围：账号密码修改、当前账号 MAC 绑定 / 解绑、当前在线终端查询、对本人指定在线终端执行 Portal V2 下线。
+- 账户资料、余额、套餐、用量、账单、消费流水、充值卡、订单 / 支付及其他自助服务扩展暂不纳入本轮交付；后续按独立需求扩展。
 
 认证链路：
 
@@ -66,11 +63,11 @@
 关键边界：
 
 - Self-Service Portal 不直接访问 `radius_user.password`、`password_secret_ref`、CredentialSecret、SecretVault 或其他密码存储。
-- Self-Service Portal 不调用 NAS、Portal UDP、RADIUS Access-Request 或 RADIUS Authentication Pipeline。
+- Self-Service Portal 不发起 Portal Challenge/Auth，不直接访问 NAS UDP，不发送 RADIUS Access-Request / Disconnect，也不调用 RADIUS Authentication Pipeline。仅允许已登录订户对本人当前在线 Accounting 会话显式请求网络下线；后端从 `radius_online` 记录解析所属且已登记的 Portal NAS，并发送 Portal V2 `REQ_LOGOUT`。浏览器不得传入 NAS 地址或终端 IP。
 - 账号密码只在本次认证请求中传递；用户系统完成校验后不得返回密码、密码摘要、Secret 引用或可逆凭据。
 - 用户系统返回稳定用户 ID、规范化用户名、账号状态和必要的最小身份信息；自助服务后端据此创建自己的会话。
 - 修改密码也必须通过用户系统提供的受控凭据更新 API 完成；Self-Service Portal 不自行写密码表或 SecretVault。
-- Self-Service Portal 退出只撤销自己的 Web 会话，不触发 Portal Logout 或网络下线。
+- Self-Service Portal 退出只撤销自己的 Web 会话，不触发 Portal Logout 或网络下线；用户主动选择在线终端下线时才触发 Portal V2 `REQ_LOGOUT`，且最终离线状态以 Accounting 为准。
 
 ### 1.3 两个 Portal 的隔离要求
 
@@ -79,11 +76,11 @@
 | 浏览器页面 | 独立认证页面 | 独立自助服务页面 |
 | 账号密码用途 | 传递给 NAS | 调用用户系统认证 API 验证 |
 | 下游认证 | NAS → RADIUS | ToughRADIUS 用户认证 API |
-| Portal UDP | 使用 | 禁止使用 |
+| Portal UDP | 使用 | 仅用于本人在线会话的 `REQ_LOGOUT` |
 | RADIUS 数据面 | 不直接调用；由 NAS 发起 | 不调用 |
 | Web 会话 | Auth Portal 专用 | Self-Service Portal 专用 |
 | 登录态互认 | 不允许 | 不允许 |
-| 网络下线 | Portal UDP Logout | 不提供 |
+| 网络下线 | Portal UDP Logout | 仅本人指定在线会话的 Portal V2 Logout |
 | 自助服务 | 不提供 | 提供 |
 
 可以共用底层用户、套餐、账务、支付、Accounting 查询等领域服务，但不得共用浏览器页面、登录 API、会话令牌、认证状态机或跨 Portal 的身份授权上下文。
@@ -172,7 +169,7 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 ### 3.2 Self-Service Portal API
 
-当前前缀：`/api/v1/self-service`。现有自助服务 Handler 已迁移至该命名空间。
+当前前缀：`/api/v1/self-service`。本轮交付重点为改密、MAC 绑定管理、在线终端查询和 Portal V2 下线；购买订单 / 支付及其他自助扩展暂缓。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -251,7 +248,7 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
        └─ Self-Service Portal 后端调用用户系统认证 API
             ├─ 失败 → 显示通用认证失败
             └─ 成功 → 创建自助服务 Web 会话
-                 └─ 账户 / 资料 / 用量 / 账单 / 套餐 / 充值 / 设备
+                 └─ 密码 / MAC 绑定 / 在线终端 / 指定终端 Portal V2 下线
 退出
   └─ POST /self-service/logout
        └─ 撤销自助服务 Web 会话；不触发 Portal UDP / 网络下线
