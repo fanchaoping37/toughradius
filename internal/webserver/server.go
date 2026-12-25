@@ -85,6 +85,8 @@ var JwtSkipPrefix = []string{
 	// self-service API calls use signed subscriber Web sessions (see
 	// internal/portalweb and internal/adminapi/portal_web.go).
 	apiBasePath + "/portal/web",
+	// The subscriber-auth API uses its own server-to-server HMAC signature.
+	apiBasePath + "/internal/subscriber-auth",
 	// Provider callbacks authenticate with their own channel signature
 	// (WeChat v3 / Alipay RSA2 / campus-card HMAC) and cannot carry a
 	// management JWT. Signature and amount checks remain fail-closed in
