@@ -23,8 +23,8 @@ import (
 )
 
 // Self-Service Portal handlers own browser-facing subscriber self-service APIs only.
-// The login handler below remains a temporary migration step and must be replaced by the
-// dedicated user-system authentication API before this split is considered complete.
+// Login credentials are verified through the dedicated user-system authentication API;
+// password changes remain on the existing credential service until the M19.8 migration.
 // These handlers must never be called by Auth Portal or invoke Portal V2 / NAS operations.
 
 var (
