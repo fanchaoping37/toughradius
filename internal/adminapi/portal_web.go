@@ -14,7 +14,6 @@ import (
 	appconfig "github.com/talkincode/toughradius/v9/config"
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/billing"
-	"github.com/talkincode/toughradius/v9/internal/credential"
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
 	"github.com/talkincode/toughradius/v9/internal/subscriberauth"
@@ -23,8 +22,7 @@ import (
 )
 
 // Self-Service Portal handlers own browser-facing subscriber self-service APIs only.
-// Login credentials are verified through the dedicated user-system authentication API;
-// password changes remain on the existing credential service until the M19.8 migration.
+// Login and password changes cross the dedicated user-system API boundary.
 // These handlers must never be called by Auth Portal or invoke Portal V2 / NAS operations.
 
 const selfServiceRateLimitNamespace = "self-service"
@@ -181,7 +179,8 @@ func requireSelfServiceSession(c echo.Context) (*portalweb.Session, string, erro
 	if err := query.First(&subscriber).Error; err != nil || subscriber.Status != "enabled" {
 		return nil, "", errors.New("订户账号不可用")
 	}
-	// Resolve the current canonical username from the stable user ID.
+	// Resolve the current canonical username and stable ID from the user-system record.
+	session.UserID = subscriber.ID
 	session.Username = subscriber.Username
 	return session, token, nil
 }
@@ -266,7 +265,11 @@ func SelfServiceUsage(c echo.Context) error {
 	var account domain.BillingAccount
 	if err := GetDB(c).Where("username = ?", session.Username).First(&account).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ok(c, map[string]interface{}{"flows": []interface{}{}, "charges": []interface{}{}, "orders": []interface{}{}, "account": selfServiceAccountSummary(c, session.Username)})
+			return ok(c, map[string]interface{}{
+				"flows": []interface{}{}, "charges": []interface{}{}, "orders": []interface{}{},
+				"payments": []interface{}{}, "sessions": []interface{}{}, "accounting": []interface{}{},
+				"account": selfServiceAccountSummary(c, session.Username),
+			})
 		}
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询账户失败", nil)
 	}
@@ -282,7 +285,30 @@ func SelfServiceUsage(c echo.Context) error {
 	if err := GetDB(c).Where("account_id = ?", account.ID).Order("created_at DESC").Limit(20).Find(&orders).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询订单失败", nil)
 	}
-	return ok(c, map[string]interface{}{"flows": flows, "charges": charges, "orders": orders, "account": selfServiceAccountSummary(c, session.Username)})
+	var payments []domain.BillingPayment
+	if err := GetDB(c).Model(&domain.BillingPayment{}).
+		Select("payment_no", "order_no", "channel", "amount_fen", "sign_verified", "status", "notified_at", "created_at").
+		Where("order_no IN (?)", GetDB(c).Model(&domain.BillingOrder{}).Select("order_no").Where("account_id = ?", account.ID)).
+		Order("created_at DESC").Limit(20).Find(&payments).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询支付记录失败", nil)
+	}
+	var sessions []domain.RadiusOnline
+	if err := GetDB(c).Model(&domain.RadiusOnline{}).
+		Select("id", "username", "nas_id", "nas_addr", "framed_ipaddr", "mac_addr", "acct_session_id", "acct_session_time", "acct_input_total", "acct_output_total", "acct_start_time", "last_update").
+		Where("username = ?", session.Username).Order("acct_start_time DESC").Limit(20).Find(&sessions).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询在线会话失败", nil)
+	}
+	var accounting []domain.RadiusAccounting
+	if err := GetDB(c).Model(&domain.RadiusAccounting{}).
+		Select("id", "username", "acct_session_id", "nas_id", "nas_addr", "framed_ipaddr", "mac_addr", "acct_session_time", "acct_input_total", "acct_output_total", "acct_start_time", "acct_stop_time", "last_update").
+		Where("username = ?", session.Username).Order("acct_stop_time DESC").Limit(20).Find(&accounting).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询上网记录失败", nil)
+	}
+	return ok(c, map[string]interface{}{
+		"flows": flows, "charges": charges, "orders": orders, "payments": payments,
+		"sessions": sessions, "accounting": accounting,
+		"account": selfServiceAccountSummary(c, session.Username),
+	})
 }
 
 // SelfServicePlans lists only enabled plans; pricing rules are not exposed.
@@ -384,61 +410,68 @@ func SelfServiceCard(c echo.Context) error {
 	return ok(c, map[string]interface{}{"message": "充值成功"})
 }
 
-// SelfServicePassword changes the subscriber credential after verifying the current password.
-// The new value is stored as an SM4-GCM managed subscriber credential.
+// SelfServicePassword delegates credential mutation to the trusted user-system API.
 func SelfServicePassword(c echo.Context) error {
-	if !selfServiceAllow(c, "password") {
-		return selfServiceRateLimited(c)
-	}
+	if !selfServiceAllow(c, "password") { return selfServiceRateLimited(c) }
 	session, token, err := requireSelfServiceSession(c)
-	if err != nil {
-		return selfServiceSessionError(c, err)
-	}
+	if err != nil { return selfServiceSessionError(c, err) }
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 8192)
 	var payload struct {
-		CurrentPassword string `json:"current_password" validate:"required"`
-		NewPassword     string `json:"new_password" validate:"required,min=6,max=128"`
+		CurrentPassword string `json:"current_password" validate:"required,min=1,max=128"`
+		NewPassword string `json:"new_password" validate:"required,min=6,max=128"`
 	}
-	if err := c.Bind(&payload); err != nil {
-		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
-	}
-	if err := c.Validate(&payload); err != nil {
-		return handleValidationError(c, err)
-	}
-	var user domain.RadiusUser
-	if err := GetDB(c).Where("username = ?", session.Username).First(&user).Error; err != nil {
-		return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在", nil)
-	}
-	manager, err := credential.New(GetDB(c))
-	if err != nil {
-		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码服务暂不可用", nil)
-	}
-	if !manager.VerifyPassword(c.Request().Context(), &user, payload.CurrentPassword) {
+	if err := c.Bind(&payload); err != nil { return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil) }
+	if err := c.Validate(&payload); err != nil { return handleValidationError(c, err) }
+	client, err := selfServiceAuthAPIClient(c)
+	if err != nil { return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用，请稍后重试", nil) }
+	err = client.ChangePassword(c.Request().Context(), session.UserID, payload.CurrentPassword, payload.NewPassword)
+	switch {
+	case errors.Is(err, subscriberauth.ErrPasswordMismatch):
 		selfServiceAudit(c, session.Username, "self_service:password", "status=rejected reason=current_password_mismatch")
 		return fail(c, http.StatusForbidden, "PASSWORD_MISMATCH", "当前密码不正确", nil)
-	}
-	if payload.NewPassword == payload.CurrentPassword {
-		selfServiceAudit(c, session.Username, "self_service:password", "status=rejected reason=password_unchanged")
+	case errors.Is(err, subscriberauth.ErrPasswordUnchanged):
 		return fail(c, http.StatusBadRequest, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同", nil)
-	}
-	sourceIP, _ := selfServiceClientIP(c)
-	record, err := manager.SetPasswordWithRef(c.Request().Context(), user.ID, user.PasswordSecretRef, payload.NewPassword, "portal-web:"+session.Username, sourceIP)
-	if err != nil {
-		return fail(c, http.StatusInternalServerError, "CREDENTIAL_STORE_FAILED", "密码安全存储失败", nil)
-	}
-	now := time.Now().UTC()
-	res := GetDB(c).Model(&domain.RadiusUser{}).
-		Where("id = ? AND password = ? AND password_secret_ref = ?", user.ID, user.Password, user.PasswordSecretRef).
-		Updates(map[string]interface{}{"password_hash": "", "password_secret_ref": record.SecretRef, "password": "", "updated_at": now})
-	if res.Error != nil {
-		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "密码修改失败", nil)
-	}
-	if res.RowsAffected != 1 {
-		selfServiceAudit(c, session.Username, "self_service:password", "status=rejected reason=concurrent_password_change")
+	case errors.Is(err, subscriberauth.ErrConcurrentPasswordChange):
 		return fail(c, http.StatusConflict, "PASSWORD_CHANGED", "密码状态已变化，请重新登录后重试", nil)
+	case errors.Is(err, subscriberauth.ErrRateLimited):
+		return selfServiceRateLimited(c)
+	case err != nil:
+		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用，请稍后重试", nil)
 	}
 	selfService().Revoke(token)
+	selfService().RevokeUser(session.UserID)
 	selfServiceAudit(c, session.Username, "self_service:password", "status=changed")
 	return ok(c, map[string]interface{}{"message": "密码已修改，请重新登录", "reauth_required": true})
+}
+
+// SelfServiceDevices returns only the current subscriber's registered MAC binding.
+func SelfServiceDevices(c echo.Context) error {
+	if !selfServiceAllow(c, "devices") { return selfServiceRateLimited(c) }
+	session, _, err := requireSelfServiceSession(c)
+	if err != nil { return selfServiceSessionError(c, err) }
+	var user domain.RadiusUser
+	if err := GetDB(c).Select("id", "mac_addr", "bind_mac", "status").Where("id = ?", session.UserID).First(&user).Error; err != nil {
+		return fail(c, http.StatusNotFound, "USER_NOT_FOUND", "用户不存在", nil)
+	}
+	devices := []map[string]interface{}{}
+	if strings.TrimSpace(user.MacAddr) != "" && user.BindMac > 0 {
+		devices = append(devices, map[string]interface{}{"mac": user.MacAddr, "status": "bound"})
+	}
+	return ok(c, map[string]interface{}{"devices": devices})
+}
+
+// SelfServiceUnbindDevice clears only the calling subscriber's own MAC binding.
+func SelfServiceUnbindDevice(c echo.Context) error {
+	if !selfServiceAllow(c, "device-unbind") { return selfServiceRateLimited(c) }
+	session, _, err := requireSelfServiceSession(c)
+	if err != nil { return selfServiceSessionError(c, err) }
+	result := GetDB(c).Model(&domain.RadiusUser{}).
+		Where("id = ? AND status = ? AND mac_addr <> ? AND bind_mac > 0", session.UserID, "enabled", "").
+		Updates(map[string]interface{}{"mac_addr": "", "bind_mac": 0, "updated_at": time.Now().UTC()})
+	if result.Error != nil { return fail(c, http.StatusInternalServerError, "DEVICE_UNBIND_FAILED", "设备解绑失败", nil) }
+	if result.RowsAffected == 0 { return fail(c, http.StatusConflict, "DEVICE_NOT_BOUND", "当前账户没有可解绑的设备", nil) }
+	selfServiceAudit(c, session.Username, "self_service:device_unbind", "status=success")
+	return ok(c, map[string]interface{}{"success": true, "message": "设备 MAC 绑定已解除"})
 }
 
 func registerSelfServiceRoutes() {
@@ -451,4 +484,6 @@ func registerSelfServiceRoutes() {
 	webserver.ApiPOST("/self-service/orders", SelfServiceOrder)
 	webserver.ApiPOST("/self-service/card", SelfServiceCard)
 	webserver.ApiPOST("/self-service/password", SelfServicePassword)
+	webserver.ApiGET("/self-service/devices", SelfServiceDevices)
+	webserver.ApiPOST("/self-service/devices/unbind", SelfServiceUnbindDevice)
 }
