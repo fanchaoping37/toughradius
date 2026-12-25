@@ -192,7 +192,7 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 所有业务身份均从 Self-Service Portal 自己的会话取得，不接受客户端传入 username / user_id / account_id 覆盖会话身份。
 
-在线终端下线流程：后端先以当前会话用户名和 `radius_online.id` 查询精确在线记录；要求记录具有 `Acct-Session-Id` 和 IPv4 `Framed-IP-Address`，再从该记录的 `NAS-IP-Address`（缺失时才回退 `NAS-Packet-Src-IP-Address`）解析 NAS IPv4，并匹配数据库中 `status=enabled` 的 `portal_nas` 登记。只有该 NAS 已注册到 Portal V2 服务时才调用 `internal/portal.Service.Logout` 发送 `REQ_LOGOUT`。浏览器不得指定 NAS / IP / Acct-Session-Id；未登记 Portal NAS、地址不完整或会话不属于当前用户时拒绝下线。成功 ACK 返回 `logout_pending`，超时返回 `unknown`；两者都不删除或伪造 `radius_online` / Accounting 数据，页面必须继续以 Accounting 在线事实刷新状态。此操作是 Self-Service 对自身会话的授权网络控制，不是 RADIUS Disconnect，也不改变 Self-Service Logout 只撤销 Web Token 的语义。
+在线终端下线流程：后端先以当前会话用户名和 `radius_online.id` 查询精确在线记录；要求记录具有 `Acct-Session-Id` 和 IPv4 `Framed-IP-Address`，再从该记录的 `NAS-IP-Address`（缺失时才回退 `NAS-Packet-Src-IP-Address`）解析 NAS IPv4，并匹配数据库中 `status=enabled` 的 `portal_nas` 登记。只有该 NAS 已注册到 Portal V2 服务时才调用 `internal/portal.Service.Logout` 发送 `REQ_LOGOUT`。浏览器不得指定 NAS / IP / Acct-Session-Id；未登记 Portal NAS、地址不完整或会话不属于当前用户时拒绝下线。Portal V2 `REQ_LOGOUT` 只能按 NAS + terminal IP 定位，协议本身不携带 RADIUS `Acct-Session-Id`；因此后端还会检查同一 NAS / terminal IP 是否只对应一条当前在线会话，存在歧义时拒绝下线，避免误断其他会话。成功 ACK 返回 `logout_pending`，超时返回 `unknown`；两者都不删除或伪造 `radius_online` / Accounting 数据，页面必须继续以 Accounting 在线事实刷新状态。此操作是 Self-Service 对自身会话的授权网络控制，不是 RADIUS Disconnect，也不改变 Self-Service Logout 只撤销 Web Token 的语义。
 
 订单创建不等于支付完成；Self-Service 当前只读取已有支付记录并创建待支付订单，不自行模拟支付成功。支付跳转 / 收银台入口仍须接入既有支付渠道能力，渠道回调和账务入账继续由既有支付闭环处理。充值卡兑换必须限流、幂等（按既有机制）并审计。
 
