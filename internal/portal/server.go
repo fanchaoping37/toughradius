@@ -703,20 +703,21 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 	if userIP == nil || userIP.To4() == nil {
 		return errors.New("portal: user IP must be IPv4")
 	}
+	key := portalSessionKey(nasHost(nas, s.cfg.NASPort), userIP.String())
 	s.mu.RLock()
-	serial, ok := s.byNASUserIP[portalSessionKey(nasHost(nas, s.cfg.NASPort), userIP.String())]
+	serial, hasSession := s.byNASUserIP[key]
 	s.mu.RUnlock()
-	if !ok {
-		return ErrNoSession
-	}
+
 	logoutSerial := s.nextSerial()
 	p := NewPacket(TypeReqLogout, 0, logoutSerial, 0, userIP, 0)
 	if _, err := s.sendAndWait(nas, p); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	delete(s.byNASUserIP, portalSessionKey(nasHost(nas, s.cfg.NASPort), userIP.String()))
-	delete(s.sessions, serial)
+	delete(s.byNASUserIP, key)
+	if hasSession {
+		delete(s.sessions, serial)
+	}
 	s.mu.Unlock()
 	return nil
 }
