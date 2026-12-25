@@ -174,8 +174,9 @@ type RadiusdConfig struct {
 	Debug bool `yaml:"debug" json:"debug"`
 }
 
-// PortalConfig controls the Huawei/CMCC Portal V2 UDP protocol server and the
-// hosted subscriber login pages.
+// PortalConfig controls the Huawei/CMCC Portal V2 UDP protocol server used by the
+// Auth Portal backend to exchange packets with NAS devices. It does not configure
+// the separate Self-Service Portal browser application.
 //
 // Port layout (mainstream commercial products: Huawei iMaster NCE-Campus /
 // S-series / WAC, H3C iMC / AC, Volcano Engine Feilian). It is NOT split:
