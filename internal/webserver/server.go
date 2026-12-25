@@ -345,7 +345,7 @@ func (s *AdminServer) setupPortalStaticApplication(
 		return
 	}
 	render := func(c echo.Context) error {
-		file, err := fsys.Open("/index.html")
+		file, err := fsys.Open("index.html")
 		if err != nil {
 			return c.String(http.StatusNotFound, name+" page not found")
 		}
@@ -362,7 +362,7 @@ func (s *AdminServer) setupPortalStaticApplication(
 		if requestPath == "" || requestPath == "/" {
 			return render(c)
 		}
-		file, openErr := fsys.Open(requestPath)
+		file, openErr := fsys.Open(strings.TrimPrefix(requestPath, "/"))
 		if openErr != nil {
 			return render(c)
 		}
