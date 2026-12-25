@@ -88,6 +88,7 @@ func trustedProxyAddress(ip string, trustedProxies []string) (bool, error) {
 	if parsed == nil || parsed.To4() == nil {
 		return false, errors.New("portal-web: invalid proxy peer address")
 	}
+	matched := false
 	for _, raw := range trustedProxies {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
@@ -99,7 +100,7 @@ func trustedProxyAddress(ip string, trustedProxies []string) (bool, error) {
 				return false, errors.New("portal-web: trusted proxy CIDR must be valid IPv4")
 			}
 			if network.Contains(parsed) {
-				return true, nil
+				matched = true
 			}
 			continue
 		}
@@ -108,10 +109,10 @@ func trustedProxyAddress(ip string, trustedProxies []string) (bool, error) {
 			return false, errors.New("portal-web: trusted proxy address must be valid IPv4")
 		}
 		if proxyIP.To4().Equal(parsed.To4()) {
-			return true, nil
+			matched = true
 		}
 	}
-	return false, nil
+	return matched, nil
 }
 
 // ResolveClientIPv4 resolves the browser's IPv4 address from the TCP peer.
@@ -136,16 +137,8 @@ func ResolveClientIPv4(remoteAddr, forwardedFor string, trustedProxies []string)
 	}
 
 	chain := strings.Split(forwardedFor, ",")
-	forwarded := make([]string, 0, len(chain))
-	for _, item := range chain {
-		ip, err := RemoteIPv4(strings.TrimSpace(item))
-		if err != nil {
-			return "", errors.New("portal-web: invalid X-Forwarded-For chain")
-		}
-		forwarded = append(forwarded, ip)
-	}
 	current := peerIP
-	for i := len(forwarded) - 1; i >= 0; i-- {
+	for i := len(chain) - 1; i >= 0; i-- {
 		isTrusted, err := trustedProxyAddress(current, trustedProxies)
 		if err != nil {
 			return "", err
@@ -153,7 +146,17 @@ func ResolveClientIPv4(remoteAddr, forwardedFor string, trustedProxies []string)
 		if !isTrusted {
 			return current, nil
 		}
-		current = forwarded[i]
+		current, err = RemoteIPv4(strings.TrimSpace(chain[i]))
+		if err != nil {
+			return "", errors.New("portal-web: invalid X-Forwarded-For chain")
+		}
+	}
+	isTrusted, err = trustedProxyAddress(current, trustedProxies)
+	if err != nil {
+		return "", err
+	}
+	if isTrusted {
+		return "", errors.New("portal-web: X-Forwarded-For chain contains no untrusted client address")
 	}
 	return current, nil
 }
