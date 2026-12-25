@@ -12,7 +12,6 @@ type PortalNas struct {
 	Addr      string    `json:"addr" form:"addr"`                  // device IP or hostname
 	Port      int       `json:"port" form:"port"`                  // device Portal port (default 2000)
 	Secret    string    `gorm:"column:secret" json:"-" form:"-"` // legacy DB field; never used or exposed by Portal V2
-	LoginPath string    `json:"login_path" form:"login_path"`      // hosted login page path, e.g. /indexv1
 	Status    string    `gorm:"index" json:"status" form:"status"` // enabled | disabled
 	Remark    string    `json:"remark" form:"remark"`
 	CreatedAt time.Time `json:"created_at"`
@@ -22,9 +21,9 @@ type PortalNas struct {
 // TableName specifies the Portal NAS table name.
 func (PortalNas) TableName() string { return "portal_nas" }
 
-// PortalMacBinding records terminal MAC context observed after a successful
-// Portal Web login. It is retained for Portal-side administration and history;
-// Type 48 MAC binding lookups use RadiusUser.MacAddr as their sole authority.
+// PortalMacBinding is a legacy administration record retained for historical
+// data. Portal Web no longer creates terminal records; Type 48 MAC binding
+// lookups use RadiusUser.MacAddr as their sole authority.
 type PortalMacBinding struct {
 	ID        int64     `json:"id,string" form:"id"`
 	MAC       string    `gorm:"index" json:"mac" form:"mac"`
