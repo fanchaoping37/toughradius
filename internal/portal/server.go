@@ -99,6 +99,7 @@ type Session struct {
 	Challenge []byte
 	UpdatedAt time.Time
 	NASHost   string
+	AuthState string
 }
 
 type pendingRequest struct {
@@ -606,6 +607,7 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 		Challenge: append([]byte(nil), challenge...),
 		UpdatedAt: time.Now(),
 		NASHost:   nasHost(nas, s.cfg.NASPort),
+		AuthState: "challenge_ready",
 	}
 	s.mu.Lock()
 	s.sessions[serial] = session
@@ -768,6 +770,27 @@ func (s *Server) SessionByIP(userIP string) (*Session, bool) {
 func portalSessionKey(nasHost string, userIP net.IP) string {
 	return nasHost + "|" + userIP.To4().String()
 }
+
+// SetSessionAuthState updates the in-memory Portal transaction state for one NAS and terminal IP.
+func (s *Server) SetSessionAuthState(nasAddr string, userIP net.IP, state string) {
+	host := nasAddr
+	if h, _, err := net.SplitHostPort(nasAddr); err == nil {
+		host = h
+	}
+	if userIP == nil || userIP.To4() == nil || state == "" {
+		return
+	}
+	key := portalSessionKey(host, userIP)
+	s.mu.Lock()
+	if serial, ok := s.byNASUserIP[key]; ok {
+		if session := s.sessions[serial]; session != nil && session.NASHost == host {
+			session.AuthState = state
+			session.UpdatedAt = time.Now()
+		}
+	}
+	s.mu.Unlock()
+}
+
 
 func (s *Server) cleanupLoop() {
 	ticker := time.NewTicker(time.Minute)
