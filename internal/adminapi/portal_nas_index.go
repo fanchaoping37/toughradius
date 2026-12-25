@@ -322,43 +322,34 @@ func authPortalLogin(c echo.Context) error {
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal UDP 服务未启用", nil)
 	}
 	nasAddr := authPortalNASAddress(resolved.NAS)
-	nas, err := svc.Server.ResolveNAS(nasAddr)
-	if err != nil {
-		return fail(c, http.StatusServiceUnavailable, "PORTAL_NAS_UNAVAILABLE", "路径映射对应的 NAS 未注册到 Portal 服务", nil)
-	}
-	session, err := svc.Server.Challenge(nas, username, resolved.IP)
+	result, err := svc.AuthenticateCredential(nasAddr, resolved.IP.String(), username, payload.Password)
 	if err != nil {
 		if errors.Is(err, portal.ErrRequestTimeout) {
 			setAuthPortalState(resolved, "unknown")
 			return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
-				"state": "unknown", "message": "Challenge 请求已发送但 NAS 响应超时，结果暂时未知",
+				"state": "unknown", "message": "Portal 请求已发送但 NAS 响应超时，结果暂时未知",
 			}})
 		}
-		setAuthPortalState(resolved, "rejected")
-		return fail(c, http.StatusBadGateway, "PORTAL_CHALLENGE_FAILED", "NAS 未能完成 Portal Challenge", nil)
-	}
-	code, info, err := svc.Server.Authenticate(nas, resolved.IP, username, payload.Password, false)
-	if err != nil {
-		if errors.Is(err, portal.ErrRequestTimeout) {
-			setAuthPortalState(resolved, "unknown")
-			svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "unknown")
-			return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
-				"state": "unknown", "message": "Auth 请求已发送但 NAS 响应超时，结果暂时未知",
-			}})
+		if errors.Is(err, portal.ErrNASNotFound) {
+			return fail(c, http.StatusServiceUnavailable, "PORTAL_NAS_UNAVAILABLE", "路径映射对应的 NAS 未注册到 Portal 服务", nil)
+		}
+		if errors.Is(err, portal.ErrNASRejected) || errors.Is(err, portal.ErrNoChallenge) {
+			setAuthPortalState(resolved, "rejected")
+			return ok(c, map[string]interface{}{
+				"state": "rejected", "portal_state": "rejected",
+				"message": "NAS 未能完成 Portal Challenge",
+			})
 		}
 		setAuthPortalState(resolved, "unknown")
-		svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "unknown")
 		return fail(c, http.StatusBadGateway, "PORTAL_AUTH_UNKNOWN", "Portal Auth 交互结果暂时无法确认", nil)
 	}
-	if code != portal.ErrSuccess && code != portal.ErrLinkEstablished {
-		svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "rejected")
+	if !result.Authenticated {
 		setAuthPortalState(resolved, "rejected")
 		return ok(c, map[string]interface{}{
 			"state": "rejected", "portal_state": "rejected",
-			"message": "NAS 拒绝了 Portal 认证请求：" + info,
+			"message": "NAS 拒绝了 Portal 认证请求：" + result.NASInfo,
 		})
 	}
-	svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "portal_accepted")
 	setAuthPortalState(resolved, "portal_accepted")
 	return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
 		"state": "portal_accepted", "portal_state": "accepted", "network_state": "pending",
