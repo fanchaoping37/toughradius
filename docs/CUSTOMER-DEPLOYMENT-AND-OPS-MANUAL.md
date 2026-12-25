@@ -48,7 +48,6 @@
 - **北向开放 API**：AppKey + HMAC-SHA256 签名、Nonce 防重放、QPS 限流、幂等键、审计。
 - **用户 Portal Web**：本系统通过 `/portal` 托管独立浏览器登录与自助服务，提供个人资料、账户、用量、账单、订单、套餐、充值卡和密码修改。Web 登录直接校验订户托管凭据，不调用 Portal V2 UDP 或 RADIUS 认证管线；Web 退出不影响网络会话。
   每台 NAS 配置一个；NAS 只负责推送该 URL 并执行 Portal V2 / RADIUS 交互，最终成功或失败以 NAS ACK_AUTH 为准。
-  支持 NAS 推送（终端信息取 URL 参数）与用户主动访问（终端 IP 取请求源地址、目标 NAS 由页面路径识别）两种入口。
 
 ### 1.2 本系统不负责什么（请勿按"已交付"验收）
 
@@ -893,7 +892,7 @@ systemctl start toughradius
 | Portal Web 客户端限流异常 | 反向代理地址未加入可信代理 allowlist，或 X-Forwarded-For 链不完整 | 配置 `web.trusted_proxies`；不得信任任意 forwarded header |
 | 套餐订单创建成功但不能支付 | 当前 Portal Web 只创建订单，用户侧支付跳转/二维码尚未接入 | 以订单状态为准；等待 M19.8 支付闭环，不要将 pending 订单视为充值成功 |
 | Portal MAC 绑定查询未命中 | `mac_auth_enabled=false`、RADIUS 用户未配置匹配的 `mac_addr`、MAC 重复或状态禁用 | 启用 Type 48 查询；检查 `radius_user.mac_addr`、`bind_mac=1`、用户状态与唯一性；Type 48 MAC 为 TLV 0x0b 六字节；确认 Type 49 ErrCode |
-| 自助服务 401 | 自助令牌过期、被下线撤销、终端 IP 变更 | 重新登录；确认 `TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS` 与多实例 sticky 路由 |
+| 自助服务 401 | Web token 过期或已撤销 | 重新登录；确认 `web.session_hours`，多实例部署需共享令牌撤销状态或使用粘性路由 |
 | Webhook 一直 `failed`/`dead` | 接收端非 2xx、验签失败、网络不可达 | 用探针事件复现；按原始 body 验签；查看投递账本 `last_error` |
 | 支付回调 401 | 渠道签名/金额不匹配、时间窗或证书配置错误 | 核对渠道凭证与回调原文；不得跳过验签 |
 | License `invalid` | 验签密钥与签发密钥不一致、过期、撤销、节点数超限 | 核对 `TOUGHRADIUS_LICENSE_KEY` 与 payload；重新安装有效 License |
