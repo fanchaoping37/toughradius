@@ -13,8 +13,8 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/domain"
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
 	"github.com/talkincode/toughradius/v9/internal/subscriberauth"
-	"github.com/talkincode/toughradius/v9/pkg/common"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
+	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
 const subscriberAuthVerifyPath = "/api/v1/internal/subscriber-auth/verify"
@@ -83,9 +83,9 @@ func verifySubscriberCredentials(c echo.Context) error {
 	return ok(c, map[string]interface{}{
 		"authenticated": true,
 		"subject": map[string]interface{}{
-			"user_id": strconv.FormatInt(identity.UserID, 10),
+			"user_id":  strconv.FormatInt(identity.UserID, 10),
 			"username": identity.Username,
-			"status": identity.Status,
+			"status":   identity.Status,
 		},
 	})
 }
