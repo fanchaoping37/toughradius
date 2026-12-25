@@ -13,10 +13,11 @@ import (
 	"time"
 )
 
-// TicketManager issues one-time, short-lived authentication tickets binding
-// the external login page's challenge to a user IP (and optionally MAC).
-// SRS §9.2 requires an auth_ticket with one-time use and short TTL so a stolen
-// portal session cannot be replayed at the NAS authentication endpoint.
+// TicketManager issues one-time, short-lived server-internal Auth Portal
+// challenge tickets binding the challenge to username, terminal IP, optional
+// MAC, and challenge serial. Tickets are consumed by the same backend request;
+// they are not browser login tokens or Self-Service sessions. The separate
+// signing domain and one-time use prevent cross-purpose acceptance and replay.
 type TicketManager struct {
 	secret []byte
 	ttl    time.Duration
