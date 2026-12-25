@@ -81,9 +81,9 @@ var JwtSkipPrefix = []string{
 	apiBasePath + "/auth/login",
 	apiBasePath + "/auth/refresh",
 	apiBasePath + "/open",
-	// The hosted subscriber Portal page has no management JWT. Its calls are
-	// authenticated by short-lived NAS binding tokens and signed subscriber
-	// sessions (see internal/portalweb and internal/adminapi/portal_web.go).
+	// The browser-facing Portal Web application has no management JWT. Its
+	// self-service API calls use signed subscriber Web sessions (see
+	// internal/portalweb and internal/adminapi/portal_web.go).
 	apiBasePath + "/portal/web",
 	// Provider callbacks authenticate with their own channel signature
 	// (WeChat v3 / Alipay RSA2 / campus-card HMAC) and cannot carry a
