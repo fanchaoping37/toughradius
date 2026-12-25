@@ -12,7 +12,7 @@
 2. 每个里程碑必须拆分为可独立交付、可回滚、可验证的 MVP 子任务。
 3. 状态流转：`计划中 → 进行中 → 源码已提交 / 待验证 → 已验收`；以 `develop` 为唯一开发分支，是否运行测试/CI 严格遵循用户当前指令。
 4. 严禁触碰非目标方向（见功能清单 `TR-N001`~`TR-N006`）：支付/订单、CRM/工单、通用监控平台、多租户 SaaS、重写协议栈或管理框架、托管式 Captive Portal 产品。
-5. 所有改动从最新 `develop` 创建短期功能分支，通过 Pull Request 合入 `develop`；不得直接推送 `develop`。用户明确要求不测试时，不运行测试、构建或 lint，也不得声称验证通过。
+5. `develop` 是唯一开发与集成分支，代码和文档改动均在 `develop` 上完成；不创建或继续使用功能分支。`main` 仅作为主分支，不在 `main` 开发；其他分支如有变更必须合并回 `develop`。用户明确要求不测试时，不运行测试、构建或 lint，也不得声称验证通过。
 6. **自我迭代**：每交付一个子任务后，勾选、更新里程碑状态、回填/拆分/重排子任务，并把新发现需求经功能清单纳入，保持本路线图与清单自洽。
 7. **交付记录密度**：已交付子任务只保留结果、证据、剩余风险与可追溯入口；长篇实现过程优先沉淀到 PR、提交记录或后续 changelog，避免路线图退化为执行日志。
 8. **任务选择规则**：开发任务优先选择最高优先级里程碑中第一个未勾选且未标注 `阻塞` / `待证据` 的子任务；被阻塞任务保留原因，但不阻塞后续可执行项。
@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | 进行中（M19.5 已合入 develop、源码未验证；M19.6 Self-Service 登录已在功能分支实现、未验证） |
+| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | 源码已合入 develop、待验证（M19.5 PR #6；M19.6 PR #7） |
 
 ---
 
@@ -420,12 +420,12 @@
 - [x] M19.3 实现 ToughRADIUS 用户系统独立认证 API：`POST /api/v1/internal/subscriber-auth/verify`；通过独立 `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET` 与 HMAC-SHA256 时间戳签名验证服务端身份，限制请求体与调用频率；内部调用 `internal/subscriberauth` / Credential / SecretVault，统一失败语义，只返回用户 ID、用户名和状态，不向调用方暴露凭据。**代码已提交，未运行测试、构建或安全联调，待验证。**
 - [x] M19.4 拆分静态资源和浏览器入口：将原 `web/portal/index.html` 迁移至 `web/portal/self-service/index.html`；新增 `web/portal/auth/index.html`；静态入口分别为 `/portal/self-service` 与 `/portal/auth`；浏览器 API 分别使用 `/api/v1/self-service/*` 与 `/api/v1/auth-portal/*`；旧 `/portal` 仅重定向至自助服务入口。Auth Portal API 在 M19.4 阶段为占位接口，已由 M19.5 实现。**代码已合入 develop，未运行测试、构建、浏览器或 NAS 联调，待验证。**
 - [x] M19.5 实现 Auth Portal 后端编排：新增全局唯一 Portal path index → PortalNas 映射、管理员 CRUD 与管理端入口映射页面；浏览器从 `/portal/auth/{index}` 读取 index，后端以可信客户端 IPv4 + 映射 NAS IP 执行 CHAP Challenge/Auth/AFF_ACK_AUTH；Portal 会话键为 NAS IP + 终端 IP；状态区分 Portal ACK 与 Accounting 在线/离线事实；Logout 使用同一 index 和 NAS 关联。**PR #6 已合入 develop（合并提交 `6ad622b`）；未执行测试、构建、浏览器或 NAS 联调，Accounting 字段与真实 NAS 行为仍待验证。**
-- [ ] M19.6 实现 Self-Service Portal 登录：后端通过 HMAC-SHA256 服务身份签名调用 M19.3 `POST /api/v1/internal/subscriber-auth/verify`，只消费返回的稳定用户 ID / 规范用户名 / 状态；成功后创建带稳定 UserID 的 Self-Service Web 会话；登录 Handler 不得直接查询密码字段或调用 Credential / SecretVault。**当前功能分支 `feature/m19-6-self-service-auth` 已完成源码实现，未执行测试、构建或服务端 HTTP 验证。**
+- [x] M19.6 实现 Self-Service Portal 登录：后端通过 HMAC-SHA256 服务身份签名调用 M19.3 `POST /api/v1/internal/subscriber-auth/verify`，只消费返回的稳定用户 ID / 规范用户名 / 状态；成功后创建带稳定 UserID 的 Self-Service Web 会话；登录 Handler 不得直接查询密码字段或调用 Credential / SecretVault。**PR #7 已合入 develop（合并提交 `d7cbb44396d7d4993c005f555406af218a934c7b`）；未执行测试、构建、Lint 或服务端 HTTP 验证，源码已合入但未验收。**
 - [ ] M19.7 拆分两套 Token / Session / Cookie / 撤销 / 限流命名空间，确保令牌不可互认；Auth Portal 网络下线与 Self-Service Portal Web 退出完全分离。
 - [ ] M19.8 将用户资料、账户、套餐、用量、Accounting 记录、账单、消费流水、充值卡、订单/支付、改密和设备/MAC 管理接入 Self-Service Portal；复用既有领域服务，密码修改经用户系统接口完成。
 - [ ] M19.9 完成安全与状态闭环验收：Portal ACK、RADIUS Access-Accept、Accounting Start/Stop 分别表达；网络在线状态以 Accounting 事实为准；未知/超时不得伪装为失败或成功。
 - [ ] M19.10 补齐认证 API、两个 Portal 登录态隔离、数据越权、下线、支付和多实例状态一致性验收。测试/构建/联调是否执行以用户当前指令为准。
 
-**当前代码审查结论**：M19.5 已合入 `develop`：`internal/adminapi/portal_nas_index.go` 提供管理员保护的 path index CRUD；`internal/adminapi/auth_portal.go` 提供按 index 定位 NAS 的登录、状态和 Logout；Portal 临时会话键为 NAS IP + 终端 IP；在线/离线以匹配 NAS 与终端 IP 的 Accounting 事实为准。M19.6 功能分支已将 Self-Service 登录改为调用 M19.3 HMAC 服务端认证 API，并将稳定 UserID 写入新会话；登录路径不再直接调用 credential.Manager。改密仍待 M19.8，两套 Token / Session 最终隔离仍待 M19.7。M19.5 / M19.6 均未执行测试或联调，不得标记为已验收。
+**当前代码审查结论**：M19.5 已合入 `develop`：`internal/adminapi/portal_nas_index.go` 提供管理员保护的 path index CRUD；`internal/adminapi/auth_portal.go` 提供按 index 定位 NAS 的登录、状态和 Logout；Portal 临时会话键为 NAS IP + 终端 IP；在线/离线以匹配 NAS 与终端 IP 的 Accounting 事实为准。M19.6 已随 PR #7 合入 develop（`d7cbb44396d7d4993c005f555406af218a934c7b`）：Self-Service 登录调用 M19.3 HMAC 服务端认证 API，并将稳定 UserID 写入新会话；登录路径不再直接调用 credential.Manager。改密仍待 M19.8，两套 Token / Session 最终隔离仍待 M19.7。M19.5 / M19.6 均未执行测试或联调，不得标记为已验收。
 
 **验收口径**：Auth Portal 只能通过 Portal UDP 与 NAS 交互，NAS 独立向 RADIUS 发起认证；Self-Service Portal 只能通过用户系统认证 API 验证账号密码，不直接接触密码存储；两套页面、API、令牌和会话完全隔离；网络下线与 Web 退出互不影响。未执行的测试、构建、浏览器或设备验收必须如实标记。
