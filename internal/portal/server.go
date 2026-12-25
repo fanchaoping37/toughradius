@@ -707,17 +707,22 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 	serial, ok := s.byNASUserIP[key]
 	session := s.sessions[serial]
 	s.mu.RUnlock()
-	if !ok || session == nil || session.NASHost != host {
+	if ok && (session == nil || session.NASHost != host) {
 		return ErrNoSession
 	}
+	// REQ_LOGOUT carries the terminal IP and does not require a prior
+	// Challenge ReqID. Allow a mapped NAS logout after process restart even
+	// when the in-memory Portal transaction has expired.
 	logoutSerial := s.nextSerial()
 	p := NewPacket(TypeReqLogout, 0, logoutSerial, 0, userIP, 0)
 	if _, err := s.sendAndWait(nas, p); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	delete(s.byNASUserIP, key)
-	delete(s.sessions, serial)
+	if ok {
+		delete(s.byNASUserIP, key)
+		delete(s.sessions, serial)
+	}
 	s.mu.Unlock()
 	return nil
 }
