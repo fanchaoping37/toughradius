@@ -12,7 +12,7 @@
 2. 每个里程碑必须拆分为可独立交付、可回滚、可验证的 MVP 子任务。
 3. 状态流转：`计划中 → 进行中 → 源码已提交 / 待验证 → 已验收`；以 `develop` 为唯一开发分支，是否运行测试/CI 严格遵循用户当前指令。
 4. 严禁触碰非目标方向（见功能清单 `TR-N001`~`TR-N006`）：支付/订单、CRM/工单、通用监控平台、多租户 SaaS、重写协议栈或管理框架、托管式 Captive Portal 产品。
-5. 所有后续代码直接提交 `develop`，不新建功能分支、不创建 PR；用户明确要求不测试时，不运行测试、构建或 lint，也不得声称验证通过。
+5. 所有改动从最新 `develop` 创建短期功能分支，通过 Pull Request 合入 `develop`；不得直接推送 `develop`。用户明确要求不测试时，不运行测试、构建或 lint，也不得声称验证通过。
 6. **自我迭代**：每交付一个子任务后，勾选、更新里程碑状态、回填/拆分/重排子任务，并把新发现需求经功能清单纳入，保持本路线图与清单自洽。
 7. **交付记录密度**：已交付子任务只保留结果、证据、剩余风险与可追溯入口；长篇实现过程优先沉淀到 PR、提交记录或后续 changelog，避免路线图退化为执行日志。
 8. **任务选择规则**：开发任务优先选择最高优先级里程碑中第一个未勾选且未标注 `阻塞` / `待证据` 的子任务；被阻塞任务保留原因，但不阻塞后续可执行项。
@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Portal Web 浏览器端独立登录与用户自助服务 | TR-F007 / TR-F018 / TR-F022 | P1 | 范围/API、Handler、页面、会话令牌和配置已重构；支付跳转与验收待完成 |
+| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | 架构决策与文档契约已冻结；现有单 Portal 实现待按新边界重构 |
 
 ---
 
@@ -367,7 +367,7 @@
 - [x] M17.2 密码修改增加确认密码、长度/重复密码检查、当前密码条件更新、失败原因反馈与不含口令的审计日志。
 - [x] M17.2a **本地订户凭据安全迁移**：已由 M18 统一为 SM4-GCM 可逆托管，PAP / CHAP / MS-CHAP 均在认证管线内解析原口令。
 - [x] M17.3 自助服务展示账户资料、充值流水（`recharge` / `card_redeem`）、资产流水、账单与最近订单；订单按当前令牌账号查询。
-- [x] M17.4（历史实现，已由 M19 新边界取代）旧 Portal 页面用户主动下线状态反馈；当前 Portal Web 退出仅清除 Web 登录会话，不执行网络下线。
+- [x] M17.4（历史单页实现，已由 M19 双 Portal 边界取代）旧 Portal 页面曾混合展示在线状态与下线反馈；当前架构中 Auth Portal 通过 Portal V2 Logout 请求 NAS 下线，Self-Service Portal 退出只撤销自己的 Web 会话。
 - [x] M17.5 管理后台「Portal MAC绑定」详情页与「RADIUS 用户详情」均增加真正解绑动作；分别按 Portal 登记 ID / 用户 ID 定位，事务内校验并清空 `radius_user.mac_addr`、设置 `bind_mac=0`、禁用关联登记并写管理员审计。删除 Portal 登记记录与真正解绑明确区分。
 - **登录页历史实现**：此前 Portal Web 曾与 NAS 重定向、Portal Challenge/Auth、Accounting 在线状态和设备管理耦合；M19 已重新定义为独立浏览器登录与用户自助服务，上述协议与网络会话行为不属于第一阶段。
 - **交付状态**：代码直接提交 `develop`；按用户要求未运行测试、构建、lint、浏览器交互或 NAS 联调。数据库事务 / 方言 SQL、管理权限、Accounting 轮询和前端展示待验证。支付订单目前展示创建与状态，不代表在线支付闭环完成。
@@ -405,23 +405,27 @@
 - 选任务口径：优先取**优先级最高里程碑**中自上而下第一个未勾选、且未标注 `阻塞` / `待证据` 的 `- [ ] M*.*`（优先级见里程碑总览的优先级列与上面的调度优先级排期）；同优先级里程碑按序号顺序。agent 在**本机**用你自己的 agent 运行，不在 CI 执行；运行参考与护栏见 [`.agents/README.md`](../.agents/README.md)。
 
 
-## M19 — Portal Web 浏览器端独立登录与用户自助服务
+## M19 — Auth Portal 与 Self-Service Portal 双应用拆分
 
-- **关联编号**：`TR-F007` / `TR-F018` / `TR-F022`
-- **目标**：交付独立于 NAS / Portal UDP / RADIUS 数据面的 Portal Web 浏览器应用。用户通过 HTTP/HTTPS 登录，并使用个人资料、账户、用量、账单、套餐、充值、订单和密码管理等自助功能。
-- **身份边界**：沿用平台现有订户账号记录与 SecretVault 托管凭据；Web Handler 直接调用 `credential.Manager.VerifyPassword`，不调用 RADIUS 认证管线。复用订户身份数据不等于接入 RADIUS 核心。
-- **明确排除**：NAS 识别/选择/展示、Portal V2 UDP、CHAP/PAP、RADIUS Access / Accounting / CoA / Disconnect、终端在线判断与网络踢下线。
-- **权威契约**：[`docs/portal-web-api.md`](portal-web-api.md)。
+- **关联编号**：`TR-F007` / `TR-F018` / `TR-F022` / `TR-F027` / `TR-F028`
+- **目标**：将现有单一 Portal Web 拆成两个独立浏览器应用。Auth Portal 通过 Portal V2 UDP 与 NAS 交互，由 NAS 向 RADIUS 发起认证；Self-Service Portal 通过 ToughRADIUS 用户系统独立认证 API 验证账号密码，并提供账户自助服务。
+- **权威设计**：`docs/ARCHITECTURE-BASELINE.md` 第 10 节。
+- **权威接口契约**：[`docs/portal-web-api.md`](portal-web-api.md)。
+- **明确禁止**：Auth Portal 直接调用 RADIUS Authentication Pipeline；Self-Service Portal 直接访问密码存储或调用 NAS / Portal UDP；两个 Portal 共用前端入口、认证 API、Token 或 Session。
 
 子任务：
 
-- [x] M19.1 重新定义 Portal Web 产品范围：只面向浏览器，区分 Web 登录状态与网络接入状态；明确不依赖 NAS、Portal UDP 和 RADIUS 核心。
-- [x] M19.2 重写 HTTP API 契约：直接订户凭据登录、独立 Web 会话、会话恢复、Web 退出，以及账户/资料/用量/账单/套餐/订单/充值卡/改密 API。
-- [x] M19.3 重构 `internal/adminapi/portal_web.go`：移除 Portal Service、NAS 解析、RadiusOnline、CoA/Disconnect 依赖；登录直接校验订户托管凭据；Web Logout 只撤销当前 Web 会话；自助 API 仅按会话身份访问数据。
-- [x] M19.4 重构 `web/portal/index.html`：建立登录页与自助服务首页；加入个人资料、账户余额、用量/流水/账单/订单、套餐充值、充值卡兑换、密码修改和退出；保留 PC/移动端适配。
-- [x] M19.5 清理 `internal/portalweb` 会话声明：移除 NAS/IP/MAC/Accounting 会话绑定语义；保留签名、过期、撤销与限流；客户端 IP 仅用于限流和审计；明确多实例撤销一致性限制。
-- [x] M19.6 清理配置与文档：Portal Web 会话有效期迁入 `web.session_hours`；移除 NAS 页面映射与旧 indexvN 静态路由；可信代理解析仅用于客户端 IP 限流和审计；同步架构基线、项目导读与配置示例。
-- [ ] M19.7 补齐登录、会话恢复、退出、自助数据隔离、充值/订单、改密与安全边界验收用例；按用户当前指令不运行测试、构建、lint 或设备联调。
-- [ ] M19.8 完成用户侧充值支付闭环（订单创建后获取支付跳转/二维码、支付状态查询与结果展示），并按需求补充个人资料编辑；不得把“创建订单”标记为“充值完成”。
+- [x] M19.1 用户确认双 Portal 架构：明确 Auth Portal（浏览器账号密码采集、Portal UDP、NAS 认证、状态展示、下线）与 Self-Service Portal（独立用户认证 API、自助服务）的职责边界。
+- [x] M19.2 更新架构基线、Agent 规则、功能清单、项目导读和 Portal API 契约；将旧的“单 Portal 直接校验订户凭据、不使用 Portal UDP”方案标记为已被取代。
+- [ ] M19.3 设计并实现 ToughRADIUS 用户系统独立认证 API：服务端调用、服务身份认证、通用失败语义、最小身份返回、限流/审计；内部调用既有 Credential / SecretVault，不能向调用方暴露凭据。
+- [ ] M19.4 拆分静态资源和浏览器入口：现有 `web/portal/index.html` 迁移为 Self-Service Portal；新增独立 Auth Portal 页面；分别注册 HTTP API 和静态路由。
+- [ ] M19.5 实现 Auth Portal 后端编排：复用 `internal/portal` Portal V2 UDP 服务，完成账号密码传递、请求关联、状态展示、超时/未知处理和 Portal Logout；NAS 继续独立向 RADIUS 发起认证。
+- [ ] M19.6 实现 Self-Service Portal 登录：后端调用 M19.3 用户认证 API，认证成功后创建独立自助服务 Web 会话；严禁直接调用凭据存储。
+- [ ] M19.7 拆分两套 Token / Session / Cookie / 撤销 / 限流命名空间，确保令牌不可互认；Auth Portal 网络下线与 Self-Service Portal Web 退出完全分离。
+- [ ] M19.8 将用户资料、账户、套餐、用量、Accounting 记录、账单、消费流水、充值卡、订单/支付、改密和设备/MAC 管理接入 Self-Service Portal；复用既有领域服务，密码修改经用户系统接口完成。
+- [ ] M19.9 完成安全与状态闭环验收：Portal ACK、RADIUS Access-Accept、Accounting Start/Stop 分别表达；网络在线状态以 Accounting 事实为准；未知/超时不得伪装为失败或成功。
+- [ ] M19.10 补齐认证 API、两个 Portal 登录态隔离、数据越权、下线、支付和多实例状态一致性验收。测试/构建/联调是否执行以用户当前指令为准。
 
-验收口径：Portal Web 可独立通过 HTTP/HTTPS 使用；没有 NAS 配置、Portal UDP 服务或 RADIUS 在线记录时，用户仍能登录和使用已实现的自助功能；登录只验证 Web 用户身份；Web Logout 不影响 NAS 网络连接；所有用户数据访问严格绑定当前 Web 会话。未执行的测试、构建和部署验证必须如实标记。
+**当前代码审查结论**：`internal/portal` 已有 Portal V2 UDP 服务，应复用；`internal/adminapi/portal.go` 已有 Portal V2 管理桥接接口；`internal/adminapi/portal_web.go` 仍包含直接凭据校验与自助业务混合逻辑；`web/portal/index.html` 当前为自助服务页面；`internal/portalweb` 当前会话组件尚未按两个 Portal 隔离。以上均待按 M19.3–M19.8 重构，不能将旧单 Portal 实现标记为双 Portal 已完成。
+
+**验收口径**：Auth Portal 只能通过 Portal UDP 与 NAS 交互，NAS 独立向 RADIUS 发起认证；Self-Service Portal 只能通过用户系统认证 API 验证账号密码，不直接接触密码存储；两套页面、API、令牌和会话完全隔离；网络下线与 Web 退出互不影响。未执行的测试、构建、浏览器或设备验收必须如实标记。

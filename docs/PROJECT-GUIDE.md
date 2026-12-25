@@ -2,7 +2,7 @@
 
 > 本文是项目导读，面向首次接触代码的开发者与部署人员。它解释系统分层、主要请求链路和源码入口；**当前完成状态、未完成事项与验收口径只以** [架构与开发基线](./ARCHITECTURE-BASELINE.md) **为准**，协议细节只以 [协议规范与业务流程手册](./PROTOCOL-SPEC.md) 为准。
 >
-> 托管 Portal Web 登录页与终端会话 HTTP API 契约见 [Portal Web API](./portal-web-api.md)。
+> 上网认证 Portal 与用户自助服务 Portal 的双应用边界、用户系统认证 API 和 HTTP 契约见 [Portal Web API](./portal-web-api.md)。
 >
 > 适用分支：`develop`（唯一开发分支）。本文按 2026-12-25 的商业版架构收敛；若本文与基线有差异，以基线为准。
 
@@ -16,30 +16,35 @@ ToughRADIUS 是使用 Go 构建的商业化 AAA 认证计费平台。NAS / BRAS 
 
 - 接入层由 NAS / BRAS / AP 承担，包括 IPoE、PPPoE、无线接入、DHCP/DHCPv6、DNS 与网络引流。
 - PPPoE 拨号聚合网关是独立外部系统；ToughRADIUS 通过 RADIUS / CoA 对接，不实现 PPPoE Discovery、LCP、拨号会话和内核转发。
-- Portal 用户登录页由 ToughRADIUS 托管；NAS 负责重定向浏览器、Portal V2 / RADIUS 交互和最终接入控制。
+- Portal 分为两个独立浏览器应用：Auth Portal 采集账号密码，通过 Portal V2 UDP 与 NAS 交互，由 NAS 再向 RADIUS 发起认证；Self-Service Portal 通过 ToughRADIUS 用户系统的独立认证 API 登录，提供账户与自助服务。两个 Portal 的页面、API、令牌和会话隔离。
 - 真实设备、运营商 AAA、支付商户、多实例与生产部署的验收状态以架构基线为准。
 
 ## 2. 总体架构
 
 ```mermaid
 flowchart TB
-    U[用户终端] --> NAS[NAS / BRAS / AP]
-    NAS -->|RADIUS 1812 / 1813| RAD[RADIUS AAA 数据面]
+    U[用户终端 / 浏览器] -->|HTTP / HTTPS| AUTHWEB[Auth Portal 前端]
+    AUTHWEB --> AUTHAPI[Auth Portal HTTP API]
+    AUTHAPI <-->|Portal V2 UDP| NAS[NAS / BRAS / AP]
+    NAS -->|RADIUS Access / Accounting| RAD[RADIUS AAA 数据面]
     NAS <-->|CoA / Disconnect 3799| RAD
     RAD <--> PX[代理 / 抄送 / Realm 路由]
     PX <--> UP[上游 RADIUS / 外部代拨网关 / 运营商 AAA]
     RAD --> ACCT[在线会话与 Accounting]
     ACCT --> BILL[计费与账务引擎]
     BILL --> PAY[支付渠道]
-    U -->|HTTP / HTTPS| WEBPORTAL[Portal Web 登录与自助服务]
-    WEBPORTAL <-->|Web 会话 / 自助 API| ADMIN[管理 API 与 Web 服务]
-    NAS <-->|独立 Portal V2 UDP 50100 ↔ NAS UDP 2000| PORTAL[Portal 协议服务]
+    U -->|HTTP / HTTPS| SELFWEB[Self-Service Portal 前端]
+    SELFWEB --> SELFAPI[Self-Service Portal HTTP API]
+    SELFAPI -->|服务端认证 API| IDAPI[ToughRADIUS 用户系统认证 API]
+    IDAPI --> CRED[Credential / SecretVault]
+    SELFAPI --> DOMAIN[用户 / 账户 / 套餐 / 账务领域服务]
+    AUTHAPI --> DOMAIN
     RAD --> DB[(PostgreSQL / SQLite)]
     BILL --> DB
-    ADMIN --> DB
+    DOMAIN --> DB
     APP[应用装配 / 配置 / 缓存 / 定时任务] --> RAD
-    APP --> ADMIN
-    APP --> BILL
+    APP --> SELFAPI
+    APP --> AUTHAPI
 ```
 
 系统主要分为：
@@ -47,8 +52,9 @@ flowchart TB
 1. **AAA 数据面**：处理 RADIUS 报文、安全验证、认证授权、Accounting、动态授权和代理。
 2. **管理控制面**：提供用户、套餐、NAS、节点、在线会话、系统配置、操作员、审计与开放 API。
 3. **计费与账务域**：处理套餐额度、会话增量扣费、账本、订单、退款、账期、发票和信用控制。
-4. **Portal Web**：独立面向浏览器提供 HTTP/HTTPS 登录与用户自助服务；Portal V2 UDP 协议服务是另一条独立链路，不作为 Web 登录依赖。
-5. **应用基础设施**：负责数据库迁移、配置装配、缓存、定时任务、指标、Secret、License 与 Webhook。
+4. **Auth Portal**：独立浏览器认证入口，负责账号密码采集、认证状态展示和网络下线；后端通过 Portal V2 UDP 与 NAS 交互，由 NAS 向 RADIUS 发起认证。
+5. **Self-Service Portal**：独立用户自助服务入口，通过用户系统认证 API 校验账号密码，独立管理 Web 会话并调用用户、套餐、账务和支付领域服务；不调用 NAS、Portal UDP 或 RADIUS 数据面。
+6. **应用基础设施**：负责数据库迁移、配置装配、缓存、定时任务、指标、Secret、License 与 Webhook。
 
 ## 3. 主要代码目录
 
@@ -63,7 +69,7 @@ flowchart TB
 | `internal/billing/` | 计费引擎、对账、账本、订单和商业账务 | `engine.go`、`reconciliation.go`、`ledger.go` |
 | `internal/payment/` | 微信支付、支付宝、一卡通回调验签 | Provider 实现 |
 | `internal/portal/` | Portal V2 UDP 协议、会话、Challenge/Auth、MAC_QUERY | `server.go`、`service.go` |
-| `internal/portalweb/` | Portal Web 独立会话令牌、签名校验、撤销与限流 | `token.go` |
+| `internal/portalweb/` | 两个 Portal 各自的 Web 会话、安全令牌与限流组件（实现时必须隔离类型、密钥域和撤销状态） | `token.go` |
 | `internal/adminapi/` | 管理 API、开放 API、财务与运维 API | 路由注册与各资源 handler |
 | `internal/webserver/` | Echo HTTP 服务、JWT、中间件和静态资源 | `server.go` |
 | `internal/domain/` | GORM 数据模型与迁移清单 | `tables.go` |

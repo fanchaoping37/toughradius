@@ -6,7 +6,7 @@
 
 所有开发必须锚定 [功能清单](https://github.com/fanchaoping37/toughradius/blob/develop/docs/feature-checklist.md) 中的 `TR-Fxxx` 编号；当前架构状态以 [架构基线](https://github.com/fanchaoping37/toughradius/blob/develop/docs/ARCHITECTURE-BASELINE.md) 为准，协议行为以 [协议规范与业务流程手册](https://github.com/fanchaoping37/toughradius/blob/develop/docs/PROTOCOL-SPEC.md) 为准。
 
-**商业版范围已包含：** RADIUS 认证与计费、会话增量扣费、套餐 / 订单 / 支付 / 退款 / 账本 / 账期 / 发票 / 信用控制、上游代理、CoA / Disconnect、托管用户 Portal 与自助服务、运维与 Secret 生命周期、私有化租户管理。通用 ERP / 企业总账、通用 CRM / 工单、公有云 SaaS 托管、独立访客营销 Portal 和替代 NAS 的 DHCP / DNS 引流仍属于非目标或外部边界。具体以功能清单当前版本为准。
+**商业版范围已包含：** RADIUS 认证与计费、会话增量扣费、套餐 / 订单 / 支付 / 退款 / 账本 / 账期 / 发票 / 信用控制、上游代理、CoA / Disconnect、独立 Auth Portal（Portal V2/NAS 上网认证）与 Self-Service Portal（用户系统认证 API / 自助服务）、运维与 Secret 生命周期、私有化租户管理。通用 ERP / 企业总账、通用 CRM / 工单、公有云 SaaS 托管、独立访客营销 Portal 和替代 NAS 的 DHCP / DNS 引流仍属于非目标或外部边界。具体以功能清单当前版本为准。
 
 ## 路线图与技能库
 
