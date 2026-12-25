@@ -130,7 +130,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/adminapi` | `/api/v1` 管理 REST + 开放 API HMAC 鉴权 | 已接线 |
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
 | `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、Challenge/Auth/Logout、AFF_ACK_AUTH、Type 8 NTF_LOGOUT + Type 13 ACK_NTF_LOGOUT、Type 14 Portal→NAS 心跳、Type 50/52 NAS 通知、Type 48/49 MAC 绑定查询、auth_ticket | 源码按 16 字节头、逐请求 SerialNo/认证 ReqID 与抓包字段实现；通知只解析分发、不猜 ACK；未测试、待真实设备验收 |
-| `internal/portalweb` | 当前 Self-Service Portal Web 会话签名与限流；Auth Portal 独立 Token / Session / Cookie / 撤销域 | 当前只接线 Self-Service；Auth Portal M19.5 临时状态由 `internal/portal` 会话上下文承载，M19.7 完成独立安全会话 |
+| `internal/portalweb` | Self-Service 专用签名 Web 会话管理器，以及供两个应用分别实例化的客户端 IP 解析 / 限流基础组件 | `Manager` 只由 Self-Service 使用；Auth Portal 不创建浏览器 Token / Cookie / 撤销管理器，协议临时会话与一次性 auth_ticket 由 `internal/portal` 独立承载；两应用限流器实例和 key namespace 分离 |
 | `internal/subscriberauth` | 用户系统独立订户凭据验证服务；内部使用 Credential / SecretVault，向调用方只返回最小身份 | 已实现首个验证接口，未测试 / 待验收 |
 | `web/portal` | Go Web 服务嵌入式托管的 Auth Portal 与 Self-Service Portal 两套独立浏览器应用 | 已拆分 `auth/index.html` 与 `self-service/index.html`，独立静态入口已接线；未做浏览器验收 |
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
@@ -520,6 +520,8 @@ Auth Portal 面向正在接入网络的终端，负责：
 3. 浏览器不直接与 NAS UDP 通信；Portal UDP 只能由后端服务执行。
 4. Portal ACK、RADIUS Access-Accept 和 Accounting Start 是不同阶段的事实，不能混为同一个“认证成功”状态。
 5. Auth Portal 的网络下线通过 Portal V2 Logout；不得把 Web 会话退出当作网络下线，也不得未经需求确认改成 RADIUS Disconnect。
+6. Auth Portal 不签发浏览器登录 Token，不使用 Cookie / localStorage / sessionStorage；其短时协议上下文由 `internal/portal.Server` 按 `(NAS IP, terminal IP)` 维护，Challenge 的一次性 `auth_ticket` 仅在后端同一认证编排内使用，不作为浏览器会话凭据。
+7. Auth Portal 限流仅使用独立实例和 `auth-portal:*` 键空间；不得复用 Self-Service 会话管理器、撤销集合或限流器实例。
 
 ### 10.2 用户自助服务 Portal（Self-Service Portal）
 
@@ -544,8 +546,10 @@ Self-Service Portal 是独立的订户服务应用，拥有自己的页面、HTT
 - Self-Service Portal 不直接读取 `radius_user.password`、`password_secret_ref`、CredentialSecret 或 SecretVault；不自行验证密码。
 - 密码修改也必须通过用户系统受控凭据更新 API 完成。
 - Self-Service Portal 不调用 NAS、Portal UDP、RADIUS Access-Request 或 RADIUS Authentication Pipeline。
-- Self-Service Portal 的 Token、Cookie、Session Manager、签名密钥域和撤销状态必须与 Auth Portal 隔离。
+- Self-Service Portal 的签名 Web Token 由 `internal/portalweb.Manager` 管理，使用与 Auth Portal `auth_ticket` 不同的 HMAC 派生域；Self-Service 浏览器仅使用 `sessionStorage` 的 `selfServicePortalToken`，不使用 Cookie。
+- Self-Service 的限流器实例与键空间 `self-service:*` 独立，不与 Auth Portal 共用计数状态。
 - Self-Service Portal 退出只撤销自身 Web 会话，不触发 Portal Logout，不下线网络。
+- Auth Portal 的 `auth_ticket` 是后端一次性 Challenge 关联票据，不是浏览器登录 Token；Auth Portal 不需要另造 Web 登录态。
 
 ### 10.3 两个 Portal 与 NAS / RADIUS 的整体关系
 
@@ -835,6 +839,7 @@ RADIUS/网络/计费/运营/系统 五组重写，全部 32 个 Resource 均可�
 ## 20. 基线变更记录
 
 | 2026-12-25 | `d7cbb443`（M19.6 Self-Service 登录认证 API 接入，PR #7 已合入 develop，未验证） | Self-Service 登录改为调用 M19.3 `POST /api/v1/internal/subscriber-auth/verify`，使用 HMAC-SHA256 服务身份签名；浏览器请求体限制 8 KiB，内部客户端设置 5 秒超时、禁止重定向并限制响应体；成功后将稳定 UserID 与规范用户名写入签名 Self-Service 会话，后续按 UserID 解析当前用户名；保留旧 username-only 会话兼容；修正 Portal Web Handler 说明，明确登录已切换而改密仍待 M19.8；同步 TR-F028、路线图与 API 契约。**未运行测试、gofmt、编译、构建、Lint、服务启动、浏览器或设备联调；已合入但不能视为验收完成。** |
+| 2026-12-25 | `1fedb30b`（M19.7 Portal Web 登录态隔离，未验证） | 明确 Auth Portal 不建立浏览器登录 Token / Cookie / Storage：其协议临时会话由 `internal/portal.Server` 按 NAS IP + 终端 IP 维护，短时一次性 `auth_ticket` 只在后端 Challenge/Auth 编排中使用；Self-Service 继续独占 `internal/portalweb.Manager` 签名会话、`selfServicePortalToken` sessionStorage 与撤销集合。Auth Portal / Self-Service 使用独立限流器实例及 `auth-portal:*` / `self-service:*` key namespace；移除 Auth Portal 前端无实际用途的 Bearer Token 代码；注释与架构契约明确两类 Session / Ticket 不可混用。**未运行测试、编译、构建、Lint、浏览器或设备联调；源码已提交 develop，待验证。** |
 
 | 日期 | 基准提交 | 变更摘要 |
 |---|---|---|
