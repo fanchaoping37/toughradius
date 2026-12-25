@@ -22,30 +22,28 @@ var (
 // Two entry modes are supported:
 //
 //   - Pushed: the NAS intercepted an HTTP request and 302-redirected the
-//     browser to the login page URL with nasip / wlanuserip / usermac / ssid /
-//     url parameters. Terminal information comes from the URL.
+//     browser to the login page URL. The NAS address hint is allowlist-checked;
+//     browser-supplied terminal IP / MAC values are not trusted.
 //   - Direct: the user typed the login page URL (e.g. /index or /indexv1)
-//     themselves; the NAS did not intercept or push anything. There are no
-//     terminal parameters, so the terminal IP MUST come from the TCP source
-//     address and the target NAS is identified by the page path (profile).
+//     themselves; the terminal IP comes from the server-resolved client
+//     address and the target NAS is resolved from the configured page path.
 type RedirectParams struct {
 	UserIP    string
 	NASAddr   string
 	MAC       string
 	SSID      string
 	ReturnURL string
-	Profile   string // login page path used as a NAS selector, e.g. /indexv1
+	Profile   string // login page path used for server-side NAS mapping, e.g. /indexv1
 	Pushed    bool   // NAS redirect parameters were present
-	IPFromURL bool   // UserIP was taken from a NAS-pushed URL hint (may differ from TCP source)
+	IPFromURL bool   // legacy claim; current Bootstrap always sets false
 }
 
-// ParseOptions controls which client-IP hints are trusted.
+// ParseOptions is retained for internal compatibility. Current Portal Web
+// handlers pass the zero value and use the trusted-proxy resolver instead.
 type ParseOptions struct {
-	// TrustHint allows a URL-supplied terminal IP to override the TCP source
-	// address for DIRECT visits (reverse proxy / NAT deployments).
+	// TrustHint is a legacy option for direct URL IP hints; current handlers do not enable it.
 	TrustHint bool
-	// TrustRedirectUserIP makes a NAS-pushed wlanuserip / uaddress
-	// authoritative even when it differs from the TCP source address.
+	// TrustRedirectUserIP is a legacy option for NAS-pushed URL IP hints; current handlers do not enable it.
 	TrustRedirectUserIP bool
 }
 
