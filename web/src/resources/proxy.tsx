@@ -5,6 +5,8 @@ import {
   List,
   Datagrid,
   TextField,
+  ReferenceField,
+  ReferenceInput,
   NumberField,
   BooleanField,
   DateField,
@@ -31,13 +33,14 @@ import { cloneElement } from 'react';
 import { ActionButton } from '../components/ActionButton';
 import { Replay as RetryIcon } from '@mui/icons-material';
 
-type FieldKind = 'text' | 'number' | 'select' | 'date' | 'boolean';
+type FieldKind = 'text' | 'number' | 'select' | 'date' | 'boolean' | 'reference';
 
 interface FieldSpec {
   source: string;
   label?: string;
   kind?: FieldKind;
   choices?: Array<{ id: string | number; name: string }>;
+  reference?: string;
 }
 
 interface ResourceSpec {
@@ -58,6 +61,12 @@ const renderField = (spec: FieldSpec, edit: boolean): ReactElement => {
     switch (kind) {
       case 'number':
         return <NumberInput source={spec.source} label={spec.label} />;
+      case 'reference':
+        return (
+          <ReferenceInput source={spec.source} reference={spec.reference ?? ''}>
+            <SelectInput optionText="name" label={spec.label} />
+          </ReferenceInput>
+        );
       case 'select':
         return (
           <SelectInput
@@ -84,6 +93,12 @@ const renderField = (spec: FieldSpec, edit: boolean): ReactElement => {
   switch (kind) {
     case 'number':
       return <NumberField source={spec.source} label={spec.label} />;
+    case 'reference':
+      return (
+        <ReferenceField source={spec.source} reference={spec.reference ?? ''} link="show">
+          <TextField source="name" label={spec.label} />
+        </ReferenceField>
+      );
     case 'date':
       return <DateField source={spec.source} label={spec.label} showTime />;
     case 'boolean':
@@ -253,6 +268,34 @@ export const PortalNasEdit = portalNas.Edit;
 export const PortalNasCreate = portalNas.Create;
 export const PortalNasShow = portalNas.Show;
 export const PortalNasIcon = PortalIcon;
+
+// 3a. Auth Portal path-index routing ----------------------------------------
+const portalNasIndexFields: FieldSpec[] = [
+  { source: 'id', label: 'ID' },
+  { source: 'index', label: '认证入口索引' },
+  { source: 'nas_id', label: '目标 Portal NAS', kind: 'reference', reference: 'portal-nases' },
+  { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
+  { source: 'remark', label: '备注' },
+  { source: 'created_at', label: '创建时间', kind: 'date' },
+];
+const portalNasIndexForm: FieldSpec[] = [
+  { source: 'index', label: '认证入口索引' },
+  { source: 'nas_id', label: '目标 Portal NAS', kind: 'reference', reference: 'portal-nases' },
+  { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
+  { source: 'remark', label: '备注' },
+];
+const portalNasIndex = makeResource({
+  name: 'portal-nas-indexes',
+  label: 'Portal 入口映射',
+  fields: portalNasIndexFields,
+  editable: portalNasIndexForm,
+  creatable: portalNasIndexForm,
+});
+export const PortalNasIndexList = portalNasIndex.List;
+export const PortalNasIndexEdit = portalNasIndex.Edit;
+export const PortalNasIndexCreate = portalNasIndex.Create;
+export const PortalNasIndexShow = portalNasIndex.Show;
+export const PortalNasIndexIcon = PortalIcon;
 
 // 3b. Portal MAC bindings (MAC_QUERY type 48 cache) ------------------------
 const macBindingFields: FieldSpec[] = [
