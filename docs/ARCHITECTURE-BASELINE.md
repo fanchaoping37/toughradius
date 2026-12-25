@@ -527,10 +527,8 @@ Auth Portal 面向正在接入网络的终端，负责：
 
 Self-Service Portal 是独立的订户服务应用，拥有自己的页面、HTTP API、登录流程和 Web 会话。功能范围包括：
 
-- 用户资料、账户余额、套餐、额度与到期时间。
-- 上网记录、用量、在线信息（只读）、账单和消费流水。
-- 充值卡、订单、支付与支付状态。
-- 用户密码修改（经用户系统受控改密 API）。
+- 当前交付范围：账号密码修改、当前账号 MAC 绑定 / 解绑、在线终端查询、对本人指定在线终端执行 Portal V2 下线。
+- 用户资料编辑、套餐购买、充值卡、订单 / 支付和其他自助扩展暂缓，后续按独立需求排期。
 - 当前账号 MAC 绑定 / 解绑。
 - 当前账号在线终端查询，以及对指定在线 Accounting 会话发起 Portal V2 `REQ_LOGOUT` 网络下线。
 
@@ -576,7 +574,7 @@ Self-Service Portal 浏览器
 
 ### 10.4 现有代码盘点与重构状态
 
-截至当前代码基线（develop 已合入 M19.5 / M19.6）：
+截至当前代码基线（develop 已提交 M19.5–M19.8 当前范围源码，待验证）：
 
 - `internal/portal` 已有 Portal V2 UDP 协议服务；后续 Auth Portal 应复用该服务及其请求关联、超时和协议校验能力，不重复实现协议栈。
 - M19.5 NAS 定位规则已由用户确认：Auth Portal 页面使用 `/portal/auth/{index}` 路径段；后端查询全局唯一 `portal_nas_index.index` 映射到一个已启用 `PortalNas`，多个不同 index 可指向同一 NAS。浏览器不选择 NAS、不提交 NAS IP；终端 IPv4 由可信客户端地址解析取得。Portal 内存会话键为 `NAS IP + terminal IP`，防止不同 NAS 下重复私网 IP 串会话。相关源码已随 PR #6 合入 develop（合并提交 `6ad622b`）；未测试/未联调。
@@ -604,7 +602,7 @@ Self-Service Portal 浏览器
   Option 82（电路/远端 ID）、Option 103（DHCPv6 Portal URL）；
 - NAS 做未认证用户的 DNS 重定向与 Captive 302，把浏览器带到登录页；
 - NAS 将浏览器重定向到配置的 Auth Portal URL，例如 `/portal/auth/indexv1`；`indexv1` 是路径段，后端通过 `portal_nas_index` 映射到 NAS。不同 index 可映射同一 NAS，一个 index 只能映射一个 NAS；旧 `/portal` 仅重定向至 Self-Service Portal；
-- RADIUS（UDP 1812/1813）与 Portal V2（本项目 UDP 50100 ↔ NAS UDP 2000）是两条独立协议链路：Auth Portal 后端通过 Portal V2 与 NAS 交互，NAS 再独立向 ToughRADIUS 发起 RADIUS 认证；Self-Service Portal 只通过 HTTP/HTTPS 与用户浏览器交互，并调用用户系统认证 API，不接触 NAS / Portal UDP。两个浏览器页面分别托管在 `/portal/auth/{index}` 与 `/portal/self-service`；Auth Portal 只解析 path index，不从浏览器接受 NAS IP。
+- RADIUS（UDP 1812/1813）与 Portal V2（本项目 UDP 50100 ↔ NAS UDP 2000）是两条独立协议链路：Auth Portal 后端通过 Portal V2 与 NAS 交互，NAS 再独立向 ToughRADIUS 发起 RADIUS 认证；Self-Service Portal 通过用户系统认证 API 验证身份；仅在订户明确选择本人在线终端下线时，由后端依据 Accounting 会话关联 NAS 并调用 Portal V2 `REQ_LOGOUT`。浏览器不接触 NAS UDP。两个浏览器页面分别托管在 `/portal/auth/{index}` 与 `/portal/self-service`；Auth Portal 只解析 path index，不从浏览器接受 NAS IP。
 
 | 模块（仓库内） | 依据 | 归属 | 状态 |
 |---|---|---|---|
