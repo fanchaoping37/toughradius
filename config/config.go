@@ -196,8 +196,7 @@ type RadiusdConfig struct {
 //   - TOUGHRADIUS_PORTAL_ENABLED
 //   - TOUGHRADIUS_PORTAL_BIND_HOST / _BIND_PORT / _NAS_PORT
 //   - TOUGHRADIUS_PORTAL_TIMEOUT / _RETRY / _SESSION_TTL
-//   - TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS / _WEB_TRUST_CLIENT_IP_HINT
-//   - TOUGHRADIUS_PORTAL_WEB_TRUST_REDIRECT_USER_IP / _WEB_DEFAULT_PROFILE
+//   - TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS / _WEB_DEFAULT_PROFILE
 //   - TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED / _MAC_BINDING_TTL_HOURS
 type PortalConfig struct {
 	Enabled    bool   `yaml:"enabled" json:"enabled"`
@@ -213,16 +212,9 @@ type PortalConfig struct {
 	// as portal_nas.login_path). WebSessionHours bounds the signed
 	// self-service bearer token.
 	WebSessionHours int `yaml:"web_session_hours" json:"web_session_hours"`
-	// TrustClientIPHint allows a URL / proxy supplied terminal IP to override
-	// the TCP source address for DIRECT visits (reverse-proxy or NAT).
-	TrustClientIPHint bool `yaml:"trust_client_ip_hint" json:"trust_client_ip_hint"`
-	// TrustRedirectUserIP makes NAS-pushed redirect URLs authoritative for
-	// the terminal IP (wlanuserip / uaddress). Default true: the NAS observes
-	// the real client and the pushed nasip is checked against registered NAS.
-	TrustRedirectUserIP bool `yaml:"trust_redirect_user_ip" json:"trust_redirect_user_ip"`
 	// DefaultProfile is the login_path used when /index has no NAS hint and
-	// more than one Portal NAS is configured. Leave empty to require an
-	// explicit selection on the page.
+	// more than one Portal NAS is configured. Leave empty to fail closed with
+	// NAS_AMBIGUOUS; subscribers never select a NAS on the login page.
 	DefaultProfile string `yaml:"default_profile" json:"default_profile"`
 
 	// MacAuthEnabled gates Portal Type 48 MAC binding lookups. Disabled by
@@ -732,8 +724,6 @@ var DefaultAppConfig = &AppConfig{
 		Retry:               2,
 		SessionTTL:          600,
 		WebSessionHours:     12,
-		TrustClientIPHint:   false,
-		TrustRedirectUserIP: true,
 		DefaultProfile:      "",
 		MacAuthEnabled:      false,
 		MacBindingTTLHours:  2,
@@ -880,8 +870,6 @@ func LoadConfig(cfile string) *AppConfig {
 	setEnvIntValue("TOUGHRADIUS_PORTAL_RETRY", &cfg.Portal.Retry)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_SESSION_TTL", &cfg.Portal.SessionTTL)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_WEB_SESSION_HOURS", &cfg.Portal.WebSessionHours)
-	setEnvBoolValue("TOUGHRADIUS_PORTAL_WEB_TRUST_CLIENT_IP_HINT", &cfg.Portal.TrustClientIPHint)
-	setEnvBoolValue("TOUGHRADIUS_PORTAL_WEB_TRUST_REDIRECT_USER_IP", &cfg.Portal.TrustRedirectUserIP)
 	setEnvValue("TOUGHRADIUS_PORTAL_WEB_DEFAULT_PROFILE", &cfg.Portal.DefaultProfile)
 	setEnvBoolValue("TOUGHRADIUS_PORTAL_MAC_AUTH_ENABLED", &cfg.Portal.MacAuthEnabled)
 	setEnvIntValue("TOUGHRADIUS_PORTAL_MAC_BINDING_TTL_HOURS", &cfg.Portal.MacBindingTTLHours)
