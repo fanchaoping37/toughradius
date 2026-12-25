@@ -141,7 +141,7 @@ func SelfServiceLogin(c echo.Context) error {
 		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用，请稍后重试", nil)
 	}
 
-	token, err := selfService().IssueSession(identity.Username)
+	token, err := selfService().IssueIdentitySession(identity.UserID, identity.Username)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "TOKEN_ERROR", "无法建立 Web 登录会话", nil)
 	}
@@ -162,12 +162,18 @@ func requireSelfServiceSession(c echo.Context) (*portalweb.Session, string, erro
 	session, err := selfService().VerifySession(token)
 	if err != nil { return nil, "", err }
 	var subscriber domain.RadiusUser
-	if err := GetDB(c).Select("id", "status").Where("username = ?", session.Username).First(&subscriber).Error; err != nil {
+	query := GetDB(c).Select("id", "username", "status")
+	if session.UserID > 0 {
+		query = query.Where("id = ?", session.UserID)
+	} else {
+		// Accept already-issued username-only tokens during the rolling migration window.
+		query = query.Where("username = ?", session.Username)
+	}
+	if err := query.First(&subscriber).Error; err != nil || subscriber.Status != "enabled" {
 		return nil, "", errors.New("订户账号不可用")
 	}
-	if subscriber.Status != "enabled" {
-		return nil, "", errors.New("订户账号不可用")
-	}
+	// Resolve the current canonical username from the stable user ID.
+	session.Username = subscriber.Username
 	return session, token, nil
 }
 
