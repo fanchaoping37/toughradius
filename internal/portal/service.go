@@ -153,6 +153,8 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	unlock := s.Server.lockSessionFlow(nasHost(nas, s.Server.cfg.NASPort), ip)
+	defer unlock()
 	if s.Tickets != nil || s.RequireTicket {
 		if s.Tickets == nil {
 			return nil, errors.New("portal: ticket manager is not configured")
@@ -174,7 +176,7 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	default:
 		return nil, fmt.Errorf("portal: unsupported auth_mode %q", req.AuthMode)
 	}
-	code, info, err := s.Server.Authenticate(nas, ip, req.Username, req.Password, pap)
+	code, info, err := s.Server.authenticate(nas, ip, req.Username, req.Password, pap)
 	if err != nil {
 		return nil, err
 	}
