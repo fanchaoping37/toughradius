@@ -167,6 +167,20 @@ func authPortalAccountingState(c echo.Context, nasIP, userIP string, session *po
 	err := db.Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?)", userIP, nasIP, nasIP).
 		Order("acct_start_time DESC").First(&online).Error
 	if err == nil {
+		if online.AcctSessionId != "" {
+			var stoppedOnline domain.RadiusAccounting
+			stopErr := db.Where("acct_session_id = ? AND acct_status_type = 2", online.AcctSessionId).
+				First(&stoppedOnline).Error
+			if stopErr == nil {
+				if session != nil && session.UpdatedAt.After(stoppedOnline.AcctStopTime) {
+					return "", "", nil
+				}
+				return "offline", "当前在线记录对应的 Accounting Stop 已确认离线", nil
+			}
+			if !errors.Is(stopErr, gorm.ErrRecordNotFound) {
+				return "", "", stopErr
+			}
+		}
 		return "online", "已根据 NAS Accounting 在线会话确认网络连接", nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
