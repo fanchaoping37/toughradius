@@ -34,6 +34,7 @@ type Manager struct {
 	sessionTTL time.Duration
 	mu         sync.Mutex
 	revoked    map[string]time.Time
+	revokedUsers map[int64]time.Time
 	lastGC     time.Time
 }
 
@@ -52,6 +53,7 @@ func NewManager(secret string, sessionTTL time.Duration) *Manager {
 		sessionKey: deriveKey(secret, "session"),
 		sessionTTL: sessionTTL,
 		revoked:    make(map[string]time.Time),
+		revokedUsers: make(map[int64]time.Time),
 		lastGC:     time.Now(),
 	}
 }
@@ -150,6 +152,11 @@ func (m *Manager) VerifySession(token string) (*Session, error) {
 	if _, revoked := m.revoked[token]; revoked {
 		return nil, errors.New("portal-web: session revoked")
 	}
+	if session.UserID > 0 {
+		if until, revoked := m.revokedUsers[session.UserID]; revoked && until.After(time.Now()) {
+			return nil, errors.New("portal-web: subscriber sessions revoked")
+		}
+	}
 	return &session, nil
 }
 
@@ -167,6 +174,24 @@ func (m *Manager) Revoke(token string) {
 			if at.Add(m.sessionTTL).Before(now) {
 				delete(m.revoked, key)
 			}
+		}
+		m.lastGC = now
+	}
+}
+
+// RevokeUser invalidates all currently issued sessions for one stable subscriber identity.
+func (m *Manager) RevokeUser(userID int64) {
+	if m == nil || userID <= 0 { return }
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	m.revokedUsers[userID] = now.Add(m.sessionTTL)
+	if m.lastGC.Add(time.Minute).Before(now) {
+		for key, at := range m.revoked {
+			if at.Add(m.sessionTTL).Before(now) { delete(m.revoked, key) }
+		}
+		for id, until := range m.revokedUsers {
+			if until.Before(now) { delete(m.revokedUsers, id) }
 		}
 		m.lastGC = now
 	}
