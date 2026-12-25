@@ -148,7 +148,7 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ### 3.1 Auth Portal API
 
-建议前缀：`/api/v1/auth-portal`。
+当前前缀：`/api/v1/auth-portal`。路由已独立注册；M19.4 阶段所有端点明确返回 `503 AUTH_PORTAL_NOT_READY`，待 M19.5 接入 Portal V2 后实现。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -168,7 +168,7 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ### 3.2 Self-Service Portal API
 
-建议前缀：`/api/v1/self-service`。
+当前前缀：`/api/v1/self-service`。现有自助服务 Handler 已迁移至该命名空间。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -243,12 +243,12 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ## 6. 源码边界与迁移原则
 
-当前仓库已有 Portal V2 协议服务、Portal Web Handler、令牌组件和 `web/portal/index.html`。现有单一页面和 `/api/v1/portal/web/*` 不能被视为已经满足双 Portal 架构。
+当前仓库已有 Portal V2 协议服务、Self-Service Handler、令牌组件和两个独立静态页面。浏览器入口为 `/portal/auth` 与 `/portal/self-service`；旧 `/portal` 仅重定向到 Self-Service Portal。API 分别使用 `/api/v1/auth-portal/*` 与 `/api/v1/self-service/*`，旧 `/api/v1/portal/web/*` 路由已迁移，不再作为当前契约。
 
 目标职责建议：
 
-- Auth Portal 页面：独立静态资源目录（建议 `web/portal/auth/`）。
-- Self-Service Portal 页面：独立静态资源目录（建议 `web/portal/self-service/`）；现有 `web/portal/index.html` 的自助服务能力应迁移至此，而不是继续兼任上网认证页。
+- Auth Portal 页面：独立静态资源目录 `web/portal/auth/`，浏览器入口 `/portal/auth`。
+- Self-Service Portal 页面：独立静态资源目录 `web/portal/self-service/`，浏览器入口 `/portal/self-service`；原 `web/portal/index.html` 已迁移，不再作为共享入口。
 - Auth Portal Handler：负责浏览器 API 与 `internal/portal` 的协议服务编排，不直接调用 `internal/radiusd` 认证管线。
 - Self-Service Portal Handler：负责浏览器 API、独立会话与业务服务调用；登录通过用户系统认证 API，不直接访问凭据存储。
 - 用户系统认证 API：由用户系统拥有和实现，内部调用统一 Credential / SecretVault 能力；只返回认证结果和最小用户身份。
@@ -256,6 +256,13 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 - `internal/radiusd`：继续只处理 NAS 发来的 RADIUS 请求；Portal Web 不直接调用其 Authentication Pipeline。
 
 迁移必须先盘点当前路由、静态资源映射、`internal/adminapi/portal_web.go` 的直接凭据访问、`internal/adminapi/portal.go` 的 Portal V2 管理桥接、现有令牌结构与限流状态，再拆分 Handler / 前端。不得在没有核对路由和副作用前直接重写。
+
+### 6.1 当前静态入口与 API 接线状态（M19.4）
+
+- `/portal/auth`：独立 Auth Portal 页面；`/api/v1/auth-portal/login|session|status|logout` 已注册，但当前统一返回 `503 AUTH_PORTAL_NOT_READY`，不会伪造 NAS / RADIUS 认证状态。
+- `/portal/self-service`：独立 Self-Service Portal 页面；现有自助 API 已迁移至 `/api/v1/self-service/*`。
+- `/portal` 与 `/portal/login`：仅作兼容重定向至 `/portal/self-service`，不再托管共享页面。
+- Self-Service Portal 当前登录 Handler 仍是迁移中的旧直接凭据验证实现；M19.6 必须改为调用 M19.3 用户系统认证 API 后才能符合最终架构。当前页面与 API 路由拆分不代表认证迁移完成。
 
 ## 7. 明确禁止
 
