@@ -89,6 +89,7 @@
 | `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md` | 客户部署、配置、操作、升级和排障 |
 | `docs-site/src/zh/` | 面向用户的中文手册与导航 |
 | `docs/portal-v2-integration.md`、`docs/dial-gateway-integration.md` | 独立设备 / 外部系统对接契约 |
+| `docs/portal-web-api.md` | 托管 Portal Web 登录页与终端会话 HTTP API 契约 |
 
 - 不创建第二份架构基线、协议手册或路线图；更新现有权威文件。
 - 只有具有独立使用价值的操作手册、协议对接契约、合规取证材料才保留为独立文档。
