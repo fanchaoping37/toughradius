@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/talkincode/toughradius/v9/internal/domain"
@@ -13,6 +14,9 @@ import (
 	"github.com/talkincode/toughradius/v9/internal/portalweb"
 	"github.com/talkincode/toughradius/v9/internal/webserver"
 )
+
+var authPortalLoginLimiter = portalweb.NewRateLimiter(10, time.Minute)
+var authPortalReadLimiter = portalweb.NewRateLimiter(60, time.Minute)
 
 func registerAuthPortalRoutes() {
 	webserver.ApiPOST("/auth-portal/:index/login", authPortalLogin)
@@ -69,6 +73,13 @@ func authPortalNasAddress(nas domain.PortalNas, nasIP string) string {
 }
 
 func authPortalLogin(c echo.Context) error {
+	clientIP, ipErr := authPortalClientIP(c)
+	if ipErr != nil {
+		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
+	}
+	if !authPortalLoginLimiter.Allow(clientIP) {
+		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "登录请求过于频繁，请稍后重试", nil)
+	}
 	svc := portal.GetActiveService()
 	if svc == nil { return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil) }
 	nas, nasIP, err := resolveAuthPortalTarget(c)
@@ -132,6 +143,13 @@ func authPortalAccountingState(c echo.Context, nasIP, userIP string) (string, st
 }
 
 func authPortalStatus(c echo.Context) error {
+	clientIP, ipErr := authPortalClientIP(c)
+	if ipErr != nil {
+		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
+	}
+	if !authPortalReadLimiter.Allow(clientIP + ":status") {
+		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "状态查询过于频繁，请稍后重试", nil)
+	}
 	svc := portal.GetActiveService()
 	if svc == nil { return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil) }
 	nas, nasIP, err := resolveAuthPortalTarget(c)
@@ -155,6 +173,13 @@ func authPortalStatus(c echo.Context) error {
 }
 
 func authPortalLogout(c echo.Context) error {
+	clientIP, ipErr := authPortalClientIP(c)
+	if ipErr != nil {
+		return fail(c, http.StatusBadRequest, "CLIENT_IP_UNAVAILABLE", "无法从可信连接信息确定终端 IP", nil)
+	}
+	if !authPortalReadLimiter.Allow(clientIP + ":logout") {
+		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "下线请求过于频繁，请稍后重试", nil)
+	}
 	svc := portal.GetActiveService()
 	if svc == nil { return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal 协议服务未启用", nil) }
 	nas, nasIP, err := resolveAuthPortalTarget(c)
