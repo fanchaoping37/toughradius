@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -196,6 +197,39 @@ func authPortalNASAddress(nas domain.PortalNas) string {
 	return net.JoinHostPort(strings.TrimSpace(nas.Addr), strconv.Itoa(port))
 }
 
+type authPortalState struct {
+	State     string
+	ExpiresAt time.Time
+}
+
+var (
+	authPortalLimiter = portalweb.NewRateLimiter(30, time.Minute)
+	authPortalStates  sync.Map
+)
+
+func authPortalStateKey(resolved *authPortalResolved) string {
+	return resolved.Index + "|" + resolved.NAS.Addr + "|" + resolved.IP.String()
+}
+
+func setAuthPortalState(resolved *authPortalResolved, state string) {
+	authPortalStates.Store(authPortalStateKey(resolved), authPortalState{
+		State: state, ExpiresAt: time.Now().Add(10 * time.Minute),
+	})
+}
+
+func getAuthPortalState(resolved *authPortalResolved) string {
+	value, ok := authPortalStates.Load(authPortalStateKey(resolved))
+	if !ok {
+		return ""
+	}
+	state, ok := value.(authPortalState)
+	if !ok || time.Now().After(state.ExpiresAt) {
+		authPortalStates.Delete(authPortalStateKey(resolved))
+		return ""
+	}
+	return state.State
+}
+
 func authPortalStatusResponse(c echo.Context, resolved *authPortalResolved) (map[string]interface{}, error) {
 	var online domain.RadiusOnline
 	err := GetDB(c).Where("nas_addr = ? AND framed_ipaddr = ?", resolved.NAS.Addr, resolved.IP.String()).
@@ -210,30 +244,42 @@ func authPortalStatusResponse(c echo.Context, resolved *authPortalResolved) (map
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	svc := portal.GetActiveService()
-	if svc != nil {
-		if session, found := svc.Server.SessionByNASIP(resolved.NAS.Addr, resolved.IP.String()); found {
-			state := session.AuthState
-			if state == "portal_accepted" {
-				return map[string]interface{}{
-					"state": "portal_accepted", "network_state": "pending",
-					"message": "Portal 交互已完成，正在等待 NAS 的 RADIUS Accounting 在线会话确认",
-				}, nil
-			}
-			if state == "unknown" {
-				return map[string]interface{}{
-					"state": "unknown", "network_state": "unknown",
-					"message": "Portal 请求结果暂时未知，请稍后刷新状态",
-				}, nil
+	state := getAuthPortalState(resolved)
+	if state == "" {
+		svc := portal.GetActiveService()
+		if svc != nil {
+			if session, found := svc.Server.SessionByNASIP(resolved.NAS.Addr, resolved.IP.String()); found {
+				state = session.AuthState
 			}
 		}
 	}
-	return map[string]interface{}{
-		"state": "offline", "network_state": "offline", "message": "当前没有可确认的在线网络会话",
-	}, nil
+	switch state {
+	case "portal_accepted":
+		return map[string]interface{}{
+			"state": "portal_accepted", "network_state": "pending",
+			"message": "Portal 交互已完成，正在等待 NAS 的 RADIUS Accounting 在线会话确认",
+		}, nil
+	case "unknown":
+		return map[string]interface{}{
+			"state": "unknown", "network_state": "unknown",
+			"message": "Portal 请求结果暂时未知，请稍后刷新状态",
+		}, nil
+	case "rejected":
+		return map[string]interface{}{
+			"state": "rejected", "network_state": "offline",
+			"message": "NAS 拒绝了 Portal 认证请求",
+		}, nil
+	case "logout_pending":
+		return map[string]interface{}{
+			"state": "offline", "network_state": "offline",
+			"message": "当前没有 RADIUS Accounting 在线会话，网络已离线",
+		}, nil
+	default:
+		return map[string]interface{}{
+			"state": "offline", "network_state": "offline", "message": "当前没有可确认的在线网络会话",
+		}, nil
+	}
 }
-
-var authPortalLimiter = portalweb.NewRateLimiter(30, time.Minute)
 
 func authPortalLogin(c echo.Context) error {
 	resolved, err := resolveAuthPortalRequest(c)
@@ -254,6 +300,7 @@ func authPortalLogin(c echo.Context) error {
 		return handleValidationError(c, err)
 	}
 	username := strings.TrimSpace(payload.Username)
+	setAuthPortalState(resolved, "processing")
 	svc := portal.GetActiveService()
 	if svc == nil {
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal UDP 服务未启用", nil)
@@ -266,29 +313,37 @@ func authPortalLogin(c echo.Context) error {
 	session, err := svc.Server.Challenge(nas, username, resolved.IP)
 	if err != nil {
 		if errors.Is(err, portal.ErrRequestTimeout) {
+			setAuthPortalState(resolved, "unknown")
 			return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
 				"state": "unknown", "message": "Challenge 请求已发送但 NAS 响应超时，结果暂时未知",
 			}})
 		}
+		setAuthPortalState(resolved, "rejected")
 		return fail(c, http.StatusBadGateway, "PORTAL_CHALLENGE_FAILED", "NAS 未能完成 Portal Challenge", nil)
 	}
 	code, info, err := svc.Server.Authenticate(nas, resolved.IP, username, payload.Password, false)
 	if err != nil {
 		if errors.Is(err, portal.ErrRequestTimeout) {
+			setAuthPortalState(resolved, "unknown")
+			svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "unknown")
 			return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
 				"state": "unknown", "message": "Auth 请求已发送但 NAS 响应超时，结果暂时未知",
 			}})
 		}
+		setAuthPortalState(resolved, "unknown")
+		svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "unknown")
 		return fail(c, http.StatusBadGateway, "PORTAL_AUTH_UNKNOWN", "Portal Auth 交互结果暂时无法确认", nil)
 	}
 	if code != portal.ErrSuccess && code != portal.ErrLinkEstablished {
 		svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "rejected")
+		setAuthPortalState(resolved, "rejected")
 		return ok(c, map[string]interface{}{
 			"state": "rejected", "portal_state": "rejected",
 			"message": "NAS 拒绝了 Portal 认证请求：" + info,
 		})
 	}
 	svc.Server.SetSessionAuthState(nas.Addr, resolved.IP, "portal_accepted")
+	setAuthPortalState(resolved, "portal_accepted")
 	return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
 		"state": "portal_accepted", "portal_state": "accepted", "network_state": "pending",
 		"message": "Portal 交互已完成，正在等待 NAS 的 RADIUS Accounting 在线会话确认",
@@ -329,12 +384,14 @@ func authPortalLogout(c echo.Context) error {
 	}
 	if err := svc.Server.Logout(nas, resolved.IP); err != nil {
 		if errors.Is(err, portal.ErrRequestTimeout) {
+			setAuthPortalState(resolved, "unknown")
 			return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
 				"state": "unknown", "message": "下线请求响应超时，结果暂时未知",
 			}})
 		}
 		return fail(c, http.StatusBadGateway, "PORTAL_LOGOUT_FAILED", "NAS 未确认 Portal Logout", nil)
 	}
+	setAuthPortalState(resolved, "logout_pending")
 	return c.JSON(http.StatusAccepted, Response{Data: map[string]interface{}{
 		"state": "logout_pending", "network_state": "pending",
 		"message": "NAS 已确认 Portal Logout 请求，正在等待 Accounting 离线事实",
