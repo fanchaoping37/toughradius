@@ -572,7 +572,7 @@ Self-Service Portal 浏览器
 截至当前功能分支代码基线（基于 develop + M19.3 用户系统认证 API）：
 
 - `internal/portal` 已有 Portal V2 UDP 协议服务；后续 Auth Portal 应复用该服务及其请求关联、超时和协议校验能力，不重复实现协议栈。
-- M19.5 的 NAS 定位来源已由用户确认：NAS 在重定向 URL 中携带唯一 `index` 标识（例如 `indexv1`、`indexv2`、`indexv3`），Auth Portal 后端以该值查询服务端 index→PortalNas 映射。一个 index 只能映射一个 NAS IP；同一 NAS IP 可以关联多个不同 index。映射必须唯一且关联的 PortalNas 必须启用；浏览器不能提交 NAS IP，后端不能按用户 IP 猜测 NAS，也不能向映射外地址发送 UDP。后续实现需提供映射管理能力。
+- M19.5 的 NAS 定位来源与 UDP 输入已由用户确认：NAS 重定向 URL 固定采用路径格式 `https://portal.example.com/portal/auth/indexv1`，后端从 `/portal/auth/` 后的路径段提取 index；登录、状态查询、下线始终使用同一 index 查询服务端 index→PortalNas 映射。一个 index 只能映射一个 NAS IP；同一 NAS IP 可以关联多个不同 index。映射必须唯一且关联的 PortalNas 必须启用；浏览器不能提交 NAS IP，后端不能按用户 IP 猜测 NAS，也不能向映射外地址发送 UDP。UDP 状态机业务输入仅为终端 IP、映射得到的 NAS IP、账号、密码；CHAP 协议上下文（Challenge、ReqID、SerialNo）由后端维护。普通认证时序为 REQ_CHALLENGE → ACK_CHALLENGE → REQ_AUTH → ACK_AUTH，成功后发送无响应的 AFF_ACK_AUTH；下线为 REQ_LOGOUT → ACK_LOGOUT。后续实现需提供映射管理能力。
 - `internal/adminapi/portal.go` 已有 Portal NAS 管理与 Portal V2 HTTP 桥接入口；需要区分管理端协议桥接 API 与面向终端浏览器的 Auth Portal API。
 - `internal/adminapi/portal_web.go` 已改为 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；登录暂时仍直接调用 credential.Manager，M19.6 必须切换到用户系统独立认证 API，改密仍待 M19.8。
 - `web/portal/self-service/index.html` 是迁移后的自助服务页面，`web/portal/auth/index.html` 是独立上网认证页面；分别由 `/portal/self-service` 与 `/portal/auth` 托管。旧 `/portal` 只重定向至自助服务页面。
