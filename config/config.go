@@ -106,12 +106,14 @@ type SysConfig struct {
 //   - TOUGHRADIUS_WEB_TLS_ENABLED
 //   - TOUGHRADIUS_WEB_TLS_PORT
 //   - TOUGHRADIUS_WEB_SECRET
+//   - TOUGHRADIUS_WEB_TRUSTED_PROXIES (comma-separated IPv4 addresses / CIDRs)
 type WebConfig struct {
-	Host       string `yaml:"host"`
-	Port       int    `yaml:"port"`
-	TlsEnabled *bool  `yaml:"tls_enabled"`
-	TlsPort    int    `yaml:"tls_port"`
-	Secret     string `yaml:"secret"`
+	Host           string   `yaml:"host"`
+	Port           int      `yaml:"port"`
+	TlsEnabled     *bool    `yaml:"tls_enabled"`
+	TlsPort        int      `yaml:"tls_port"`
+	Secret         string   `yaml:"secret"`
+	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 }
 
 // RadiusdConfig holds RADIUS protocol service settings.
@@ -688,7 +690,8 @@ var DefaultAppConfig = &AppConfig{
 		Port:       1816,
 		TlsEnabled: boolPtr(true),
 		TlsPort:    1817,
-		Secret:     DefaultWebSecret,
+		Secret:         DefaultWebSecret,
+		TrustedProxies: []string{},
 	},
 	Database: DBConfig{
 		Type:     "sqlite",    // Default to SQLite for development and testing
@@ -825,6 +828,14 @@ func LoadConfig(cfile string) *AppConfig {
 	// WEB
 	setEnvValue("TOUGHRADIUS_WEB_HOST", &cfg.Web.Host)
 	setEnvValue("TOUGHRADIUS_WEB_SECRET", &cfg.Web.Secret)
+	if raw := strings.TrimSpace(os.Getenv("TOUGHRADIUS_WEB_TRUSTED_PROXIES")); raw != "" {
+		cfg.Web.TrustedProxies = nil
+		for _, item := range strings.Split(raw, ",") {
+			if value := strings.TrimSpace(item); value != "" {
+				cfg.Web.TrustedProxies = append(cfg.Web.TrustedProxies, value)
+			}
+		}
+	}
 	setEnvIntValue("TOUGHRADIUS_WEB_PORT", &cfg.Web.Port)
 	setEnvOptionalBoolValue("TOUGHRADIUS_WEB_TLS_ENABLED", &cfg.Web.TlsEnabled)
 	if cfg.Web.TlsEnabled == nil {
