@@ -2,7 +2,6 @@ package adminapi
 
 import (
 	"errors"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,13 +46,12 @@ func portalWeb() *portalweb.Manager {
 }
 
 func portalWebClientIP(c echo.Context) (string, error) {
-	remote := strings.TrimSpace(c.Request().RemoteAddr)
-	host, _, err := net.SplitHostPort(remote)
-	if err == nil { remote = host }
-	remote = strings.Trim(remote, "[]")
-	ip := net.ParseIP(remote)
-	if ip == nil { return "", errors.New("portal-web: invalid TCP peer address") }
-	return ip.String(), nil
+	cfg := GetAppContext(c).Config()
+	return portalweb.ResolveClientIP(
+		c.Request().RemoteAddr,
+		strings.Join(c.Request().Header.Values("X-Forwarded-For"), ","),
+		cfg.Web.TrustedProxies,
+	)
 }
 
 func portalWebAllow(c echo.Context, action string) bool {
