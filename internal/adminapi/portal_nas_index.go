@@ -208,7 +208,8 @@ type authPortalState struct {
 
 var (
 	authPortalLimiter = portalweb.NewRateLimiter(30, time.Minute)
-	authPortalStates  sync.Map
+	authPortalStateMu sync.Mutex
+	authPortalStates  = make(map[string]authPortalState)
 )
 
 func authPortalStateKey(resolved *authPortalResolved) string {
@@ -216,19 +217,30 @@ func authPortalStateKey(resolved *authPortalResolved) string {
 }
 
 func setAuthPortalState(resolved *authPortalResolved, state string) {
-	authPortalStates.Store(authPortalStateKey(resolved), authPortalState{
-		State: state, ExpiresAt: time.Now().Add(10 * time.Minute),
-	})
+	now := time.Now()
+	key := authPortalStateKey(resolved)
+	authPortalStateMu.Lock()
+	for existingKey, existing := range authPortalStates {
+		if now.After(existing.ExpiresAt) {
+			delete(authPortalStates, existingKey)
+		}
+	}
+	authPortalStates[key] = authPortalState{
+		State: state, ExpiresAt: now.Add(10 * time.Minute),
+	}
+	authPortalStateMu.Unlock()
 }
 
 func getAuthPortalState(resolved *authPortalResolved) string {
-	value, ok := authPortalStates.Load(authPortalStateKey(resolved))
+	key := authPortalStateKey(resolved)
+	authPortalStateMu.Lock()
+	defer authPortalStateMu.Unlock()
+	state, ok := authPortalStates[key]
 	if !ok {
 		return ""
 	}
-	state, ok := value.(authPortalState)
-	if !ok || time.Now().After(state.ExpiresAt) {
-		authPortalStates.Delete(authPortalStateKey(resolved))
+	if time.Now().After(state.ExpiresAt) {
+		delete(authPortalStates, key)
 		return ""
 	}
 	return state.State
