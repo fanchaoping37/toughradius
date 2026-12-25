@@ -70,6 +70,7 @@ flowchart TB
 | `internal/payment/` | 微信支付、支付宝、一卡通回调验签 | Provider 实现 |
 | `internal/portal/` | Portal V2 UDP 协议、会话、Challenge/Auth、MAC_QUERY | `server.go`、`service.go` |
 | `internal/portalweb/` | 两个 Portal 各自的 Web 会话、安全令牌与限流组件（实现时必须隔离类型、密钥域和撤销状态） | `token.go` |
+| `internal/subscriberauth/` | 用户系统独立订户认证服务与服务端 API 签名规范；只返回最小用户身份 | `service.go`、`signature.go` |
 | `internal/adminapi/` | 管理 API、开放 API、财务与运维 API | 路由注册与各资源 handler |
 | `internal/webserver/` | Echo HTTP 服务、JWT、中间件和静态资源 | `server.go` |
 | `internal/domain/` | GORM 数据模型与迁移清单 | `tables.go` |
