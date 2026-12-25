@@ -59,7 +59,7 @@ func portalWebClientIP(c echo.Context) (string, error) {
 func portalWebAllow(c echo.Context, action string) bool {
 	ip, err := portalWebClientIP(c)
 	if err != nil {
-		ip, _ = portalweb.RemoteIPv4(c.Request().RemoteAddr)
+		ip = strings.TrimSpace(c.Request().RemoteAddr)
 	}
 	if ip == "" {
 		ip = "unresolved:" + c.Request().RemoteAddr
