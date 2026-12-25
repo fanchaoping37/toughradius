@@ -29,7 +29,7 @@
 - 用户、套餐、账务、支付、审计、运营配置和管理界面属于商业化平台能力，必须通过既有领域服务与管理 API 闭环。
 - NAS / BRAS / AP 承担用户接入控制及 DHCP、DNS、DHCPv6、网络引流；不得把边界外接入网服务误当作本产品的默认交付能力。
 - PPPoE 拨号聚合网关是独立外部系统；本项目通过 RADIUS / CoA 对接，不实现 PPPoE 拨号协议栈。
-- 本项目托管 Portal 用户登录页，但不替代 NAS 接入控制。Portal V2 与 RADIUS 是不同协议链路，不能混用报文或认证结果。
+- Portal Web 第一阶段是独立浏览器 HTTP/HTTPS 登录与自助服务应用，直接校验订户托管凭据，不调用 Portal V2 UDP 或 RADIUS 数据面；Web 会话与网络接入状态分离，Web 退出不踢网络用户。Portal V2 与 RADIUS 仍是不同协议链路，不能混用报文或认证结果。
 - 上游 Secret 与 NAS Secret、不同协议族的 Secret 必须严格隔离；不得用全局 Secret 兜底。
 - 不得将设计、数据表、接口、端口监听或静态代码存在等同于完整业务闭环或生产就绪。
 
@@ -89,7 +89,7 @@
 | `docs/CUSTOMER-DEPLOYMENT-AND-OPS-MANUAL.md` | 客户部署、配置、操作、升级和排障 |
 | `docs-site/src/zh/` | 面向用户的中文手册与导航 |
 | `docs/portal-v2-integration.md`、`docs/dial-gateway-integration.md` | 独立设备 / 外部系统对接契约 |
-| `docs/portal-web-api.md` | 托管 Portal Web 登录页与终端会话 HTTP API 契约 |
+| `docs/portal-web-api.md` | 独立浏览器 Portal Web 登录、Web 会话与订户自助服务 HTTP API 契约 |
 
 - 不创建第二份架构基线、协议手册或路线图；更新现有权威文件。
 - 只有具有独立使用价值的操作手册、协议对接契约、合规取证材料才保留为独立文档。
