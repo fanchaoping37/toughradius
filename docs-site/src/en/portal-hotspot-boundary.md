@@ -46,4 +46,4 @@ See the [architecture baseline](../../../docs/ARCHITECTURE-BASELINE.md) and [Por
 
 ## Multi-instance note
 
-Portal protocol sessions and the self-service token revocation table are in-process. Multi-instance deployments need sticky routing or a shared cache; otherwise Challenge/Auth packets, MAC_QUERY sessions and revocations may land on different instances.
+Portal V2 request-correlation state, Auth Portal session state, Self-Service Portal token revocation state, and rate-limit state require separate multi-instance consistency decisions. If any remain process-local, deployments must use reliable sticky routing or move the relevant state to shared storage; the two Portals must never share a session state store.
