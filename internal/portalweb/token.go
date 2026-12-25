@@ -38,13 +38,15 @@ type Binding struct {
 // authentication. All self-service handlers read the username from this
 // structure; no client-supplied username is ever trusted.
 type Session struct {
-	Username  string `json:"u"`
-	UserIP    string `json:"i"`
-	NASAddr   string `json:"n"`
-	MAC       string `json:"m,omitempty"`
-	IPFromURL bool   `json:"h,omitempty"` // terminal IP came from a NAS-pushed URL
-	Nonce     string `json:"o"`
-	Expires   int64  `json:"e"`
+	Username      string `json:"u"`
+	UserIP        string `json:"i"`
+	NASAddr       string `json:"n"`
+	MAC           string `json:"m,omitempty"`
+	IPFromURL     bool   `json:"h,omitempty"` // legacy claim; current terminal tokens always bind the server-resolved IP
+	OnlineID      int64  `json:"sid,omitempty"`
+	AcctSessionID string `json:"as,omitempty"`
+	Nonce         string `json:"o"`
+	Expires       int64  `json:"e"`
 }
 
 // Manager signs and verifies Portal Web bindings and sessions. Keys are
@@ -150,17 +152,33 @@ func (m *Manager) VerifyBinding(token string) (*Binding, error) {
 	return &b, nil
 }
 
-// IssueSession signs a bearer session for a successfully authenticated user.
+// IssueSession signs a bearer session for a subscriber self-service context.
 func (m *Manager) IssueSession(username, userIP, nasAddr, mac string, ipFromURL bool) (string, error) {
+	return m.issueSession(Session{
+		Username: username, UserIP: userIP, NASAddr: nasAddr, MAC: mac, IPFromURL: ipFromURL,
+	})
+}
+
+// IssueTerminalSession signs a bearer token bound to one exact RADIUS Accounting
+// online row. The row ID and Acct-Session-Id are both retained to prevent a
+// stale token from targeting a later session that reuses the same terminal IP.
+func (m *Manager) IssueTerminalSession(username, userIP, nasAddr, mac string, onlineID int64, acctSessionID string) (string, error) {
+	if onlineID <= 0 || acctSessionID == "" {
+		return "", errors.New("portal-web: exact online session identity is required")
+	}
+	return m.issueSession(Session{
+		Username: username, UserIP: userIP, NASAddr: nasAddr, MAC: mac,
+		OnlineID: onlineID, AcctSessionID: acctSessionID,
+	})
+}
+
+func (m *Manager) issueSession(s Session) (string, error) {
 	n, err := nonce()
 	if err != nil {
 		return "", err
 	}
-	s := Session{
-		Username: username, UserIP: userIP, NASAddr: nasAddr, MAC: mac,
-		IPFromURL: ipFromURL,
-		Nonce:     n, Expires: time.Now().Add(m.sessionTTL).Unix(),
-	}
+	s.Nonce = n
+	s.Expires = time.Now().Add(m.sessionTTL).Unix()
 	return seal(s, m.sessionKey)
 }
 
