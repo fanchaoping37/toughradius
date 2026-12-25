@@ -249,11 +249,11 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 ## 6. 源码边界与迁移原则
 
-当前仓库已有 Portal V2 协议服务、Self-Service Handler、令牌组件和两个独立静态页面。浏览器入口为 `/portal/auth` 与 `/portal/self-service`；旧 `/portal` 仅重定向到 Self-Service Portal。API 分别使用 `/api/v1/auth-portal/*` 与 `/api/v1/self-service/*`，旧 `/api/v1/portal/web/*` 路由已迁移，不再作为当前契约。
+当前仓库已有 Portal V2 协议服务、Self-Service Handler、令牌组件和两个独立静态页面。浏览器入口为 `/portal/auth/{index}` 与 `/portal/self-service`；Auth Portal 的 `{index}` 是 NAS 配置 URL 中的路径段，旧 `/portal` 仅重定向到 Self-Service Portal。API 分别使用 `/api/v1/auth-portal/*` 与 `/api/v1/self-service/*`，旧 `/api/v1/portal/web/*` 路由已迁移，不再作为当前契约。
 
 目标职责建议：
 
-- Auth Portal 页面：独立静态资源目录 `web/portal/auth/`，浏览器入口 `/portal/auth`。
+- Auth Portal 页面：独立静态资源目录 `web/portal/auth/`，浏览器入口 `/portal/auth/{index}`；`{index}` 由 NAS 配置并由服务端映射到唯一 NAS。
 - Self-Service Portal 页面：独立静态资源目录 `web/portal/self-service/`，浏览器入口 `/portal/self-service`；原 `web/portal/index.html` 已迁移，不再作为共享入口。
 - Auth Portal Handler：负责浏览器 API 与 `internal/portal` 的协议服务编排，不直接调用 `internal/radiusd` 认证管线。
 - Self-Service Portal Handler：负责浏览器 API、独立会话与业务服务调用；登录通过用户系统认证 API，不直接访问凭据存储。
@@ -263,9 +263,9 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 
 迁移必须先盘点当前路由、静态资源映射、`internal/adminapi/portal_web.go` 的直接凭据访问、`internal/adminapi/portal.go` 的 Portal V2 管理桥接、现有令牌结构与限流状态，再拆分 Handler / 前端。不得在没有核对路由和副作用前直接重写。
 
-### 6.1 当前静态入口与 API 接线状态（M19.4）
+### 6.1 当前静态入口与 API 接线状态（M19.5 源码阶段）
 
-- `/portal/auth`：独立 Auth Portal 页面；`/api/v1/auth-portal/login|session|status|logout` 已注册，但当前统一返回 `503 AUTH_PORTAL_NOT_READY`，不会伪造 NAS / RADIUS 认证状态。
+- `/portal/auth/{index}`：独立 Auth Portal 页面；浏览器 API 为 `/api/v1/auth-portal/{index}/login|session|status|logout`。后端通过 NAS index 映射定位已启用 NAS，并以可信客户端 IPv4 执行 CHAP Challenge/Auth/AFF_ACK_AUTH；超时返回 unknown。Portal ACK 不作为在线事实，在线/离线由匹配 NAS 与终端 IP 的 Accounting 记录确认。
 - `/portal/self-service`：独立 Self-Service Portal 页面；现有自助 API 已迁移至 `/api/v1/self-service/*`。
 - `/portal` 与 `/portal/login`：仅作兼容重定向至 `/portal/self-service`，不再托管共享页面。
 - Self-Service Portal 当前登录 Handler 仍是迁移中的旧直接凭据验证实现；M19.6 必须改为调用 M19.3 用户系统认证 API 后才能符合最终架构。当前页面与 API 路由拆分不代表认证迁移完成。
