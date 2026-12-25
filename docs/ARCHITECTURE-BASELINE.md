@@ -520,19 +520,12 @@ Portal 页面、NAS、RADIUS 是三个独立角色：托管登录页通过 Porta
   **REQ_MACBINDING_INFO 0x30 / ACK_MACBINDING_INFO 0x31（type 48/49）**、SerialNo 会话状态机、ACK 匹配、重传、
   NTF_LOGOUT。`auth_ticket` HMAC-SHA256 签名、2 分钟 TTL、绑定用户名/IP/MAC/Challenge、一次性消费。
   管理桥 `/api/v1/portal/challenge|auth|logout|session` 保留给小程序，`RequireTicket=true`。
-  Type 48 由应用层 `OnMacQuery` 调用 `LookupRadiusUserMACBinding` 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部结果使用真实账号 `RadiusUser.Username` 判断唯一绑定；Portal Web bootstrap 可使用该账号；Type 49 线上用户名属性尚未由成功响应抓包确认，当前只回显已确认的 MAC/BAS-IP/NAS-ID 上下文 TLV；
+  Type 48 由应用层 `OnMacQuery` 调用 `LookupRadiusUserMACBinding` 查询 `radius_user.mac_addr` 且要求 `bind_mac > 0`，内部结果使用真实账号 `RadiusUser.Username` 判断唯一绑定；Portal Web 当前登录页不再根据浏览器 URL MAC 预填账号，要求用户显式输入用户名；Type 49 线上用户名属性尚未由成功响应抓包确认，当前只回显已确认的 MAC/BAS-IP/NAS-ID 上下文 TLV；
   Type 49 以 ErrCode 0/1 返回命中/未命中，重复 MAC 绑定 fail-closed；不主动触发 Challenge/Auth。RADIUS 普通账号 User-Name 是账号，MAC 认证 User-Name 是小写 MAC 且同时携带 Calling-Station-Id；MAC 身份识别与绑定校验规范化比较。
 - **托管登录页（`web/portal`）**：精简为登录表单与当前终端在线信息页。页面加载先执行 Bootstrap：若当前终端唯一命中 `radius_online`，直接展示账号、终端 IP、Accounting MAC（可验证时）、上线时间和在线时长；若无在线记录，才展示用户名 / 密码登录表单。认证方式固定使用 Portal Service 默认 CHAP，不向用户暴露 CHAP/PAP 选择。页面不展示 NAS 信息、不提供多 NAS 选择器、不嵌入账单 / 充值 / 资料 / 密码 / 设备等自助服务导航。静态页面仍由 Go Web 服务嵌入，`/index`、`/indexv1` ~ `/indexv99`（`/portal` 兼容）继续用于 NAS 页面路径映射。
-- **绑定与安全（`internal/portalweb`）**：`binding_token` 把终端 IP、目标 NAS、入口模式签名绑定 10 分钟；
-  `ParseRedirect` 区分 NAS 推送（终端信息取 URL，`trust_redirect_user_ip` 默认开）与主动访问
-  （默认忽略 URL IP 参数、使用 TCP 源地址；仅显式启用 `portal.trust_client_ip_hint` 才允许受信提示覆盖），兼容华为 `ac-ip/uaddress/umac/redirect-url`、
-  H3C `nasip/user-ipaddress/user-mac`、CMCC `wlanuserip/wlanacip/usermac/url` 等别名，
-  回跳允许 http(s) 绝对地址或站内相对路径（仅浏览器跳转，服务端不跟随，拒绝脚本/凭据 URL）；
-  `auth_ticket` 防重放；自助服务令牌 HMAC 签名、域分离、默认 12 小时、可撤销；公开端点固定窗口限流。
+- **绑定与安全（`internal/portalweb`）**：`binding_token` 把服务端解析的终端 IP 与 allowlist NAS 绑定 10 分钟；当前 Portal Web Bootstrap 强制忽略 URL 中的终端 IP 提示（包括 `wlanuserip/uaddress`），只使用 TCP `RemoteAddr`，避免浏览器伪造终端身份。仅当 Web 层未来显式配置可信代理 allowlist 与 IP extractor 后，才允许采用代理解析地址；当前 Web 服务未配置该可信代理 allowlist。NAS 目标解析走 `portal_nas` 白名单与 `login_path` 映射，浏览器不能提交任意 NAS 地址；当前终端令牌绑定 `RadiusOnline.ID + Acct-Session-Id`，并校验请求源 IP。公开端点固定窗口限流；HMAC 令牌仍按域分离签名。
   NAS 目标解析走 `portal_nas` 白名单，客户端不能指定任意 NAS 地址。
-- **管理端**：`portal_nas.login_path`（`/index` 或 `/indexv1`~`/indexv999`）作为多 NAS 页面选择器，
-  管理后台「Portal 设备」可配置；「Portal MAC 绑定」资源页支持查看 / 真正解绑 / 删除登记记录，
-  对应 `/api/v1/portal-mac-bindings` 的 GET / PUT / DELETE。PUT disabled 是管理员 / 超级管理员专用的权威解绑：事务内核对登记 MAC 与 `radius_user.mac_addr` / `bind_mac`，清空权威字段、禁用登记并写 `sys_opr_log`；DELETE 只删除 Portal 登记历史，不修改 RADIUS 用户绑定。
+- **管理端**：`portal_nas.login_path`（`/index` 或 `/indexv1`~`/indexv999`）作为服务端 NAS 路由映射，由管理员配置；用户页面不展示 NAS 信息，也不提供设备选择。管理后台「Portal 设备」继续维护映射；「Portal MAC 绑定」资源页继续支持查看 / 真正解绑 / 删除登记记录，对应 `/api/v1/portal-mac-bindings` 的 GET / PUT / DELETE。PUT disabled 是管理员 / 超级管理员专用的权威解绑：事务内核对登记 MAC 与 `radius_user.mac_addr` / `bind_mac`，清空权威字段、禁用登记并写 `sys_opr_log`；DELETE 只删除 Portal 登记历史，不修改 RADIUS 用户绑定。
 - **Portal Web HTTP API 契约**：以 `docs/portal-web-api.md` 为准。当前精简页面只调用 `bootstrap`、`login`、`session`、`logout`。Bootstrap 无 Portal 登录令牌，先按服务端解析的终端 IP + 唯一 NAS 查询 `radius_online`；online 返回当前终端信息与短时终端令牌，offline 返回登录绑定令牌，ambiguous 不返回任何账号 / 会话详情。Login 只接收 username / password / binding_token，固定默认 CHAP；NAS ACK_AUTH 后进入 `pending_accounting`，等待真实 Accounting Start。Session / Logout 只允许访问令牌绑定的当前终端精确会话。既有 `account/usage/plans/orders/card/password/device` API 可保留给后续独立自助功能，但不属于当前页面。
 - **用户设备管理（第二阶段 / 第四阶段）**：`GET /device` 只按当前令牌账号读取权威绑定，并合并 `portal_mac_binding` 终端登记与 `radius_online` 在线会话形成设备列表；这些列表记录仅作展示。`POST /device/unbind` 不接受客户端账号、用户 ID 或 MAC，只允许解绑当前会话 MAC 与数据库实际绑定 MAC 规范化一致、`bind_mac > 0` 且由同账号 / IP / NAS 的 `radius_online` NAS Accounting 记录交叉确认的记录。事务内清空 `radius_user.mac_addr`、设置 `bind_mac=0`、更新 `updated_at`、写入 `sys_opr_log`，并把对应 `portal_mac_binding` 登记记录标为 disabled。Type 48 与 RADIUS `MacBindChecker` 共用 `RadiusUser` 权威字段；不自动踢除现有在线会话，也不合成 Accounting 事件。
 - **当前终端下线**：用户 Portal 下线只对 Bootstrap / Session 唯一定位的当前 `radius_online` 记录发送 RADIUS Disconnect-Request，复用现有 CoA task、`CoAService` 与审计路径；不接受浏览器提交的账号 / 会话 / NAS 目标，不使用 Portal `REQ_LOGOUT` 代替网络下线。Disconnect-ACK 仅表示 NAS 确认命令，`radius_online` 必须等待 Accounting-Stop 关闭；NAK / timeout / UNKNOWN 不得显示为已离线。
