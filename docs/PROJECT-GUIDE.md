@@ -31,10 +31,9 @@ flowchart TB
     RAD --> ACCT[在线会话与 Accounting]
     ACCT --> BILL[计费与账务引擎]
     BILL --> PAY[支付渠道]
-    U --> WEBPORTAL[托管用户 Portal 页面]
-    WEBPORTAL <-->|签名令牌 / Portal API| ADMIN[管理 API 与 Web 服务]
-    NAS <-->|Portal V2：本机 UDP 50100 ↔ NAS UDP 2000| PORTAL[Portal 协议服务]
-    PORTAL <--> ADMIN
+    U -->|HTTP / HTTPS| WEBPORTAL[Portal Web 登录与自助服务]
+    WEBPORTAL <-->|Web 会话 / 自助 API| ADMIN[管理 API 与 Web 服务]
+    NAS <-->|独立 Portal V2 UDP 50100 ↔ NAS UDP 2000| PORTAL[Portal 协议服务]
     RAD --> DB[(PostgreSQL / SQLite)]
     BILL --> DB
     ADMIN --> DB
@@ -48,7 +47,7 @@ flowchart TB
 1. **AAA 数据面**：处理 RADIUS 报文、安全验证、认证授权、Accounting、动态授权和代理。
 2. **管理控制面**：提供用户、套餐、NAS、节点、在线会话、系统配置、操作员、审计与开放 API。
 3. **计费与账务域**：处理套餐额度、会话增量扣费、账本、订单、退款、账期、发票和信用控制。
-4. **Portal 域**：提供 Portal V2 协议交互、托管登录页面和用户自助服务。
+4. **Portal Web**：独立面向浏览器提供 HTTP/HTTPS 登录与用户自助服务；Portal V2 UDP 协议服务是另一条独立链路，不作为 Web 登录依赖。
 5. **应用基础设施**：负责数据库迁移、配置装配、缓存、定时任务、指标、Secret、License 与 Webhook。
 
 ## 3. 主要代码目录
@@ -64,13 +63,13 @@ flowchart TB
 | `internal/billing/` | 计费引擎、对账、账本、订单和商业账务 | `engine.go`、`reconciliation.go`、`ledger.go` |
 | `internal/payment/` | 微信支付、支付宝、一卡通回调验签 | Provider 实现 |
 | `internal/portal/` | Portal V2 UDP 协议、会话、Challenge/Auth、MAC_QUERY | `server.go`、`service.go` |
-| `internal/portalweb/` | Portal Web 绑定令牌、自助会话令牌、入口解析和限流 | `binding.go` |
+| `internal/portalweb/` | Portal Web 独立会话令牌、签名校验、撤销与限流 | `token.go` |
 | `internal/adminapi/` | 管理 API、开放 API、财务与运维 API | 路由注册与各资源 handler |
 | `internal/webserver/` | Echo HTTP 服务、JWT、中间件和静态资源 | `server.go` |
 | `internal/domain/` | GORM 数据模型与迁移清单 | `tables.go` |
 | `internal/secretvault/` | 托管 Secret 加密、解析、轮换和审计 | Secret 服务 |
 | `internal/webhook/` | Webhook 投递、签名、重试与投递账本 | Webhook 服务 |
-| `web/` | React Admin 管理台与托管用户 Portal 页面 | `src/App.tsx`、`portal/` |
+| `web/` | React Admin 管理台与独立 Portal Web 浏览器自助页面 | `src/App.tsx`、`portal/index.html` |
 | `miniprogram/` | 微信小程序前端 | 登录页面与 API 封装 |
 | `docs/rfcs/` | RFC 原文归档 | `README.md` |
 
@@ -176,19 +175,14 @@ sequenceDiagram
 - NAS 主动发来的动态授权只按当前冻结规则更新本地会话，不得擅自反向转发给上游。
 - ACK、NAK、超时、Message-Authenticator 丢弃和 UNKNOWN 必须按协议与任务状态机分别处理。具体完成度以架构基线第 9 节为准。
 
-### 4.5 Portal Web 与 Portal V2
+### 4.5 Portal Web 浏览器自助服务与 Portal V2 协议服务
 
-- NAS 将浏览器重定向到本系统托管的用户登录页面；页面首先调用 Bootstrap 检查当前终端状态。
-- Bootstrap 以服务端解析的终端 IP 查询所有 NAS 的 `radius_online`：唯一命中时直接展示当前终端信息，不显示登录表单；多条候选时返回歧义且不披露账号 / 会话；零命中时才根据 NAS allowlist 与页面路径映射解析登录目标并展示用户名 / 密码表单。
-- 当前终端 IP 使用 TCP `RemoteAddr`；浏览器 URL 中的 `wlanuserip/uaddress/user_ip` 不作为身份依据。默认 `web.trusted_proxies` 为空，只使用 `RemoteAddr`；显式配置 IPv4 / CIDR allowlist 后，才从可信代理的 X-Forwarded-For 链解析客户端地址。NAS 地址提示只用于匹配已登记 NAS，不展示给用户，也不提供 NAS 选择器。
-- 页面不提供 CHAP/PAP 选择；Login 固定使用 Portal Service 默认 CHAP。Portal ACK_AUTH 只表示 NAS 接受认证请求；页面继续等待 RADIUS Accounting Start，只有 `radius_online` 唯一出现才显示已在线。
-- 当前终端下线通过现有 RADIUS CoA / Disconnect task 对精确会话发送 Disconnect-Request；不使用 Portal `REQ_LOGOUT` 代替网络下线，且等待真实 Accounting-Stop 后才显示离线。
-- Portal 服务使用单一 UDP 50100 socket 与 NAS UDP 2000 交互；Portal V2 使用 16 字节固定头 + TLV，不含独立 MD5 Authenticator，也不执行整包 MD5 + Secret 校验；CHAP 的 MD5 仅用于 `ChapPassWord`。
-- NAS 自行向 RADIUS 1812 发起 Access-Request；Portal 服务不代替 NAS 发 RADIUS，也不直接放行网络。
-- 当前页面只包含登录表单、登录状态提示、当前终端信息和当前终端下线按钮。账单、充值、套餐、账户资料、密码修改和设备管理可作为独立后续自助功能，不属于当前精简成功页。
-- HTTP API 的状态、请求 / 响应字段和错误码以 [Portal Web API 契约](./portal-web-api.md) 为准。
-- Portal MAC_QUERY 标准消息与 PROJECT-JAVA 私有 MAC-Trigger 是不同协议族，不得因 Type 编号相同而混用。
-- 设备逐字节兼容、可信代理部署和多实例 sticky 路由仍须按架构基线验收。
+- Portal Web 是浏览器 HTTP/HTTPS 应用，提供用户名/密码登录、Web 会话恢复、个人资料、账户余额、用量、流水、账单、套餐、充值订单、充值卡兑换、密码修改和 Web 退出。
+- Portal Web 直接使用现有订户账号与 SecretVault 凭据服务完成 Web 身份验证；不调用 RADIUS 认证管线，不发起 Portal V2 UDP，不依赖 NAS 或 Accounting 在线记录。
+- Web 会话状态只代表用户登录了自助服务，不代表网络接入在线；Web Logout 只退出 Web，不踢除网络用户。
+- Portal V2 UDP 是独立协议服务，NAS / Portal 的协议交互与 RADIUS Access / Accounting 属于其他业务链路，不是 Portal Web 的前置步骤。
+- Portal Web API 请求字段、会话语义与错误码以 [Portal Web API 契约](./portal-web-api.md) 为准。
+- Portal Web 页面由 Go Web 服务嵌入托管，桌面与移动浏览器共用一套响应式页面。
 
 ## 5. 数据与配置
 
