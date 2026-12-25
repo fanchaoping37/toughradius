@@ -659,6 +659,22 @@ func SelfServiceLogoutSession(c echo.Context) error {
 		}
 		return fail(c, http.StatusConflict, "PORTAL_NAS_UNAVAILABLE", "无法确定该在线会话所属的 Portal NAS", nil)
 	}
+	nasIP, _, splitErr := net.SplitHostPort(nasAddr)
+	if splitErr != nil {
+		return fail(c, http.StatusConflict, "PORTAL_NAS_UNAVAILABLE", "无法解析该在线会话所属的 Portal NAS 地址", nil)
+	}
+	// Portal V2 REQ_LOGOUT addresses a terminal by NAS + UserIP, not by
+	// RADIUS Acct-Session-Id. Refuse ambiguous endpoint mappings rather than
+	// risk disconnecting a different concurrent Accounting session.
+	var endpointSessions int64
+	if err := GetDB(c).Model(&domain.RadiusOnline{}).
+		Where("framed_ipaddr = ? AND (nas_addr = ? OR nas_paddr = ?)", userIP.To4().String(), nasIP, nasIP).
+		Count(&endpointSessions).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "无法确认终端会话唯一性", nil)
+	}
+	if endpointSessions != 1 {
+		return fail(c, http.StatusConflict, "AMBIGUOUS_TERMINAL_SESSION", "该 NAS 与终端 IP 对应多个在线会话，Portal V2 无法精确区分，已拒绝下线", nil)
+	}
 	svc := portal.GetActiveService()
 	if svc == nil || svc.Server == nil {
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal V2 服务未启用", nil)
