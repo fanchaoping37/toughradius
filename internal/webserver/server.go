@@ -313,28 +313,63 @@ func (s *AdminServer) setupReactAdminStatic() {
 	zap.S().Info("React Admin static files loaded successfully")
 }
 
-// setupPortalWebStatic serves the legacy single-page subscriber self-service application.
-// It must not be reused as the Auth Portal page; the M19 split adds a separate static entry.
+// setupPortalWebStatic registers two independent browser applications under separate URL spaces.
 func (s *AdminServer) setupPortalWebStatic() {
-	fsys, err := webui.GetPortalFileSystem()
+	s.setupPortalStaticApplication(
+		"/portal/self-service",
+		webui.GetSelfServicePortalFileSystem,
+		"Self-Service Portal",
+	)
+	s.setupPortalStaticApplication(
+		"/portal/auth",
+		webui.GetAuthPortalFileSystem,
+		"Auth Portal",
+	)
+
+	// Keep the old public entry URL as a redirect only; it does not serve a shared Portal page.
+	redirect := func(c echo.Context) error {
+		return c.Redirect(http.StatusTemporaryRedirect, "/portal/self-service")
+	}
+	s.root.GET("/portal", redirect)
+	s.root.GET("/portal/login", redirect)
+}
+
+// setupPortalStaticApplication mounts one isolated Portal document and its own asset namespace.
+func (s *AdminServer) setupPortalStaticApplication(
+	prefix string,
+	fileSystem func() (http.FileSystem, error),
+	name string,
+) {
+	fsys, err := fileSystem()
 	if err != nil {
-		zap.S().Warnf("Failed to load embedded Portal page: %v", err)
+		zap.S().Warnf("Failed to load embedded %s assets: %v", name, err)
 		return
 	}
 	render := func(c echo.Context) error {
 		file, err := fsys.Open("/index.html")
 		if err != nil {
-			return c.String(http.StatusNotFound, "Portal page not found")
+			return c.String(http.StatusNotFound, name+" page not found")
 		}
 		defer func() { _ = file.Close() }() //nolint:errcheck
 		c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 		c.Response().Header().Set("Cache-Control", "no-store")
 		return c.Stream(http.StatusOK, "text/html", file)
 	}
-	staticHandler := echo.WrapHandler(http.StripPrefix("/portal", http.FileServer(fsys)))
-	s.root.GET("/portal", render)
-	s.root.GET("/portal/login", render)
-	s.root.GET("/portal/assets/*", staticHandler)
+	staticHandler := echo.WrapHandler(http.StripPrefix(prefix, http.FileServer(fsys)))
+	s.root.GET(prefix, render)
+	s.root.GET(prefix+"/", render)
+	s.root.GET(prefix+"/*", func(c echo.Context) error {
+		requestPath := strings.TrimPrefix(c.Request().URL.Path, prefix)
+		if requestPath == "" || requestPath == "/" {
+			return render(c)
+		}
+		file, openErr := fsys.Open(requestPath)
+		if openErr != nil {
+			return render(c)
+		}
+		_ = file.Close() //nolint:errcheck
+		return staticHandler(c)
+	})
 }
 
 // getWebStaticFS returns the embedded web static filesystem
