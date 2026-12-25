@@ -39,3 +39,19 @@ type PortalMacBinding struct {
 
 // TableName specifies the Portal MAC binding table name.
 func (PortalMacBinding) TableName() string { return "portal_mac_binding" }
+
+
+// PortalNasIndex maps a stable browser path segment to exactly one Portal NAS.
+// The index is globally unique; multiple different indexes may reference one NAS.
+type PortalNasIndex struct {
+	ID        int64     `json:"id,string" form:"id"`
+	Index     string    `gorm:"size:64;uniqueIndex" json:"index" form:"index"`
+	NASID     int64     `gorm:"index" json:"nas_id,string" form:"nas_id"`
+	Status    string    `gorm:"index" json:"status" form:"status"` // enabled | disabled
+	Remark    string    `json:"remark" form:"remark"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// TableName specifies the Portal NAS path-index mapping table.
+func (PortalNasIndex) TableName() string { return "portal_nas_index" }
