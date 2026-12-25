@@ -4,7 +4,7 @@
 >
 > 托管 Portal Web 登录页与终端会话 HTTP API 契约见 [Portal Web API](./portal-web-api.md)。
 >
-> 适用分支：`develop`（唯一开发分支）。本文按 2026-12-03 的商业版架构收敛；若本文与基线有差异，以基线为准。
+> 适用分支：`develop`（唯一开发分支）。本文按 2026-12-25 的商业版架构收敛；若本文与基线有差异，以基线为准。
 
 ## 1. 项目定位
 
@@ -178,13 +178,17 @@ sequenceDiagram
 
 ### 4.5 Portal Web 与 Portal V2
 
-- NAS 将浏览器重定向到本系统托管的用户登录页面；页面通过签名绑定令牌固定终端与目标 NAS。
-- NAS 推送入口从经过白名单校验的 URL 参数识别 NAS 与终端信息；主动访问入口从页面路径识别目标 NAS，终端 IP 默认取 TCP 请求源地址；仅在反向代理 / NAT 部署显式启用 `portal.trust_client_ip_hint` 时才允许受信 URL 提示覆盖。
-- Portal 服务使用单一 UDP 50100 socket 与 NAS UDP 2000 交互；Challenge / Auth 结果来自 NAS 的 ACK 报文。Portal V2 使用 16 字节固定头 + TLV，不含独立 MD5 Authenticator，也不执行整包 MD5 + Secret 校验；CHAP 的 MD5 仅用于 `ChapPassWord`。
+- NAS 将浏览器重定向到本系统托管的用户登录页面；页面首先调用 Bootstrap 检查当前终端状态。
+- Bootstrap 以服务端解析的终端 IP 查询所有 NAS 的 `radius_online`：唯一命中时直接展示当前终端信息，不显示登录表单；多条候选时返回歧义且不披露账号 / 会话；零命中时才根据 NAS allowlist 与页面路径映射解析登录目标并展示用户名 / 密码表单。
+- 当前终端 IP 使用 TCP `RemoteAddr`；浏览器 URL 中的 `wlanuserip/uaddress/user_ip` 不作为身份依据。当前 Web 服务未配置可信代理 allowlist，不信任任意 forwarded header。NAS 地址提示只用于匹配已登记 NAS，不展示给用户，也不提供 NAS 选择器。
+- 页面不提供 CHAP/PAP 选择；Login 固定使用 Portal Service 默认 CHAP。Portal ACK_AUTH 只表示 NAS 接受认证请求；页面继续等待 RADIUS Accounting Start，只有 `radius_online` 唯一出现才显示已在线。
+- 当前终端下线通过现有 RADIUS CoA / Disconnect task 对精确会话发送 Disconnect-Request；不使用 Portal `REQ_LOGOUT` 代替网络下线，且等待真实 Accounting-Stop 后才显示离线。
+- Portal 服务使用单一 UDP 50100 socket 与 NAS UDP 2000 交互；Portal V2 使用 16 字节固定头 + TLV，不含独立 MD5 Authenticator，也不执行整包 MD5 + Secret 校验；CHAP 的 MD5 仅用于 `ChapPassWord`。
 - NAS 自行向 RADIUS 1812 发起 Access-Request；Portal 服务不代替 NAS 发 RADIUS，也不直接放行网络。
-- 登录成功后用户可使用独立签名会话令牌访问自助服务；用户身份从令牌读取，不信任请求体中的账号。
+- 当前页面只包含登录表单、登录状态提示、当前终端信息和当前终端下线按钮。账单、充值、套餐、账户资料、密码修改和设备管理可作为独立后续自助功能，不属于当前精简成功页。
+- HTTP API 的状态、请求 / 响应字段和错误码以 [Portal Web API 契约](./portal-web-api.md) 为准。
 - Portal MAC_QUERY 标准消息与 PROJECT-JAVA 私有 MAC-Trigger 是不同协议族，不得因 Type 编号相同而混用。
-- 设备逐字节兼容、NAT/反向代理和多实例 sticky 路由仍须按架构基线验收。
+- 设备逐字节兼容、可信代理部署和多实例 sticky 路由仍须按架构基线验收。
 
 ## 5. 数据与配置
 
