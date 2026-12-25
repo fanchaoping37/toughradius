@@ -20,9 +20,10 @@ import (
 	"github.com/talkincode/toughradius/v9/pkg/common"
 )
 
-// Portal Web is an independent browser-facing HTTP application. It uses the
-// subscriber credential vault and commercial self-service domain services,
-// but does not call the Portal UDP service or the RADIUS data plane.
+// Legacy Portal Web handlers currently back the original single-page subscriber self-service UI.
+// The target architecture separates Auth Portal (Portal V2/NAS authentication) from Self-Service
+// Portal (user-system authentication API); this file's direct credential verification is pending
+// migration to internal/subscriberauth and must not be reused by the new Auth Portal.
 
 var (
 	portalWebManager *portalweb.Manager
