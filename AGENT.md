@@ -29,7 +29,7 @@
 - 用户、套餐、账务、支付、审计、运营配置和管理界面属于商业化平台能力，必须通过既有领域服务与管理 API 闭环。
 - NAS / BRAS / AP 承担用户接入控制及 DHCP、DNS、DHCPv6、网络引流；不得把边界外接入网服务误当作本产品的默认交付能力。
 - PPPoE 拨号聚合网关是独立外部系统；本项目通过 RADIUS / CoA 对接，不实现 PPPoE 拨号协议栈。
-- Portal 必须拆分为两个独立浏览器应用：①上网认证 Portal（Auth Portal）负责浏览器账号密码采集、登录状态展示和下线，通过 Portal V2 UDP 与 NAS 交互；NAS 再独立向 RADIUS 数据面发起认证，Portal Web 不直接发送 RADIUS 报文、不直接调用 RADIUS Authentication Pipeline。②用户自助服务 Portal（Self-Service Portal）拥有独立前端、HTTP API 和 Web 会话，通过 ToughRADIUS 用户系统提供的独立服务端认证 API 校验账号密码；不得直接读取数据库密码字段、CredentialSecret 或 SecretVault，不经过 NAS、Portal UDP 或 RADIUS 网络认证链路。两者可复用用户、套餐、账务、支付等领域服务，但认证入口、会话、路由和职责必须隔离。Auth Portal 的网络下线通过 Portal UDP 请求 NAS；Self-Service Portal 退出只撤销自己的 Web 会话，不下线网络。Portal V2 与 RADIUS 是 NAS 侧两个不同协议链路，不能混用报文或认证结果。
+- Portal 必须拆分为两个独立浏览器应用：①上网认证 Portal（Auth Portal）负责浏览器账号密码采集、登录状态展示和认证交互，通过 Portal V2 UDP 与 NAS 交互；NAS 再独立向 RADIUS 数据面发起认证，Portal Web 不直接发送 RADIUS 报文、不直接调用 RADIUS Authentication Pipeline。②用户自助服务 Portal（Self-Service Portal）拥有独立前端、HTTP API 和 Web 会话，通过 ToughRADIUS 用户系统提供的独立服务端认证 API 校验账号密码；不得直接读取数据库密码字段、CredentialSecret 或 SecretVault。Self-Service 仅允许对当前登录账号拥有的 `radius_online` 在线会话发起显式网络下线：后端从 Accounting 会话解析所属 NAS 并调用既有 Portal V2 `REQ_LOGOUT`；不得接受浏览器提交的 NAS IP / 终端 IP，不得改用 RADIUS Disconnect。Self-Service 退出仍只撤销自己的 Web 会话，不下线网络。两者认证入口、会话、路由和职责必须隔离；Portal V2 与 RADIUS 是 NAS 侧两个不同协议链路，不能混用报文或认证结果。
 - 上游 Secret 与 NAS Secret、不同协议族的 Secret 必须严格隔离；不得用全局 Secret 兜底。
 - 不得将设计、数据表、接口、端口监听或静态代码存在等同于完整业务闭环或生产就绪。
 - M19 双 Portal 必须严格按 `docs/roadmap.zh.md` 的 M19.3 → M19.10 顺序推进；每次开始前重新读取整个 M19 任务段和 `docs/portal-web-api.md`，完成一个子任务后立即更新任务勾选、当前代码审查结论、架构基线与功能状态。不得跳过 M19.5 的 Portal V2 证据/时序工作，不得把 M19.4 静态页面拆分误报为认证闭环完成，也不得把 Self-Service 登录直接凭据校验留作最终实现。
