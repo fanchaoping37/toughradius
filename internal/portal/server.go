@@ -99,6 +99,8 @@ type Session struct {
 	Challenge []byte
 	UpdatedAt time.Time
 	NASHost   string
+	AuthCompleted bool
+	AuthErrCode byte
 }
 
 type pendingRequest struct {
@@ -667,10 +669,12 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 				}
 			}
 		}
-		s.mu.Lock()
-		session.UpdatedAt = time.Now()
-		s.mu.Unlock()
 	}
+	s.mu.Lock()
+	session.AuthCompleted = true
+	session.AuthErrCode = errCode
+	session.UpdatedAt = time.Now()
+	s.mu.Unlock()
 	return errCode, info, nil
 }
 
