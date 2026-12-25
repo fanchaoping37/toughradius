@@ -215,8 +215,12 @@ func main() {
 			log.Printf("load portal NAS devices failed: %v", err)
 		}
 		for _, nas := range portalNases {
+			port := nas.Port
+			if port <= 0 {
+				port = 2000
+			}
 			if err := portalServer.RegisterNAS(&portal.NAS{
-				Addr: net.JoinHostPort(nas.Addr, strconv.Itoa(nas.Port)),
+				Addr: net.JoinHostPort(nas.Addr, strconv.Itoa(port)),
 			}); err != nil {
 				log.Printf("register portal NAS %s failed: %v", nas.Name, err)
 			}
