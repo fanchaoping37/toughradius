@@ -308,7 +308,8 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
     return request('/session').then(function (data) {
       if (!data.authenticated) throw new Error('登录状态已失效');
       renderAccount(data.account, data.profile); showApp();
-      return Promise.all([loadUsage(), loadPlans()]);
+      return loadUsage().catch(function (err) { setMessage('orderMessage', err.message || '用量加载失败', 'error'); })
+        .then(function () { return loadPlans().catch(function (err) { setMessage('orderMessage', err.message || '套餐加载失败', 'error'); }); });
     });
   }
   function loadUsage() {
@@ -377,7 +378,8 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
         sessionStorage.setItem('portalWebToken',token);
         $('password').value = '';
         renderAccount(data.account,data.profile); showApp();
-        return Promise.all([loadUsage(),loadPlans()]);
+        return loadUsage().catch(function (err) { setMessage('orderMessage', err.message || '用量加载失败', 'error'); })
+          .then(function () { return loadPlans().catch(function (err) { setMessage('orderMessage', err.message || '套餐加载失败', 'error'); }); });
       }).then(function () { setMessage('loginMessage','',''); })
       .catch(function (err) { token=''; sessionStorage.removeItem('portalWebToken'); setMessage('loginMessage',err.message || '登录失败','error'); })
       .finally(function () { $('loginBtn').disabled = false; });
