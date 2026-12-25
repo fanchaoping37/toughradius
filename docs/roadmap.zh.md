@@ -49,7 +49,7 @@
 | M16 | Portal 用户设备 MAC 查询与安全解绑 | TR-F006 / TR-F018 | P1 | 源码与页面已接入，未测试 / 待设备验收 |
 | M17 | Portal 用户自助服务与管理员设备管理完善 | TR-F006 / TR-F018 | P1 | 源码已提交，未测试 / 待验收 |
 | M18 | AAA 全局密码凭据国密迁移 | TR-F007 / TR-F022 | P1 | 本地订户密码与运营商映射密码 SM4-GCM 可逆托管；管理员口令 PBKDF2-HMAC-SM3 单向派生；LDAP bind 密码仍待迁移；未测试 |
-| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | M19.5–M19.7 源码已合入 develop、待验证；M19.8–M19.10 待处理 |
+| M19 | Auth Portal 与 Self-Service Portal 双应用拆分 | TR-F007 / TR-F018 / TR-F022 / TR-F027 / TR-F028 | P1 | M19.5–M19.7 源码已合入 develop、待验证；M19.8 进行中（受控改密、订户 Accounting / 支付记录与 MAC 自助解绑已提交源码，待验证）；M19.9–M19.10 待处理 |
 
 ---
 
@@ -422,10 +422,10 @@
 - [x] M19.5 实现 Auth Portal 后端编排：新增全局唯一 Portal path index → PortalNas 映射、管理员 CRUD 与管理端入口映射页面；浏览器从 `/portal/auth/{index}` 读取 index，后端以可信客户端 IPv4 + 映射 NAS IP 执行 CHAP Challenge/Auth/AFF_ACK_AUTH；Portal 会话键为 NAS IP + 终端 IP；状态区分 Portal ACK 与 Accounting 在线/离线事实；Logout 使用同一 index 和 NAS 关联。**PR #6 已合入 develop（合并提交 `6ad622b`）；未执行测试、构建、浏览器或 NAS 联调，Accounting 字段与真实 NAS 行为仍待验证。**
 - [x] M19.6 实现 Self-Service Portal 登录：后端通过 HMAC-SHA256 服务身份签名调用 M19.3 `POST /api/v1/internal/subscriber-auth/verify`，只消费返回的稳定用户 ID / 规范用户名 / 状态；成功后创建带稳定 UserID 的 Self-Service Web 会话；登录 Handler 不得直接查询密码字段或调用 Credential / SecretVault。**PR #7 已合入 develop（合并提交 `d7cbb44396d7d4993c005f555406af218a934c7b`）；未执行测试、构建、Lint 或服务端 HTTP 验证，源码已合入但未验收。**
 - [x] M19.7 完成两套 Portal 的 Token / Session / Cookie / 撤销 / 限流边界隔离：Auth Portal 不签发浏览器登录 Token、不使用 Cookie / 浏览器存储；仅使用 `internal/portal` 中按 NAS IP + 终端 IP 关联的协议临时会话，以及后端内部一次性 `auth_ticket`。Self-Service 独立使用签名 Web 会话、独立密钥派生域、`selfServicePortalToken` sessionStorage 键和自己的撤销管理器。两者不共享令牌验证器或撤销集合；限流器实例独立并增加 `auth-portal` / `self-service` 显式键命名空间；移除 Auth Portal 前端无实际用途的 Bearer Token 逻辑。Auth Portal Logout 仍只发 Portal V2 网络下线，Self-Service Logout 只撤销 Web 会话。**源码已提交 develop，未运行测试、编译、构建、Lint、浏览器或设备联调，待验证；进程内撤销 / 限流 / Portal 临时状态的多实例一致性留待 M19.10。**
-- [ ] M19.8 将用户资料、账户、套餐、用量、Accounting 记录、账单、消费流水、充值卡、订单/支付、改密和设备/MAC 管理接入 Self-Service Portal；复用既有领域服务，密码修改经用户系统接口完成。
+- [ ] M19.8 将用户资料、账户、套餐、用量、Accounting 记录、账单、消费流水、充值卡、订单/支付、改密和设备/MAC 管理接入 Self-Service Portal；复用既有领域服务，密码修改经用户系统接口完成。**阶段进展（源码已提交 develop，待验证）**：新增内部 HMAC 改密 API 与稳定 UserID 凭据更新；Self-Service 改密改为调用用户系统接口，当前进程内撤销该用户会话；`/usage` 增加在线会话、历史 Accounting、支付记录；新增仅针对当前用户自身 MAC 绑定的查询 / 解绑及页面入口。当前支付能力仍为订单创建与支付记录查询，支付跳转 / 收银台入口未接入；资料为只读展示，M19.8 尚未完成。
 - [ ] M19.9 完成安全与状态闭环验收：Portal ACK、RADIUS Access-Accept、Accounting Start/Stop 分别表达；网络在线状态以 Accounting 事实为准；未知/超时不得伪装为失败或成功。
 - [ ] M19.10 补齐认证 API、两个 Portal 登录态隔离、数据越权、下线、支付和多实例状态一致性验收。测试/构建/联调是否执行以用户当前指令为准。
 
-**当前代码审查结论**：M19.5 已合入 `develop`：`internal/adminapi/portal_nas_index.go` 提供管理员保护的 path index CRUD；`internal/adminapi/auth_portal.go` 提供按 index 定位 NAS 的登录、状态和 Logout；Portal 协议临时会话键为 NAS IP + 终端 IP；在线/离线以匹配 NAS 与终端 IP 的 Accounting 事实为准。M19.6 已随 PR #7 合入 develop（`d7cbb44396d7d4993c005f555406af218a934c7b`）：Self-Service 登录调用 M19.3 HMAC 服务端认证 API，并将稳定 UserID 写入新会话。M19.7 已在 develop 完成隔离实现：Auth Portal 仅保留内部一次性 auth_ticket 与 NAS/终端 IP 协议状态，不创建浏览器登录 Token；Self-Service 使用自己的签名会话、sessionStorage、撤销管理器；两边限流器实例及键命名空间独立。Auth Portal 网络 Logout 与 Self-Service Web Logout 保持不同操作。M19.5–M19.7 均未执行测试或联调，不得标记为已验收。M19.8 自助业务与受控改密、M19.9 状态闭环、M19.10 安全/多实例验收仍未开始。
+**当前代码审查结论**：M19.5 已合入 `develop`：`internal/adminapi/portal_nas_index.go` 提供管理员保护的 path index CRUD；`internal/adminapi/auth_portal.go` 提供按 index 定位 NAS 的登录、状态和 Logout；Portal 协议临时会话键为 NAS IP + 终端 IP；在线/离线以匹配 NAS 与终端 IP 的 Accounting 事实为准。M19.6 已随 PR #7 合入 develop（`d7cbb44396d7d4993c005f555406af218a934c7b`）：Self-Service 登录调用 M19.3 HMAC 服务端认证 API，并将稳定 UserID 写入新会话。M19.7 已在 develop 完成隔离实现：Auth Portal 仅保留内部一次性 auth_ticket 与 NAS/终端 IP 协议状态，不创建浏览器登录 Token；Self-Service 使用自己的签名会话、sessionStorage、撤销管理器；两边限流器实例及键命名空间独立。Auth Portal 网络 Logout 与 Self-Service Web Logout 保持不同操作。M19.5–M19.7 均未执行测试或联调，不得标记为已验收。M19.8 当前已有阶段性源码提交：改密经内部 HMAC 用户系统 API，按稳定 UserID 更新 Credential / SecretVault；Self-Service 页面与 API 增加 Accounting / 支付记录和本用户 MAC 绑定解绑。订单目前仍为创建待支付状态，支付跳转 / 收银台与资料编辑未完成；M19.8 整体仍进行中且未验证。M19.9 状态闭环、M19.10 安全 / 多实例验收尚未开始。
 
 **验收口径**：Auth Portal 只能通过 Portal UDP 与 NAS 交互，NAS 独立向 RADIUS 发起认证；Self-Service Portal 只能通过用户系统认证 API 验证账号密码，不直接接触密码存储；两套页面、API、令牌和会话完全隔离；网络下线与 Web 退出互不影响。未执行的测试、构建、浏览器或设备验收必须如实标记。
