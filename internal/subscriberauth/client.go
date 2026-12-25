@@ -37,8 +37,9 @@ type APIClient struct {
 // NewAPIClient creates a bounded HTTP client for the local user-system authentication API.
 func NewAPIClient(baseURL, secret string) (*APIClient, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	secret = strings.TrimSpace(secret)
 	parsed, err := url.Parse(baseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.Path != "" && parsed.Path != "/" || parsed.User != nil {
 		return nil, ErrUnavailable
 	}
 	if len([]byte(secret)) < 32 {
