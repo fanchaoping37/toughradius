@@ -352,11 +352,12 @@ func authPortalLogin(c echo.Context) error {
 		return handleValidationError(c, err)
 	}
 	username := strings.TrimSpace(payload.Username)
-	setAuthPortalState(resolved, "processing")
 	svc := portal.GetActiveService()
 	if svc == nil {
+		setAuthPortalState(resolved, "unknown")
 		return fail(c, http.StatusServiceUnavailable, "PORTAL_DISABLED", "Portal UDP 服务未启用", nil)
 	}
+	setAuthPortalState(resolved, "processing")
 	nasAddr := authPortalNASAddress(resolved.NAS)
 	result, err := svc.AuthenticateCredential(nasAddr, resolved.IP.String(), username, payload.Password)
 	if err != nil {
@@ -367,6 +368,7 @@ func authPortalLogin(c echo.Context) error {
 			}})
 		}
 		if errors.Is(err, portal.ErrNASNotFound) {
+			setAuthPortalState(resolved, "unknown")
 			return fail(c, http.StatusServiceUnavailable, "PORTAL_NAS_UNAVAILABLE", "路径映射对应的 NAS 未注册到 Portal 服务", nil)
 		}
 		if errors.Is(err, portal.ErrNASRejected) || errors.Is(err, portal.ErrNoChallenge) {
