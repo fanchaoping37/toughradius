@@ -230,7 +230,6 @@ const portalNasFields: FieldSpec[] = [
   { source: 'addr', label: '地址' },
   { source: 'port', label: '设备Portal端口', kind: 'number' },
   { source: 'secret', label: '密钥' },
-  { source: 'login_path', label: '登录页路径' },
   { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
   { source: 'remark', label: '备注' },
 ];
@@ -239,7 +238,6 @@ const portalNasForm: FieldSpec[] = [
   { source: 'addr', label: '地址', kind: 'text' },
   { source: 'port', label: '设备Portal端口(默认2000)', kind: 'number' },
   { source: 'secret', label: '密钥', kind: 'text' },
-  { source: 'login_path', label: '登录页路径(如 /indexv1，配置到该NAS)', kind: 'text' },
   { source: 'status', label: '状态', kind: 'select', choices: statusChoices },
   { source: 'remark', label: '备注', kind: 'text' },
 ];
