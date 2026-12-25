@@ -131,6 +131,7 @@ ToughRADIUS 的最终目标是**可私有化部署、可多租户运营、可扩
 | `internal/webserver` | Echo HTTP/HTTPS、嵌入式 React UI、JWT、captive 中间件 | 已接线 |
 | `internal/portal` | 华为/CMCC Portal V2 **单一 UDP 50100**（收发共用，源端口也是 50100；目标 NAS 2000）、Challenge/Auth/Logout、AFF_ACK_AUTH、Type 8 NTF_LOGOUT + Type 13 ACK_NTF_LOGOUT、Type 14 Portal→NAS 心跳、Type 50/52 NAS 通知、Type 48/49 MAC 绑定查询、auth_ticket | 源码按 16 字节头、逐请求 SerialNo/认证 ReqID 与抓包字段实现；通知只解析分发、不猜 ACK；未测试、待真实设备验收 |
 | `internal/portalweb` | Auth Portal 与 Self-Service Portal 的独立会话、安全令牌和限流组件；必须隔离令牌类型、密钥域、issuer/audience 与撤销状态 | 待按双 Portal 架构拆分 |
+| `internal/subscriberauth` | 用户系统独立订户凭据验证服务；内部使用 Credential / SecretVault，向调用方只返回最小身份 | 已实现首个验证接口，未测试 / 待验收 |
 | `web/portal` | Go Web 服务嵌入式托管的 Auth Portal 与 Self-Service Portal 两套独立浏览器应用 | 待拆分（现有页面仍为单一自助服务应用） |
 | `internal/accessnet` | DHCP/DNS/DHCPv6/Captive 统一装配 | **边界外**：NAS 职责；参考实现默认关闭，不纳入商业化交付面（本轮不删代码） |
 | `internal/dhcp` / `dnsintercept` / `dhcpv6` | RFC 2131 / 1035 / 3315 接入网服务 | **边界外**：同上，仅保留为实验室/协议参考代码 |
@@ -576,7 +577,7 @@ Self-Service Portal 浏览器
 - `internal/adminapi/portal_web.go` 当前包含单一 Portal Web 登录、自助业务和直接凭据校验逻辑；必须拆分职责，Self-Service Portal 登录改为调用用户系统独立认证 API。
 - `web/portal/index.html` 当前是自助服务页面，不应继续同时承担 Auth Portal；应迁移为 Self-Service Portal 页面，并新增独立 Auth Portal 页面。
 - `internal/portalweb` 当前令牌组件需要按两种 Portal 的会话隔离要求拆分或类型化，禁止两个应用共享令牌验证上下文。
-- 新增 `internal/subscriberauth` 用户系统认证服务与 `POST /api/v1/internal/subscriber-auth/verify` 服务端 API；通过独立 `web.portal_service_secret` / `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET` 做 HMAC-SHA256 服务身份验证，返回最小用户身份，不返回凭据。该 API 已有源码实现，但未运行测试或安全验收；Self-Service Portal 尚未切换调用该 API。
+- 新增 `internal/subscriberauth` 用户系统认证服务与 `POST /api/v1/internal/subscriber-auth/verify` 服务端 API；通过独立 `web.portal_service_secret` / `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET`（至少 32 字节）做 HMAC-SHA256 时间戳签名验证，返回最小用户身份，不返回凭据。该 API 已有源码实现，但未运行测试或安全验收；Self-Service Portal 尚未切换调用该 API。
 - 以上是当前代码审查与首个 API 实现状态，不代表双 Portal 重构已经完成；旧 M19 的“单一 Portal Web 直接验证订户凭据且不调用 Portal UDP”方案已被本节用户最新决策取代，不得继续作为实现目标。
 
 ### 10.5 验收边界
