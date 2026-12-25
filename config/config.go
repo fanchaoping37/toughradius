@@ -110,14 +110,14 @@ type SysConfig struct {
 //   - TOUGHRADIUS_WEB_TRUSTED_PROXIES (comma-separated IP addresses / CIDRs)
 //   - TOUGHRADIUS_WEB_SESSION_HOURS
 type WebConfig struct {
-	Host           string   `yaml:"host"`
-	Port           int      `yaml:"port"`
-	TlsEnabled     *bool    `yaml:"tls_enabled"`
-	TlsPort        int      `yaml:"tls_port"`
-	Secret         string   `yaml:"secret"`
-	PortalServiceSecret string `yaml:"portal_service_secret" json:"-"`
-	SessionHours   int      `yaml:"session_hours" json:"session_hours"`
-	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
+	Host                string   `yaml:"host"`
+	Port                int      `yaml:"port"`
+	TlsEnabled          *bool    `yaml:"tls_enabled"`
+	TlsPort             int      `yaml:"tls_port"`
+	Secret              string   `yaml:"secret"`
+	PortalServiceSecret string   `yaml:"portal_service_secret" json:"-"` // HMAC key for trusted subscriber-auth API callers; never expose it.
+	SessionHours        int      `yaml:"session_hours" json:"session_hours"`
+	TrustedProxies      []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 }
 
 // RadiusdConfig holds RADIUS protocol service settings.
