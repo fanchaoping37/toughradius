@@ -160,6 +160,9 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 要求：
 
 - 浏览器只与 Auth Portal HTTP API 通信，不能自行拼装 Portal UDP 报文。
+- 浏览器登录请求只采集账号密码，不提供 NAS 选择控件；浏览器不得提交可直接用于 UDP 目标地址的任意 `nas_addr`。Auth Portal 后端必须通过经确认的可信映射定位 NAS。
+- **当前阻塞项（M19.5）**：`internal/portal.Service` 的 Challenge / Authenticate / Logout 均需要 `NASAddr`，而现有 `PortalNas` 仅登记 NAS 地址，没有默认 NAS、终端 IP 网段映射或可靠的请求来源关联。NAS 定位策略尚待用户确认；确认前不得实现猜测式 NAS 选择或将浏览器地址直接透传到 UDP。
+
 - 后端必须按 Portal V2 协议处理请求关联、超时、重试、重复报文和结果状态；复用现有 `internal/portal` 能力，禁止另建不兼容的协议实现。
 - 账号密码只在当前认证事务中使用，禁止写入日志、审计明细或持久化快照。
 - 认证结果状态至少区分提交中、Portal 交互成功/失败、等待网络会话确认、已在线、下线处理中、已离线和未知；具体状态映射必须服从协议证据。
