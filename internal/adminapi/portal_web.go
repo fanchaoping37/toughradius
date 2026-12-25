@@ -53,7 +53,7 @@ func portalWebClientIP(c echo.Context) (string, error) {
 	cfg := GetAppContext(c).Config()
 	return portalweb.ResolveClientIPv4(
 		c.Request().RemoteAddr,
-		c.Request().Header.Get("X-Forwarded-For"),
+		strings.Join(c.Request().Header.Values("X-Forwarded-For"), ","),
 		cfg.Web.TrustedProxies,
 	)
 }
