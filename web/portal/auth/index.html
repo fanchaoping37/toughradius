@@ -85,7 +85,7 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
     };
     var kind=state==='online'||state==='offline'?'success':(state==='rejected'?'error':(state==='unknown'?'':'pending'));
     status(data.message||messages[state]||messages.unknown,kind);
-    if(state==='online'||state==='logout_pending')showSession();else if(state==='offline'||state==='rejected')showLogin();
+    if(state==='online'||state==='portal_accepted'||state==='logout_pending')showSession();else if(state==='offline'||state==='rejected')showLogin();
   }
   function refresh(){
     return request('/session').then(showState).catch(function(error){
