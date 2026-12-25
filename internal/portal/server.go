@@ -609,9 +609,13 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 		NASHost:   nasHost(nas, s.cfg.NASPort),
 		AuthState: "challenge_ready",
 	}
+	key := portalSessionKey(session.NASHost, userIP)
 	s.mu.Lock()
+	if previous, exists := s.byNASUserIP[key]; exists {
+		delete(s.sessions, previous)
+	}
 	s.sessions[serial] = session
-	s.byNASUserIP[portalSessionKey(session.NASHost, userIP)] = serial
+	s.byNASUserIP[key] = serial
 	s.mu.Unlock()
 	return session, nil
 }
@@ -629,7 +633,7 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 	serial, ok := s.byNASUserIP[key]
 	session := s.sessions[serial]
 	s.mu.RUnlock()
-	if !ok || session == nil || session.NASHost != host {
+	if !ok || session == nil || session.NASHost != host || session.Username != username {
 		return ErrFailed, "", ErrNoSession
 	}
 
