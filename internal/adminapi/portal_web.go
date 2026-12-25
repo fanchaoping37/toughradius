@@ -165,8 +165,6 @@ func portalAccountSummary(c echo.Context, username string) map[string]interface{
 	}
 }
 
-// PortalWebSession returns only the exact current terminal session bound to the
-// signed terminal token. It never lists other sessions owned by the account.
 // PortalWebSession restores the current browser's Web login and self-service context.
 func PortalWebSession(c echo.Context) error {
 	if !portalWebAllow(c, "session") { return portalWebRateLimited(c) }
@@ -325,7 +323,7 @@ func PortalWebCard(c echo.Context) error {
 	if err := billingEngine(c).RedeemCard(c.Request().Context(), payload.CardNo, payload.Code, account.ID); err != nil {
 		return fail(c, http.StatusBadRequest, "CARD_REDEEM_FAILED", "充值失败："+err.Error(), nil)
 	}
-	portalWebAudit(c, session.Username, "portal_web:card", "card="+payload.CardNo)
+	portalWebAudit(c, session.Username, "portal_web:card", "status=success")
 	return ok(c, map[string]interface{}{"message": "充值成功"})
 }
 
@@ -335,7 +333,7 @@ func PortalWebPassword(c echo.Context) error {
 	if !portalWebAllow(c, "password") {
 		return portalWebRateLimited(c)
 	}
-	session, _, err := requirePortalWebSession(c)
+	session, token, err := requirePortalWebSession(c)
 	if err != nil {
 		return portalSessionError(c, err)
 	}
@@ -380,7 +378,7 @@ func PortalWebPassword(c echo.Context) error {
 		portalWebAudit(c, session.Username, "portal_web:password", "status=rejected reason=concurrent_password_change")
 		return fail(c, http.StatusConflict, "PASSWORD_CHANGED", "密码状态已变化，请重新登录后重试", nil)
 	}
-	portalWeb().Revoke(strings.TrimSpace(strings.TrimPrefix(c.Request().Header.Get(echo.HeaderAuthorization), "Bearer ")))
+	portalWeb().Revoke(token)
 	portalWebAudit(c, session.Username, "portal_web:password", "status=changed")
 	return ok(c, map[string]interface{}{"message": "密码已修改，请重新登录", "reauth_required": true})
 }
