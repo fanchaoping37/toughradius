@@ -362,7 +362,7 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
     request('/orders', {method:'POST',headers:{'Idempotency-Key':key},body:{plan_id:String(plan.id)}})
       .then(function (data) {
         setMessage('orderMessage', '订单已创建：' + data.order_no + '，金额 ' + money(data.amount_fen) + '。支付状态以订单记录和支付回调为准。', 'success');
-        return loadUsage();
+        return loadUsage().catch(function (err) { setMessage('orderMessage', '订单已创建；刷新订单记录失败：' + err.message, 'info'); });
       }).catch(function (err) { setMessage('orderMessage', err.message || '订单创建失败', 'error'); });
   }
 
@@ -400,7 +400,7 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
   $('cardForm').addEventListener('submit', function (event) {
     event.preventDefault(); $('cardBtn').disabled = true; setMessage('cardMessage','正在兑换…','info');
     request('/card',{method:'POST',body:{card_no:$('cardNo').value.trim(),code:$('cardCode').value}})
-      .then(function(data){$('cardCode').value='';setMessage('cardMessage',data.message || '兑换成功','success');return loadUsage();})
+      .then(function(data){$('cardCode').value='';setMessage('cardMessage',data.message || '兑换成功','success');return loadUsage().catch(function(err){setMessage('cardMessage','兑换成功，但刷新流水失败：'+err.message,'info');});})
       .catch(function(err){setMessage('cardMessage',err.message || '兑换失败','error');})
       .finally(function(){$('cardBtn').disabled=false;});
   });
