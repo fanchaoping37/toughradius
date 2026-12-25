@@ -144,7 +144,7 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ## 3. 浏览器 HTTP API 契约
 
-路由以当前源码注册为准。Auth Portal 路由目前是明确未就绪的占位响应；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。不得覆盖已有 Portal V2 管理 API。
+路由以当前源码注册为准。Auth Portal 的 M19.5 登录、状态和下线路由已接线，仍处于源码审查 / 未验证阶段；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。不得覆盖已有 Portal V2 管理 API。
 
 ### 3.1 Auth Portal API
 
