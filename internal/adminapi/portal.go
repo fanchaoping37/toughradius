@@ -117,6 +117,7 @@ func UpdatePortalNAS(c echo.Context) error {
 	if err := GetDB(c).First(&item, id).Error; err != nil {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Portal NAS not found", nil)
 	}
+	oldNASAddr := net.JoinHostPort(item.Addr, strconv.Itoa(item.Port))
 	var payload portalNasUpdatePayload
 	if err := c.Bind(&payload); err != nil {
 		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "Unable to parse request parameters", err.Error())
@@ -143,10 +144,9 @@ func UpdatePortalNAS(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "Failed to update Portal NAS", err.Error())
 	}
 	if svc := portal.GetActiveService(); svc != nil {
+		svc.Server.UnregisterNAS(oldNASAddr)
 		if item.Status == "enabled" {
 			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: net.JoinHostPort(item.Addr, strconv.Itoa(item.Port))})
-		} else {
-			svc.Server.UnregisterNAS(item.Addr)
 		}
 	}
 	return ok(c, item)
