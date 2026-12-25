@@ -203,6 +203,7 @@ func authPortalNASAddress(nas domain.PortalNas) string {
 
 type authPortalState struct {
 	State     string
+	StartedAt time.Time
 	UpdatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -226,25 +227,29 @@ func setAuthPortalState(resolved *authPortalResolved, state string) {
 			delete(authPortalStates, existingKey)
 		}
 	}
+	startedAt := now
+	if previous, ok := authPortalStates[key]; ok && now.Before(previous.ExpiresAt) && state != "processing" {
+		startedAt = previous.StartedAt
+	}
 	authPortalStates[key] = authPortalState{
-		State: state, UpdatedAt: now, ExpiresAt: now.Add(10 * time.Minute),
+		State: state, StartedAt: startedAt, UpdatedAt: now, ExpiresAt: now.Add(10 * time.Minute),
 	}
 	authPortalStateMu.Unlock()
 }
 
-func getAuthPortalState(resolved *authPortalResolved) string {
+func getAuthPortalStateRecord(resolved *authPortalResolved) (authPortalState, bool) {
 	key := authPortalStateKey(resolved)
 	authPortalStateMu.Lock()
 	defer authPortalStateMu.Unlock()
 	state, ok := authPortalStates[key]
 	if !ok {
-		return ""
+		return authPortalState{}, false
 	}
 	if time.Now().After(state.ExpiresAt) {
 		delete(authPortalStates, key)
-		return ""
+		return authPortalState{}, false
 	}
-	return state.State
+	return state, true
 }
 
 func authPortalStatusResponse(c echo.Context, resolved *authPortalResolved) (map[string]interface{}, error) {
@@ -261,7 +266,8 @@ func authPortalStatusResponse(c echo.Context, resolved *authPortalResolved) (map
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	state := getAuthPortalState(resolved)
+	stateRecord, stateFound := getAuthPortalStateRecord(resolved)
+	state := stateRecord.State
 	if state == "" {
 		svc := portal.GetActiveService()
 		if svc != nil {
@@ -270,23 +276,19 @@ func authPortalStatusResponse(c echo.Context, resolved *authPortalResolved) (map
 			}
 		}
 	}
-	if state == "portal_accepted" || state == "logout_pending" {
+	if (state == "portal_accepted" || state == "logout_pending") && stateFound {
 		var stopped domain.RadiusAccounting
 		stopErr := GetDB(c).Where(
 			"nas_addr = ? AND framed_ipaddr = ? AND acct_status_type = ?",
 			resolved.NAS.Addr, resolved.IP.String(), 2,
 		).Order("acct_stop_time DESC").First(&stopped).Error
-		if stopErr == nil {
-			authStateMu.Lock()
-			authState, found := authPortalStates[authPortalStateKey(resolved)]
-			authStateMu.Unlock()
-			if !found || !stopped.AcctStopTime.Before(authState.UpdatedAt) {
-				return map[string]interface{}{
-					"state": "offline", "network_state": "offline",
-					"message": "已收到该终端的 RADIUS Accounting Stop，网络已离线",
-				}, nil
-			}
-		} else if !errors.Is(stopErr, gorm.ErrRecordNotFound) {
+		if stopErr == nil && !stopped.AcctStopTime.Before(stateRecord.StartedAt) {
+			return map[string]interface{}{
+				"state": "offline", "network_state": "offline",
+				"message": "已收到该终端的 RADIUS Accounting Stop，网络已离线",
+			}, nil
+		}
+		if stopErr != nil && !errors.Is(stopErr, gorm.ErrRecordNotFound) {
 			return nil, stopErr
 		}
 	}
@@ -313,8 +315,8 @@ func authPortalStatusResponse(c echo.Context, resolved *authPortalResolved) (map
 		}, nil
 	case "logout_pending":
 		return map[string]interface{}{
-			"state": "offline", "network_state": "offline",
-			"message": "当前没有 RADIUS Accounting 在线会话，网络已离线",
+			"state": "logout_pending", "network_state": "pending",
+			"message": "NAS 已确认 Portal Logout 请求，正在等待 RADIUS Accounting Stop",
 		}, nil
 	default:
 		return map[string]interface{}{
