@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
-<title>用户服务中心</title>
+<title>用户自助服务中心</title>
 <style>
 :root {
   --brand:#2457d6; --brand-dark:#1743b5; --ink:#182235; --muted:#6c778b;
@@ -194,13 +194,13 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
       </div>
     </section>
   </section>
-  <footer>Portal Web 用户服务中心 · 由 ToughRADIUS 提供</footer>
+  <footer>ToughRADIUS 用户自助服务中心 · 由 ToughRADIUS 提供</footer>
 </div>
 
 <script>
 (function () {
   'use strict';
-  var BASE = '/api/v1/portal/web';
+  var BASE = '/api/v1/self-service';
   var token = '';
   var currentAccount = null;
 
@@ -375,19 +375,19 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
       .then(function (data) {
         token = data.token || '';
         if (!token) throw new Error('登录服务未返回会话凭据');
-        sessionStorage.setItem('portalWebToken',token);
+        sessionStorage.setItem('selfServicePortalToken',token);
         $('password').value = '';
         renderAccount(data.account,data.profile); showApp();
         return loadUsage().catch(function (err) { setMessage('orderMessage', err.message || '用量加载失败', 'error'); })
           .then(function () { return loadPlans().catch(function (err) { setMessage('orderMessage', err.message || '套餐加载失败', 'error'); }); });
       }).then(function () { setMessage('loginMessage','',''); })
-      .catch(function (err) { token=''; sessionStorage.removeItem('portalWebToken'); setMessage('loginMessage',err.message || '登录失败','error'); })
+      .catch(function (err) { token=''; sessionStorage.removeItem('selfServicePortalToken'); setMessage('loginMessage',err.message || '登录失败','error'); })
       .finally(function () { $('loginBtn').disabled = false; });
   });
   $('logoutBtn').addEventListener('click', function () {
     $('logoutBtn').disabled = true;
     request('/logout',{method:'POST'}).catch(function(){})
-      .finally(function () { token=''; sessionStorage.removeItem('portalWebToken'); $('logoutBtn').disabled=false; showLogin('您已退出登录。'); });
+      .finally(function () { token=''; sessionStorage.removeItem('selfServicePortalToken'); $('logoutBtn').disabled=false; showLogin('您已退出登录。'); });
   });
   $('refreshUsageBtn').addEventListener('click', function () { loadUsage().catch(function(e){setMessage('orderMessage',e.message,'error');}); });
   $('refreshPlansBtn').addEventListener('click', function () { loadPlans().catch(function(e){setMessage('orderMessage',e.message,'error');}); });
@@ -409,15 +409,15 @@ footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
     request('/password',{method:'POST',body:{current_password:$('currentPassword').value,new_password:$('newPassword').value}})
       .then(function(data){
         $('currentPassword').value='';$('newPassword').value='';
-        if(data.reauth_required){token='';sessionStorage.removeItem('portalWebToken');showLogin(data.message || '密码已修改，请重新登录。');}
+        if(data.reauth_required){token='';sessionStorage.removeItem('selfServicePortalToken');showLogin(data.message || '密码已修改，请重新登录。');}
         else setMessage('passwordMessage',data.message || '密码修改成功','success');
       }).catch(function(err){setMessage('passwordMessage',err.message || '密码修改失败','error');})
       .finally(function(){$('passwordBtn').disabled=false;});
   });
 
-  token = sessionStorage.getItem('portalWebToken') || '';
+  token = sessionStorage.getItem('selfServicePortalToken') || '';
   if (!token) { showLogin(); return; }
-  loadSession().catch(function () { token=''; sessionStorage.removeItem('portalWebToken'); showLogin('登录状态已失效，请重新登录。'); });
+  loadSession().catch(function () { token=''; sessionStorage.removeItem('selfServicePortalToken'); showLogin('登录状态已失效，请重新登录。'); });
 })();
 </script>
 </body>

@@ -32,7 +32,7 @@ import (
 // functions; handlers resolve the live application context per request from the
 // echo context (see [GetAppContext]) rather than capturing it here.
 func Init(appCtx app.AppContext) {
-	initPortalWeb(appCtx)
+	initSelfServicePortal(appCtx)
 	registerAuthRoutes()
 	registerUserRoutes()
 	registerDashboardRoutes()
@@ -42,7 +42,8 @@ func Init(appCtx app.AppContext) {
 	registerNASRoutes()
 	registerProxyRoutes()
 	registerPortalRoutes()
-	registerPortalWebRoutes()
+	registerSelfServiceRoutes()
+	registerAuthPortalRoutes()
 	registerSubscriberAuthRoutes()
 	registerBillingRoutes()
 	registerCoATaskRoutes()

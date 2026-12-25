@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex,nofollow">
+<title>上网认证</title>
+<style>
+:root{color-scheme:light;--brand:#2457d6;--ink:#182235;--muted:#6c778b;--line:#e5eaf2;--surface:#fff;--canvas:#f4f7fb;--ok:#16834a;--danger:#c33d42}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px;background:var(--canvas);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+.shell{width:min(440px,100%)}.brand{display:flex;align-items:center;gap:12px;margin:0 0 22px}.logo{width:44px;height:44px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(135deg,#3169ed,#173eaa);color:#fff;font-weight:800}.brand h1{margin:0;font-size:21px}.brand p{margin:5px 0 0;color:var(--muted);font-size:13px}
+.card{padding:30px;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 32px rgba(27,44,78,.07)}h2{margin:0 0 8px;font-size:20px}.hint{margin:0 0 22px;color:var(--muted);font-size:13px;line-height:1.7}
+label{display:block;margin:15px 0 7px;font-size:13px;font-weight:650}input{width:100%;min-height:45px;padding:10px 12px;border:1px solid #d7deea;border-radius:9px;font:inherit;outline:none}input:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(36,87,214,.12)}
+button{width:100%;min-height:46px;margin-top:20px;border:0;border-radius:9px;background:var(--brand);color:#fff;font:inherit;font-weight:650;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}
+.status{margin-top:18px;padding:13px;border-radius:10px;background:#f7f9fc;color:var(--muted);font-size:13px;line-height:1.65}.status.success{color:var(--ok);background:#edf8f1}.status.error{color:var(--danger);background:#fff1f1}.status.pending{color:var(--brand);background:#edf2ff}
+.actions{display:flex;gap:10px}.actions button{flex:1}.actions .secondary{background:#fff;color:var(--brand);border:1px solid #cad7f5}
+footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:520px){.card{padding:23px 19px}}
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="brand">
+    <div class="logo" aria-hidden="true">TR</div>
+    <div><h1>网络上网认证</h1><p>请使用您的上网账号完成认证</p></div>
+  </header>
+  <section class="card">
+    <div id="loginView">
+      <h2>账号登录</h2>
+      <p class="hint">请输入上网账号和密码。认证请求将由网络接入设备转交认证系统处理。</p>
+      <form id="loginForm" autocomplete="on">
+        <label for="username">上网账号</label>
+        <input id="username" name="username" autocomplete="username" maxlength="128" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+        <button id="loginButton" type="submit">连接网络</button>
+      </form>
+    </div>
+    <div id="sessionView" hidden>
+      <h2>网络认证状态</h2>
+      <p class="hint">此页面只管理上网认证，不包含账户充值、账单或其他自助服务。</p>
+      <div class="actions">
+        <button id="refreshButton" type="button" class="secondary">刷新状态</button>
+        <button id="logoutButton" type="button">下线</button>
+      </div>
+    </div>
+    <div id="status" class="status" role="status" aria-live="polite">正在获取认证状态…</div>
+  </section>
+  <footer>上网认证 Portal · ToughRADIUS</footer>
+</main>
+<script>
+(function(){
+  'use strict';
+  var API='/api/v1/auth-portal';
+  var stateToken='';
+  function el(id){return document.getElementById(id);}
+  function status(message,kind){var node=el('status');node.textContent=message||'';node.className='status'+(kind?' '+kind:'');}
+  function request(path,options){
+    options=options||{};
+    var headers={'Content-Type':'application/json'};
+    if(stateToken)headers.Authorization='Bearer '+stateToken;
+    return fetch(API+path,{method:options.method||'GET',headers:headers,body:options.body?JSON.stringify(options.body):undefined,cache:'no-store'})
+      .then(function(response){return response.json().catch(function(){return {};}).then(function(payload){
+        if(!response.ok||payload.error){var error=new Error(payload.message||'请求暂时无法完成');error.status=response.status;error.code=payload.error||payload.code||'';throw error;}
+        return payload.data||{};
+      });});
+  }
+  function showLogin(){el('sessionView').hidden=true;el('loginView').hidden=false;}
+  function showSession(){el('loginView').hidden=true;el('sessionView').hidden=false;}
+  function showState(data){
+    var state=data.state||data.status||'unknown';
+    var messages={
+      submitted:'认证请求已提交，正在等待接入设备处理。',
+      processing:'正在进行网络认证，请稍候。',
+      portal_accepted:'Portal 交互已完成，正在等待网络会话确认。',
+      online:'网络已连接。',
+      logout_pending:'下线请求已提交，正在等待网络状态确认。',
+      offline:'当前网络已离线。',
+      rejected:'认证未通过，请检查账号和密码。',
+      unknown:'暂时无法确认网络状态，请稍后刷新。'
+    };
+    var kind=state==='online'||state==='offline'?'success':(state==='rejected'?'error':(state==='unknown'?'':'pending'));
+    status(data.message||messages[state]||messages.unknown,kind);
+    if(state==='online'||state==='logout_pending')showSession();else if(state==='offline'||state==='rejected')showLogin();
+  }
+  function refresh(){
+    return request('/session').then(showState).catch(function(error){
+      if(error.status===401||error.status===404){showLogin();status('当前没有可恢复的认证会话，请输入账号和密码。');return;}
+      status(error.message||'认证状态暂时不可用，请稍后重试。','error');
+    });
+  }
+  el('loginForm').addEventListener('submit',function(event){
+    event.preventDefault();
+    var username=el('username').value.trim(),password=el('password').value;
+    if(!username||!password){status('请输入上网账号和密码。','error');return;}
+    el('loginButton').disabled=true;status('正在提交认证请求…','pending');
+    request('/login',{method:'POST',body:{username:username,password:password}})
+      .then(function(data){el('password').value='';stateToken=data.token||'';showState(data);if(data.state==='unknown')status('请求已发送，但结果暂时未知；请刷新状态，不要重复提交。');})
+      .catch(function(error){el('password').value='';if(error.status===404){status('认证服务接口正在接入，请稍后再试。','error');}else{status(error.message||'认证请求失败，请稍后重试。','error');}})
+      .finally(function(){el('loginButton').disabled=false;});
+  });
+  el('refreshButton').addEventListener('click',refresh);
+  el('logoutButton').addEventListener('click',function(){
+    el('logoutButton').disabled=true;status('正在提交网络下线请求…','pending');
+    request('/logout',{method:'POST'}).then(showState).catch(function(error){status(error.message||'下线请求失败，请稍后刷新状态。','error');}).finally(function(){el('logoutButton').disabled=false;});
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>

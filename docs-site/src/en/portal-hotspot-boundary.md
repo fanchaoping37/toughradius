@@ -35,7 +35,7 @@ Self-Service Portal browser ─HTTP/HTTPS→ Self-Service Portal backend
     └─ User-system authentication API → Credential / SecretVault
 ```
 
-See the [architecture baseline](../../../docs/ARCHITECTURE-BASELINE.md) and [Portal Web API contract](../../../docs/portal-web-api.md) for the normative design. The existing single Portal page and direct credential-verification implementation still need refactoring; they do not constitute a completed dual-Portal implementation.
+The static entry points are `/portal/auth` and `/portal/self-service`, with API namespaces `/api/v1/auth-portal/*` and `/api/v1/self-service/*`. The legacy `/portal` URL only redirects to the self-service page. Auth Portal API routes are registered but explicitly return `503 AUTH_PORTAL_NOT_READY` until Portal V2 orchestration is implemented. The Self-Service page and API namespace are split, but login still needs to move to the user-system authentication API and password changes remain to be migrated; no browser or device validation has been performed. See the [architecture baseline](../../../docs/ARCHITECTURE-BASELINE.md) and [Portal Web API contract](../../../docs/portal-web-api.md) for the normative design.
 
 ## Still out of scope
 

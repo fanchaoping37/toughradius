@@ -144,22 +144,25 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ## 3. 浏览器 HTTP API 契约
 
-下列路由为目标逻辑命名。实现前需与现有 Echo 路由注册、静态资源路由及中间件核对；不得覆盖已有 Portal V2 管理 API。
+路由以当前源码注册为准。Auth Portal 路由目前是明确未就绪的占位响应；Self-Service 表中标为“已接线”的路由已经注册，标为“后续”的能力仍属于 M19.8，不得误报为已实现。不得覆盖已有 Portal V2 管理 API。
 
 ### 3.1 Auth Portal API
 
-建议前缀：`/api/v1/auth-portal`。
+当前前缀：`/api/v1/auth-portal`。路由已独立注册；M19.4 阶段所有端点明确返回 `503 AUTH_PORTAL_NOT_READY`，待 M19.5 接入 Portal V2 后实现。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/login` | 接收账号密码，启动 Portal V2 Challenge/Auth 流程 |
-| GET | `/session` | 查询当前 Auth Portal 交互状态与可确认的网络在线状态 |
-| POST | `/logout` | 通过 Portal V2 UDP 请求 NAS 下线 |
-| GET | `/status` | 查询当前认证事务状态；不得将未知状态误报为认证失败 |
+| POST | `/login` | 接收账号密码，启动 Portal V2 Challenge/Auth 流程（M19.5 待实现） |
+| GET | `/session` | 查询当前 Auth Portal 交互状态与可确认的网络在线状态（M19.5 待实现） |
+| POST | `/logout` | 通过 Portal V2 UDP 请求 NAS 下线（M19.5 待实现） |
+| GET | `/status` | 查询当前认证事务状态；不得将未知状态误报为认证失败（M19.5 待实现） |
 
 要求：
 
 - 浏览器只与 Auth Portal HTTP API 通信，不能自行拼装 Portal UDP 报文。
+- 浏览器登录请求只采集账号密码，不提供 NAS 选择控件；浏览器不得提交可直接用于 UDP 目标地址的任意 `nas_addr`。Auth Portal 后端必须通过经确认的可信映射定位 NAS。
+- **当前阻塞项（M19.5）**：`internal/portal.Service` 的 Challenge / Authenticate / Logout 均需要 `NASAddr`，而现有 `PortalNas` 仅登记 NAS 地址，没有默认 NAS、终端 IP 网段映射或可靠的请求来源关联。NAS 定位策略尚待用户确认；确认前不得实现猜测式 NAS 选择或将浏览器地址直接透传到 UDP。
+
 - 后端必须按 Portal V2 协议处理请求关联、超时、重试、重复报文和结果状态；复用现有 `internal/portal` 能力，禁止另建不兼容的协议实现。
 - 账号密码只在当前认证事务中使用，禁止写入日志、审计明细或持久化快照。
 - 认证结果状态至少区分提交中、Portal 交互成功/失败、等待网络会话确认、已在线、下线处理中、已离线和未知；具体状态映射必须服从协议证据。
@@ -168,22 +171,22 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ### 3.2 Self-Service Portal API
 
-建议前缀：`/api/v1/self-service`。
+当前前缀：`/api/v1/self-service`。现有自助服务 Handler 已迁移至该命名空间。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/login` | 调用用户系统认证 API，成功后签发独立自助服务会话 |
+| POST | `/login` | 已接线；当前仍是临时直接凭据校验，M19.6 必须切换为调用用户系统认证 API |
 | GET | `/session` | 恢复并验证自助服务会话 |
 | POST | `/logout` | 撤销当前自助服务会话 |
-| GET | `/profile` | 当前用户资料 |
-| GET | `/account` | 账户余额、套餐、额度和有效期 |
-| GET | `/usage` | 上网记录、用量、消费流水和账单 |
-| GET | `/plans` | 可选套餐 |
-| POST | `/orders` | 创建订单 |
-| GET | `/orders` | 查询当前用户订单与支付状态 |
-| POST | `/cards/redeem` | 充值卡兑换 |
-| POST | `/password` | 通过用户系统凭据更新 API 修改密码 |
-| GET / POST | `/devices` | 查询和管理当前用户授权的设备 / MAC 绑定 |
+| — | — | 当前资料随 `/session` 与 `/account` 响应返回；独立 `/profile` 路由尚未接线 |
+| GET | `/account` | 已接线：账户余额、套餐、额度和有效期 |
+| GET | `/usage` | 已接线：资产流水、账单和订单记录；在线会话/用量明细仍需后续完善 |
+| GET | `/plans` | 已接线：可选套餐 |
+| POST | `/orders` | 已接线：创建订单 |
+| — | `/orders` | 后续：订单查询接口尚未接线；当前订单记录由 `/usage` 返回 |
+| POST | `/card` | 已接线：充值卡兑换 |
+| POST | `/password` | 已接线但仍直接操作凭据存储；M19.8 必须迁移到用户系统受控改密 API |
+| — | `/devices` | 后续：查询和管理当前用户授权的设备 / MAC 绑定（M19.8） |
 
 所有业务身份均从 Self-Service Portal 自己的会话取得，不接受客户端传入 username / user_id / account_id 覆盖会话身份。
 
@@ -243,12 +246,12 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 
 ## 6. 源码边界与迁移原则
 
-当前仓库已有 Portal V2 协议服务、Portal Web Handler、令牌组件和 `web/portal/index.html`。现有单一页面和 `/api/v1/portal/web/*` 不能被视为已经满足双 Portal 架构。
+当前仓库已有 Portal V2 协议服务、Self-Service Handler、令牌组件和两个独立静态页面。浏览器入口为 `/portal/auth` 与 `/portal/self-service`；旧 `/portal` 仅重定向到 Self-Service Portal。API 分别使用 `/api/v1/auth-portal/*` 与 `/api/v1/self-service/*`，旧 `/api/v1/portal/web/*` 路由已迁移，不再作为当前契约。
 
 目标职责建议：
 
-- Auth Portal 页面：独立静态资源目录（建议 `web/portal/auth/`）。
-- Self-Service Portal 页面：独立静态资源目录（建议 `web/portal/self-service/`）；现有 `web/portal/index.html` 的自助服务能力应迁移至此，而不是继续兼任上网认证页。
+- Auth Portal 页面：独立静态资源目录 `web/portal/auth/`，浏览器入口 `/portal/auth`。
+- Self-Service Portal 页面：独立静态资源目录 `web/portal/self-service/`，浏览器入口 `/portal/self-service`；原 `web/portal/index.html` 已迁移，不再作为共享入口。
 - Auth Portal Handler：负责浏览器 API 与 `internal/portal` 的协议服务编排，不直接调用 `internal/radiusd` 认证管线。
 - Self-Service Portal Handler：负责浏览器 API、独立会话与业务服务调用；登录通过用户系统认证 API，不直接访问凭据存储。
 - 用户系统认证 API：由用户系统拥有和实现，内部调用统一 Credential / SecretVault 能力；只返回认证结果和最小用户身份。
@@ -256,6 +259,13 @@ Self-Service Portal 后端将当前用户身份、当前密码和新密码提交
 - `internal/radiusd`：继续只处理 NAS 发来的 RADIUS 请求；Portal Web 不直接调用其 Authentication Pipeline。
 
 迁移必须先盘点当前路由、静态资源映射、`internal/adminapi/portal_web.go` 的直接凭据访问、`internal/adminapi/portal.go` 的 Portal V2 管理桥接、现有令牌结构与限流状态，再拆分 Handler / 前端。不得在没有核对路由和副作用前直接重写。
+
+### 6.1 当前静态入口与 API 接线状态（M19.4）
+
+- `/portal/auth`：独立 Auth Portal 页面；`/api/v1/auth-portal/login|session|status|logout` 已注册，但当前统一返回 `503 AUTH_PORTAL_NOT_READY`，不会伪造 NAS / RADIUS 认证状态。
+- `/portal/self-service`：独立 Self-Service Portal 页面；现有自助 API 已迁移至 `/api/v1/self-service/*`。
+- `/portal` 与 `/portal/login`：仅作兼容重定向至 `/portal/self-service`，不再托管共享页面。
+- Self-Service Portal 当前登录 Handler 仍是迁移中的旧直接凭据验证实现；M19.6 必须改为调用 M19.3 用户系统认证 API 后才能符合最终架构。当前页面与 API 路由拆分不代表认证迁移完成。
 
 ## 7. 明确禁止
 

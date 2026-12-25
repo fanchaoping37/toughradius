@@ -81,10 +81,9 @@ var JwtSkipPrefix = []string{
 	apiBasePath + "/auth/login",
 	apiBasePath + "/auth/refresh",
 	apiBasePath + "/open",
-	// Browser Portal APIs do not use the management-operator JWT. Auth Portal and
-	// Self-Service Portal must each enforce their own authentication/session boundary;
-	// the legacy /portal/web routes currently use internal/portalweb sessions.
-	apiBasePath + "/portal/web",
+	// Auth Portal and Self-Service Portal use their own independent browser-session boundaries.
+	apiBasePath + "/auth-portal",
+	apiBasePath + "/self-service",
 	// The subscriber-auth API uses its own server-to-server HMAC signature.
 	apiBasePath + "/internal/subscriber-auth",
 	// Provider callbacks authenticate with their own channel signature
@@ -197,8 +196,8 @@ func NewAdminServer(appCtx app.AppContext) *AdminServer {
 
 	// Serve React Admin web UI static files
 	s.setupReactAdminStatic()
-	// Serve the legacy hosted subscriber self-service page. Auth Portal receives a separate page during M19 split.
-	s.setupPortalWebStatic()
+	// Serve the two independent browser Portal applications: Auth Portal and Self-Service Portal.
+	s.setupPortalStatic()
 
 	s.root.HideBanner = true
 	// Set the log level
@@ -313,28 +312,63 @@ func (s *AdminServer) setupReactAdminStatic() {
 	zap.S().Info("React Admin static files loaded successfully")
 }
 
-// setupPortalWebStatic serves the legacy single-page subscriber self-service application.
-// It must not be reused as the Auth Portal page; the M19 split adds a separate static entry.
-func (s *AdminServer) setupPortalWebStatic() {
-	fsys, err := webui.GetPortalFileSystem()
+// setupPortalStatic registers two independent browser applications under separate URL spaces.
+func (s *AdminServer) setupPortalStatic() {
+	s.setupPortalStaticApplication(
+		"/portal/self-service",
+		webui.GetSelfServicePortalFileSystem,
+		"Self-Service Portal",
+	)
+	s.setupPortalStaticApplication(
+		"/portal/auth",
+		webui.GetAuthPortalFileSystem,
+		"Auth Portal",
+	)
+
+	// Keep the old public entry URL as a redirect only; it does not serve a shared Portal page.
+	redirect := func(c echo.Context) error {
+		return c.Redirect(http.StatusTemporaryRedirect, "/portal/self-service")
+	}
+	s.root.GET("/portal", redirect)
+	s.root.GET("/portal/login", redirect)
+}
+
+// setupPortalStaticApplication mounts one isolated Portal document and its own asset namespace.
+func (s *AdminServer) setupPortalStaticApplication(
+	prefix string,
+	fileSystem func() (http.FileSystem, error),
+	name string,
+) {
+	fsys, err := fileSystem()
 	if err != nil {
-		zap.S().Warnf("Failed to load embedded Portal page: %v", err)
+		zap.S().Warnf("Failed to load embedded %s assets: %v", name, err)
 		return
 	}
 	render := func(c echo.Context) error {
-		file, err := fsys.Open("/index.html")
+		file, err := fsys.Open("index.html")
 		if err != nil {
-			return c.String(http.StatusNotFound, "Portal page not found")
+			return c.String(http.StatusNotFound, name+" page not found")
 		}
 		defer func() { _ = file.Close() }() //nolint:errcheck
 		c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 		c.Response().Header().Set("Cache-Control", "no-store")
 		return c.Stream(http.StatusOK, "text/html", file)
 	}
-	staticHandler := echo.WrapHandler(http.StripPrefix("/portal", http.FileServer(fsys)))
-	s.root.GET("/portal", render)
-	s.root.GET("/portal/login", render)
-	s.root.GET("/portal/assets/*", staticHandler)
+	staticHandler := echo.WrapHandler(http.StripPrefix(prefix, http.FileServer(fsys)))
+	s.root.GET(prefix, render)
+	s.root.GET(prefix+"/", render)
+	s.root.GET(prefix+"/*", func(c echo.Context) error {
+		requestPath := strings.TrimPrefix(c.Request().URL.Path, prefix)
+		if requestPath == "" || requestPath == "/" {
+			return render(c)
+		}
+		file, openErr := fsys.Open(strings.TrimPrefix(requestPath, "/"))
+		if openErr != nil {
+			return render(c)
+		}
+		_ = file.Close() //nolint:errcheck
+		return staticHandler(c)
+	})
 }
 
 // getWebStaticFS returns the embedded web static filesystem
