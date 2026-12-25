@@ -18,6 +18,7 @@ import (
 // Session is the signed identity context for one Portal Web browser session.
 // It deliberately contains no NAS, terminal, IP, MAC, or RADIUS accounting data.
 type Session struct {
+	UserID   int64  `json:"id,omitempty"`
 	Username string `json:"u"`
 	Nonce    string `json:"o"`
 	Expires  int64  `json:"e"`
@@ -97,16 +98,22 @@ func unseal(token string, key []byte, target interface{}) error {
 	return errors.New("portal-web: malformed token")
 }
 
-// IssueSession signs a Web session for the authenticated subscriber.
+// IssueSession signs a Web session for the authenticated subscriber using the legacy username-only identity.
 func (m *Manager) IssueSession(username string) (string, error) {
-	if m == nil || username == "" {
-		return "", errors.New("portal-web: subscriber identity is required")
+	return m.IssueIdentitySession(0, username)
+}
+
+// IssueIdentitySession signs a Web session using the stable user-system identity.
+func (m *Manager) IssueIdentitySession(userID int64, username string) (string, error) {
+	if m == nil || userID <= 0 || username == "" {
+		return "", errors.New("portal-web: stable subscriber identity is required")
 	}
 	n, err := nonce()
 	if err != nil {
 		return "", err
 	}
 	return seal(Session{
+		UserID:   userID,
 		Username: username,
 		Nonce:    n,
 		Expires:  time.Now().Add(m.sessionTTL).Unix(),
