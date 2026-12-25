@@ -440,6 +440,7 @@ func SelfServicePassword(c echo.Context) error {
 	}
 	selfService().Revoke(token)
 	selfService().RevokeUser(session.UserID)
+	selfService().RevokeUsername(session.Username)
 	selfServiceAudit(c, session.Username, "self_service:password", "status=changed")
 	return ok(c, map[string]interface{}{"message": "密码已修改，请重新登录", "reauth_required": true})
 }
