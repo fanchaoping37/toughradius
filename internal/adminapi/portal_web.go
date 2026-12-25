@@ -57,7 +57,7 @@ func portalWebClientIP(c echo.Context) (string, error) {
 func portalWebAllow(c echo.Context, action string) bool {
 	ip, err := portalWebClientIP(c)
 	if err != nil {
-		ip = strings.TrimSpace(c.Request().RemoteAddr)
+		ip, _ = portalweb.RemoteIP(c.Request().RemoteAddr)
 	}
 	if ip == "" {
 		ip = "unresolved:" + c.Request().RemoteAddr
@@ -74,7 +74,10 @@ func portalWebAudit(c echo.Context, username, action, description string) {
 	if db == nil {
 		return
 	}
-	operatorIP := c.Request().RemoteAddr
+	operatorIP, peerErr := portalweb.RemoteIP(c.Request().RemoteAddr)
+	if peerErr != nil {
+		operatorIP = "unresolved"
+	}
 	if clientIP, err := portalWebClientIP(c); err == nil {
 		operatorIP = clientIP
 	}
