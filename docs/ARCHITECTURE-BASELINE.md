@@ -530,8 +530,9 @@ Self-Service Portal 是独立的订户服务应用，拥有自己的页面、HTT
 - 用户资料、账户余额、套餐、额度与到期时间。
 - 上网记录、用量、在线信息（只读）、账单和消费流水。
 - 充值卡、订单、支付与支付状态。
-- 用户密码修改。
-- 设备 / MAC 绑定管理及其授权操作。
+- 用户密码修改（经用户系统受控改密 API）。
+- 当前账号 MAC 绑定 / 解绑。
+- 当前账号在线终端查询，以及对指定在线 Accounting 会话发起 Portal V2 `REQ_LOGOUT` 网络下线。
 
 **身份认证采用用户确认的方案 B：**
 
@@ -545,10 +546,10 @@ Self-Service Portal 是独立的订户服务应用，拥有自己的页面、HTT
 
 - Self-Service Portal 不直接读取 `radius_user.password`、`password_secret_ref`、CredentialSecret 或 SecretVault；不自行验证密码。
 - 密码修改也必须通过用户系统受控凭据更新 API 完成。
-- Self-Service Portal 不调用 NAS、Portal UDP、RADIUS Access-Request 或 RADIUS Authentication Pipeline。
+- Self-Service Portal 不发起 Portal Challenge/Auth，不直接访问 NAS UDP，不发送 RADIUS Access-Request / Disconnect，也不调用 RADIUS Authentication Pipeline。唯一允许的网络控制操作是：已登录订户对自己当前在线 Accounting 会话显式发起下线；后端从该会话的 NAS 地址解析已登记且启用的 Portal NAS，并调用现有 Portal V2 `REQ_LOGOUT`。NAS 地址和终端 IP 不接受浏览器传入。
 - Self-Service Portal 的签名 Web Token 由 `internal/portalweb.Manager` 管理，使用与 Auth Portal `auth_ticket` 不同的 HMAC 派生域；Self-Service 浏览器仅使用 `sessionStorage` 的 `selfServicePortalToken`，不使用 Cookie。
 - Self-Service 的限流器实例与键空间 `self-service:*` 独立，不与 Auth Portal 共用计数状态。
-- Self-Service Portal 退出只撤销自身 Web 会话，不触发 Portal Logout，不下线网络。
+- Self-Service Portal 退出只撤销自身 Web 会话，不触发 Portal Logout，不下线网络；只有用户在在线终端列表中主动选择指定终端下线时，才通过 Portal V2 `REQ_LOGOUT` 请求 NAS。
 - Auth Portal 的 `auth_ticket` 是后端一次性 Challenge 关联票据，不是浏览器登录 Token；Auth Portal 不需要另造 Web 登录态。
 
 ### 10.3 两个 Portal 与 NAS / RADIUS 的整体关系
@@ -562,8 +563,9 @@ Auth Portal 浏览器
 
 Self-Service Portal 浏览器
   └─ HTTP/HTTPS → Self-Service Portal 后端
-       └─ 独立用户认证 API → ToughRADIUS 用户系统
-            └─ Credential / SecretVault 验证账号密码
+       ├─ 独立用户认证 API → ToughRADIUS 用户系统
+       │    └─ Credential / SecretVault 验证账号密码
+       └─ 用户主动下线自己的在线终端 → Portal V2 UDP → 该 Accounting 会话所属 NAS
 ```
 
 - Portal V2 UDP 是 Auth Portal 后端与 NAS 之间的接入协议链路。
@@ -579,7 +581,7 @@ Self-Service Portal 浏览器
 - `internal/portal` 已有 Portal V2 UDP 协议服务；后续 Auth Portal 应复用该服务及其请求关联、超时和协议校验能力，不重复实现协议栈。
 - M19.5 NAS 定位规则已由用户确认：Auth Portal 页面使用 `/portal/auth/{index}` 路径段；后端查询全局唯一 `portal_nas_index.index` 映射到一个已启用 `PortalNas`，多个不同 index 可指向同一 NAS。浏览器不选择 NAS、不提交 NAS IP；终端 IPv4 由可信客户端地址解析取得。Portal 内存会话键为 `NAS IP + terminal IP`，防止不同 NAS 下重复私网 IP 串会话。相关源码已随 PR #6 合入 develop（合并提交 `6ad622b`）；未测试/未联调。
 - `internal/adminapi/portal.go` 保留管理端 Portal NAS / 协议桥接 API；`internal/adminapi/portal_nas_index.go` 提供受管理员保护的 path index 映射 CRUD；`web/src/resources/proxy.tsx` 已增加 Portal 入口映射管理页；`internal/adminapi/auth_portal.go` 实现浏览器登录、状态和下线 API。
-- `internal/adminapi/portal_web.go` 是 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；登录与改密均通过 `internal/subscriberauth` 用户系统 HMAC API 完成，浏览器 Handler 不直接调用 Credential / SecretVault。M19.8 阶段性新增稳定 UserID 改密、当前进程内用户会话撤销、Accounting / 支付记录读取和当前用户 MAC 绑定解绑；订单支付跳转 / 收银台与资料编辑仍未完成，整体待验证。
+- `internal/adminapi/portal_web.go` 是 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；登录与改密均通过 `internal/subscriberauth` 用户系统 HMAC API 完成，浏览器 Handler 不直接调用 Credential / SecretVault。M19.8 当前范围包括稳定 UserID 改密、当前用户 MAC 绑定 / 解绑、在线终端查询，以及按 `radius_online.id + username` 精确定位会话、由 `nas_addr` / `nas_paddr` 解析已登记 Portal NAS 并调用 `internal/portal.Service.Logout` 的 Portal V2 下线。下线请求不修改 `radius_online` 或历史 Accounting；Portal ACK 返回 `logout_pending`，最终离线仍由 Accounting Stop / 在线记录消失确认。订单/支付、充值卡、资料编辑及其他自助扩展暂缓。源码已提交 develop，未验证。
 - `web/portal/self-service/index.html` 是迁移后的自助服务页面，`web/portal/auth/index.html` 是独立上网认证页面；分别由 `/portal/self-service` 与 `/portal/auth/{index}` 托管；Auth Portal path index 用于服务端 NAS 映射。旧 `/portal` 只重定向至自助服务页面。
 - `internal/portal.Server` 的临时 Portal 会话按 NAS IP + 终端 IP 关联，并保存 Challenge/Auth 完成状态；Auth Portal API 由后端执行 CHAP Challenge → Auth → 单向 AFF_ACK_AUTH。Portal ACK 不代表 RADIUS 在线；状态优先查询匹配 NAS IP + Framed-IP 的 `radius_online`，离线须有 Accounting Stop 事实。M19.7 已确认 Auth Portal 不需要浏览器 Token / Cookie / Web 撤销域；协议态和一次性 auth_ticket 与 Self-Service Web 会话隔离。
 - 新增 `internal/subscriberauth` 用户系统认证服务与 `POST /api/v1/internal/subscriber-auth/verify` / `POST /api/v1/internal/subscriber-auth/password` 服务端 API；通过独立 `web.portal_service_secret` / `TOUGHRADIUS_WEB_PORTAL_SERVICE_SECRET`（至少 32 字节）做 HMAC-SHA256 时间戳签名验证，返回最小用户身份，不返回凭据。该 API 已有源码实现；新增 `internal/subscriberauth/client.go` 通过本机 HTTP listener、5 秒超时和 HMAC-SHA256 签名调用该 API；Self-Service 登录仅消费最小身份响应。M19.6 已合入 develop，但未运行测试或安全验收。
@@ -588,7 +590,7 @@ Self-Service Portal 浏览器
 ### 10.5 验收边界
 
 - Auth Portal：浏览器只与其 HTTP API 通信；凭据经 Portal V2 到 NAS；NAS 独立向 RADIUS 发起认证；状态展示能区分 Portal 交互结果与 Accounting 在线事实；下线经 Portal V2 Logout 并有最终状态反馈。
-- Self-Service Portal：没有 NAS 配置或 Portal UDP 服务时，仍可通过用户系统认证 API 登录并使用已实现的自助功能；不直接访问凭据存储；自己的 Web 会话独立可撤销。
+- Self-Service Portal：没有 NAS 配置或 Portal UDP 服务时，仍可通过用户系统认证 API 登录并使用改密、MAC 绑定等非网络控制功能；不直接访问凭据存储；自己的 Web 会话独立可撤销。在线终端下线仅对当前账号的精确在线会话执行 Portal V2 `REQ_LOGOUT`，且 NAS 必须存在启用的 Portal NAS 登记；Portal ACK 不得显示为已离线，须等待 Accounting 事实。
 - 两个 Portal 的令牌不能互相验证；一个 Portal 的退出、过期或下线动作不得意外改变另一个 Portal 的登录态。
 - 测试、构建、浏览器和真实 NAS 联调状态必须按实际执行情况记录；设计或静态代码存在不等于业务验收完成。
 
