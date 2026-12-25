@@ -119,6 +119,7 @@ type Server struct {
 	serial    atomic.Uint32
 	sessions  map[uint16]*Session
 	byNASUserIP map[string]uint16
+	flowLocks  [256]sync.Mutex
 	pending   map[uint16]*pendingRequest
 	nasByHost map[string]*NAS
 	mu        sync.RWMutex
@@ -628,6 +629,8 @@ func (s *Server) Authenticate(nas *NAS, userIP net.IP, username, password string
 		return ErrFailed, "", errors.New("portal: user IP must be IPv4")
 	}
 	host := nasHost(nas, s.cfg.NASPort)
+	unlock := s.lockSessionFlow(host, userIP)
+	defer unlock()
 	key := portalSessionKey(host, userIP)
 	s.mu.RLock()
 	serial, ok := s.byNASUserIP[key]
@@ -778,6 +781,19 @@ func (s *Server) SessionByIP(userIP string) (*Session, bool) {
 
 func portalSessionKey(nasHost string, userIP net.IP) string {
 	return nasHost + "|" + userIP.To4().String()
+}
+
+// lockSessionFlow serializes a complete Portal login/logout flow for one NAS and terminal pair.
+func (s *Server) lockSessionFlow(nasHost string, userIP net.IP) func() {
+	key := portalSessionKey(nasHost, userIP)
+	var hash uint32 = 2166136261
+	for i := 0; i < len(key); i++ {
+		hash ^= uint32(key[i])
+		hash *= 16777619
+	}
+	lock := &s.flowLocks[hash%uint32(len(s.flowLocks))]
+	lock.Lock()
+	return lock.Unlock
 }
 
 // SetSessionAuthState updates the in-memory Portal transaction state for one NAS and terminal IP.
