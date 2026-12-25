@@ -189,8 +189,13 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 | POST | `/password` | 已接线：后端调用内部受控改密 API；成功后撤销该 UserID 当前进程内 Self-Service 会话并要求重新登录 |
 | GET | `/devices` | 查询当前订户自己的 MAC 绑定 |
 | POST | `/devices/unbind` | 清除当前订户自己的 `radius_user.mac_addr` / `bind_mac` 并审计；不主动断开在线 NAS 会话 |
+| POST | `/devices/bind` | 绑定当前订户的 MAC；规范化格式、检查其他启用账号是否已绑定，并只更新当前会话对应的 `radius_user.mac_addr` / `bind_mac` |
+| GET | `/sessions` | 查询当前订户的在线 Accounting 会话（最多 100 条），返回 NAS、终端 IP、MAC、端口、流量和在线时长 |
+| POST | `/sessions/:id/logout` | 对当前订户名下指定 `radius_online.id` 发起 Portal V2 `REQ_LOGOUT`；`:id` 是在线记录 ID，不接受浏览器提交 NAS IP / terminal IP |
 
 所有业务身份均从 Self-Service Portal 自己的会话取得，不接受客户端传入 username / user_id / account_id 覆盖会话身份。
+
+在线终端下线流程：后端先以当前会话用户名和 `radius_online.id` 查询精确在线记录；要求记录具有 `Acct-Session-Id` 和 IPv4 `Framed-IP-Address`，再从该记录的 `NAS-IP-Address`（缺失时才回退 `NAS-Packet-Src-IP-Address`）解析 NAS IPv4，并匹配数据库中 `status=enabled` 的 `portal_nas` 登记。只有该 NAS 已注册到 Portal V2 服务时才调用 `internal/portal.Service.Logout` 发送 `REQ_LOGOUT`。浏览器不得指定 NAS / IP / Acct-Session-Id；未登记 Portal NAS、地址不完整或会话不属于当前用户时拒绝下线。成功 ACK 返回 `logout_pending`，超时返回 `unknown`；两者都不删除或伪造 `radius_online` / Accounting 数据，页面必须继续以 Accounting 在线事实刷新状态。此操作是 Self-Service 对自身会话的授权网络控制，不是 RADIUS Disconnect，也不改变 Self-Service Logout 只撤销 Web Token 的语义。
 
 订单创建不等于支付完成；Self-Service 当前只读取已有支付记录并创建待支付订单，不自行模拟支付成功。支付跳转 / 收银台入口仍须接入既有支付渠道能力，渠道回调和账务入账继续由既有支付闭环处理。充值卡兑换必须限流、幂等（按既有机制）并审计。
 
@@ -203,7 +208,8 @@ Auth Portal 的 Portal 会话关联键必须是 `(NAS IP, terminal IP)`，不能
 - 令牌不得包含密码、Secret、密码摘要或可逆凭据。
 - Self-Service Portal 所有数据查询和写操作都必须按会话中的稳定用户 ID / 用户身份进行授权。
 - 改密由用户系统内部 HMAC API 执行；Self-Service 浏览器 Handler 不得直接调用 Credential / SecretVault。
-- 用户 MAC 解绑只清除当前用户自身的 MAC 绑定字段，不代表 NAS 在线会话已断开；在线事实仍以 Accounting 为准。
+- 用户 MAC 绑定 / 解绑只操作当前用户自身 `radius_user.mac_addr` / `bind_mac`，并检查 MAC 唯一占用；解绑不代表 NAS 在线会话已断开。
+- Self-Service 在线终端下线使用 Portal V2 `REQ_LOGOUT`，不是 RADIUS Disconnect；NAS 必须由所选 `radius_online` 记录解析并匹配已启用 `portal_nas`。Portal ACK 只代表 NAS 接受 Logout 请求，在线事实仍以 Accounting 为准。
 - Auth Portal 的 NAS 协议会话与 Self-Service Portal 的 Web 身份会话是不同对象；Auth Portal 下线网络不会自动注销自助服务会话，Self-Service Portal 退出也不会下线网络。
 - Auth Portal Logout 只执行 Portal V2 Logout；Self-Service Logout 只将当前 Web Token 加入自身撤销集合。Auth Portal 的一次性 auth_ticket 消费记录不是 Web 会话撤销集合。
 - 客户端 IP 只按可信代理配置解析，用于限流和安全审计；不得把不可信 URL 参数中的 IP / MAC 当作身份凭据。
