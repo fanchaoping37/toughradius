@@ -443,7 +443,7 @@ func PortalWebLogout(c echo.Context) error {
 	if err != nil {
 		return portalSessionError(c, err)
 	}
-	rows, err := portalWebCurrentOnline(GetDB(c), session.UserIP, session.NASAddr)
+	rows, err := portalWebCurrentOnline(GetDB(c), session.UserIP)
 	if err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询当前终端在线状态失败", nil)
 	}
