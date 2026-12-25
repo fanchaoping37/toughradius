@@ -609,8 +609,12 @@ func (s *Server) Challenge(nas *NAS, username string, userIP net.IP) (*Session, 
 		NASHost:   nasHost(nas, s.cfg.NASPort),
 	}
 	s.mu.Lock()
+	key := portalSessionKey(session.NASHost, userIP.String())
+	if previous, exists := s.byNASUserIP[key]; exists {
+		delete(s.sessions, previous)
+	}
 	s.sessions[serial] = session
-	s.byNASUserIP[portalSessionKey(session.NASHost, userIP.String())] = serial
+	s.byNASUserIP[key] = serial
 	s.mu.Unlock()
 	return session, nil
 }
