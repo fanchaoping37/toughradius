@@ -638,8 +638,6 @@ func (s *Server) authenticate(nas *NAS, userIP net.IP, username, password string
 		return ErrFailed, "", errors.New("portal: user IP must be IPv4")
 	}
 	host := nasHost(nas, s.cfg.NASPort)
-	unlock := s.lockSessionFlow(host, userIP)
-	defer unlock()
 	key := portalSessionKey(host, userIP)
 	s.mu.RLock()
 	serial, ok := s.byNASUserIP[key]
@@ -714,6 +712,8 @@ func (s *Server) Logout(nas *NAS, userIP net.IP) error {
 		return errors.New("portal: user IP must be IPv4")
 	}
 	host := nasHost(nas, s.cfg.NASPort)
+	unlock := s.lockSessionFlow(host, userIP)
+	defer unlock()
 	key := portalSessionKey(host, userIP)
 	s.mu.RLock()
 	serial, ok := s.byNASUserIP[key]
