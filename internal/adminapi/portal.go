@@ -144,7 +144,7 @@ func UpdatePortalNAS(c echo.Context) error {
 	}
 	if svc := portal.GetActiveService(); svc != nil {
 		if item.Status == "enabled" {
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr})
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: net.JoinHostPort(item.Addr, strconv.Itoa(item.Port))})
 		} else {
 			svc.Server.UnregisterNAS(item.Addr)
 		}
