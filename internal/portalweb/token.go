@@ -1,7 +1,5 @@
-// Package portalweb provides the security primitives used by the hosted
-// subscriber Portal page. It deliberately has no dependency on adminapi or
-// on the Portal UDP protocol so the bindings can be reused by other entry
-// points (for example a future native app) without creating import cycles.
+// Package portalweb provides signed browser-session primitives for the
+// standalone subscriber self-service application.
 package portalweb
 
 import (
@@ -17,46 +15,18 @@ import (
 	"time"
 )
 
-// Binding describes the NAS redirect context captured when the login page is
-// rendered. It is signed so a browser cannot swap the NAS address or user IP
-// between the bootstrap call and the authentication call.
-type Binding struct {
-	UserIP    string `json:"i"`
-	NASAddr   string `json:"n"`
-	MAC       string `json:"m,omitempty"`
-	BoundUsername string `json:"a,omitempty"`
-	SSID      string `json:"s,omitempty"`
-	ReturnURL string `json:"r,omitempty"`
-	Profile   string `json:"p,omitempty"` // login page path that selected the NAS
-	Pushed    bool   `json:"u,omitempty"` // NAS redirect entry (vs. direct visit)
-	IPFromURL bool   `json:"h,omitempty"` // terminal IP came from a NAS-pushed URL
-	Nonce     string `json:"o"`
-	Expires   int64  `json:"e"`
-}
-
-// Session is the signed bearer context used by Portal Web APIs. Current
-// terminal-session tokens are issued only after one exact RADIUS Accounting
-// online row is found; self-service handlers read the username from this
-// structure and never trust a client-supplied username.
+// Session is the signed identity context for one Portal Web browser session.
+// It deliberately contains no NAS, terminal, IP, MAC, or RADIUS accounting data.
 type Session struct {
-	Username      string `json:"u"`
-	UserIP        string `json:"i"`
-	NASAddr       string `json:"n"`
-	MAC           string `json:"m,omitempty"`
-	IPFromURL     bool   `json:"h,omitempty"` // legacy claim; current terminal tokens always bind the server-resolved IP
-	OnlineID      int64  `json:"sid,omitempty"`
-	AcctSessionID string `json:"as,omitempty"`
-	Nonce         string `json:"o"`
-	Expires       int64  `json:"e"`
+	Username string `json:"u"`
+	Nonce    string `json:"o"`
+	Expires  int64  `json:"e"`
 }
 
-// Manager signs and verifies Portal Web bindings and sessions. Keys are
-// domain-separated from JWT, payment and Portal auth_ticket signatures so a
-// token from one subsystem cannot be replayed in another.
+// Manager signs and verifies Portal Web sessions. Its key is domain-separated
+// from management JWT, payment, webhook, and protocol credentials.
 type Manager struct {
-	bindingKey []byte
 	sessionKey []byte
-	bindingTTL time.Duration
 	sessionTTL time.Duration
 	mu         sync.Mutex
 	revoked    map[string]time.Time
@@ -69,14 +39,13 @@ func deriveKey(secret, label string) []byte {
 	return mac.Sum(nil)
 }
 
+// NewManager creates the signed Web-session manager.
 func NewManager(secret string, sessionTTL time.Duration) *Manager {
 	if sessionTTL <= 0 {
 		sessionTTL = 12 * time.Hour
 	}
 	return &Manager{
-		bindingKey: deriveKey(secret, "binding"),
 		sessionKey: deriveKey(secret, "session"),
-		bindingTTL: 10 * time.Minute,
 		sessionTTL: sessionTTL,
 		revoked:    make(map[string]time.Time),
 		lastGC:     time.Now(),
@@ -108,91 +77,55 @@ func seal(value interface{}, key []byte) (string, error) {
 
 func unseal(token string, key []byte, target interface{}) error {
 	for i := 0; i < len(token); i++ {
-		if token[i] == '.' {
-			body, signature := token[:i], token[i+1:]
-			expected := sign([]byte(body), key)
-			if !hmac.Equal([]byte(expected), []byte(signature)) {
-				return errors.New("portal-web: invalid signature")
-			}
-			payload, err := base64.RawURLEncoding.DecodeString(body)
-			if err != nil {
-				return errors.New("portal-web: malformed token")
-			}
-			if err := json.Unmarshal(payload, target); err != nil {
-				return errors.New("portal-web: malformed claims")
-			}
-			return nil
+		if token[i] != '.' {
+			continue
 		}
+		body, signature := token[:i], token[i+1:]
+		expected := sign([]byte(body), key)
+		if !hmac.Equal([]byte(expected), []byte(signature)) {
+			return errors.New("portal-web: invalid signature")
+		}
+		payload, err := base64.RawURLEncoding.DecodeString(body)
+		if err != nil {
+			return errors.New("portal-web: malformed token")
+		}
+		if err := json.Unmarshal(payload, target); err != nil {
+			return errors.New("portal-web: malformed claims")
+		}
+		return nil
 	}
 	return errors.New("portal-web: malformed token")
 }
 
-// IssueBinding signs the redirect context observed by the server.
-func (m *Manager) IssueBinding(in Binding) (string, error) {
+// IssueSession signs a Web session for the authenticated subscriber.
+func (m *Manager) IssueSession(username string) (string, error) {
+	if m == nil || username == "" {
+		return "", errors.New("portal-web: subscriber identity is required")
+	}
 	n, err := nonce()
 	if err != nil {
 		return "", err
 	}
-	in.Nonce = n
-	in.Expires = time.Now().Add(m.bindingTTL).Unix()
-	return seal(in, m.bindingKey)
+	return seal(Session{
+		Username: username,
+		Nonce:    n,
+		Expires:  time.Now().Add(m.sessionTTL).Unix(),
+	}, m.sessionKey)
 }
 
-// VerifyBinding checks signature and expiry of a bootstrap binding token.
-func (m *Manager) VerifyBinding(token string) (*Binding, error) {
-	var b Binding
-	if err := unseal(token, m.bindingKey, &b); err != nil {
-		return nil, err
-	}
-	if b.Expires <= time.Now().Unix() {
-		return nil, errors.New("portal-web: binding expired")
-	}
-	if b.UserIP == "" || b.NASAddr == "" {
-		return nil, errors.New("portal-web: incomplete binding")
-	}
-	return &b, nil
-}
-
-// IssueSession signs a bearer session for a subscriber self-service context.
-func (m *Manager) IssueSession(username, userIP, nasAddr, mac string, ipFromURL bool) (string, error) {
-	return m.issueSession(Session{
-		Username: username, UserIP: userIP, NASAddr: nasAddr, MAC: mac, IPFromURL: ipFromURL,
-	})
-}
-
-// IssueTerminalSession signs a bearer token bound to one exact RADIUS Accounting
-// online row. The row ID and Acct-Session-Id are both retained to prevent a
-// stale token from targeting a later session that reuses the same terminal IP.
-func (m *Manager) IssueTerminalSession(username, userIP, nasAddr, mac string, onlineID int64, acctSessionID string) (string, error) {
-	if username == "" || userIP == "" || nasAddr == "" || onlineID <= 0 || acctSessionID == "" {
-		return "", errors.New("portal-web: complete exact online session identity is required")
-	}
-	return m.issueSession(Session{
-		Username: username, UserIP: userIP, NASAddr: nasAddr, MAC: mac,
-		OnlineID: onlineID, AcctSessionID: acctSessionID,
-	})
-}
-
-func (m *Manager) issueSession(s Session) (string, error) {
-	n, err := nonce()
-	if err != nil {
-		return "", err
-	}
-	s.Nonce = n
-	s.Expires = time.Now().Add(m.sessionTTL).Unix()
-	return seal(s, m.sessionKey)
-}
-
-// VerifySession checks a bearer token and rejects revoked or expired sessions.
+// VerifySession checks the signature, identity, expiry, and revocation state.
 func (m *Manager) VerifySession(token string) (*Session, error) {
-	var s Session
-	if err := unseal(token, m.sessionKey, &s); err != nil {
+	if m == nil {
+		return nil, errors.New("portal-web: session manager unavailable")
+	}
+	var session Session
+	if err := unseal(token, m.sessionKey, &session); err != nil {
 		return nil, err
 	}
-	if s.Expires <= time.Now().Unix() {
+	if session.Expires <= time.Now().Unix() {
 		return nil, errors.New("portal-web: session expired")
 	}
-	if s.Username == "" || s.UserIP == "" {
+	if session.Username == "" || session.Nonce == "" {
 		return nil, errors.New("portal-web: incomplete session")
 	}
 	m.mu.Lock()
@@ -200,12 +133,12 @@ func (m *Manager) VerifySession(token string) (*Session, error) {
 	if _, revoked := m.revoked[token]; revoked {
 		return nil, errors.New("portal-web: session revoked")
 	}
-	return &s, nil
+	return &session, nil
 }
 
-// Revoke invalidates one session token immediately (used by logout).
+// Revoke invalidates one Web session immediately.
 func (m *Manager) Revoke(token string) {
-	if token == "" {
+	if m == nil || token == "" {
 		return
 	}
 	m.mu.Lock()
@@ -222,8 +155,10 @@ func (m *Manager) Revoke(token string) {
 	}
 }
 
-// SessionTTL exposes the configured lifetime for API responses.
+// SessionTTL exposes the configured session lifetime.
 func (m *Manager) SessionTTL() time.Duration { return m.sessionTTL }
 
-// String implements fmt.Stringer without leaking signing keys.
-func (m *Manager) String() string { return fmt.Sprintf("portalweb.Manager(ttl=%s)", m.sessionTTL) }
+// String implements fmt.Stringer without exposing signing material.
+func (m *Manager) String() string {
+	return fmt.Sprintf("portalweb.Manager(ttl=%s)", m.sessionTTL)
+}
