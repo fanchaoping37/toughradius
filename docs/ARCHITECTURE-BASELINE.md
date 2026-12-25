@@ -573,7 +573,7 @@ Self-Service Portal 浏览器
 截至当前功能分支代码基线（基于 develop + M19.3 用户系统认证 API）：
 
 - `internal/portal` 已有 Portal V2 UDP 协议服务；后续 Auth Portal 应复用该服务及其请求关联、超时和协议校验能力，不重复实现协议栈。
-- M19.5 的 NAS 定位尚未决策：现有 `portal.Service` 要求 `NASAddr`，`PortalNas` 只有 NAS 地址登记，没有默认 NAS 或用户 IP→NAS 映射。Auth Portal 不提供用户选择 NAS，后端也不得信任任意浏览器 `nas_addr`；需先确认可信定位来源再接线。
+- M19.5 NAS 定位规则已由用户确认：Auth Portal 页面使用 `/portal/auth/{index}` 路径段；后端查询全局唯一 `portal_nas_index.index` 映射到一个已启用 `PortalNas`，多个不同 index 可指向同一 NAS。浏览器不选择 NAS、不提交 NAS IP；终端 IPv4 由可信客户端地址解析取得。Portal 内存会话键为 `NAS IP + terminal IP`，防止不同 NAS 下重复私网 IP 串会话。相关源码已在 M19.5 功能分支实现，未测试/未联调。
 - `internal/adminapi/portal.go` 已有 Portal NAS 管理与 Portal V2 HTTP 桥接入口；需要区分管理端协议桥接 API 与面向终端浏览器的 Auth Portal API。
 - `internal/adminapi/portal_web.go` 已改为 Self-Service Portal Handler，路由前缀为 `/api/v1/self-service/*`；登录暂时仍直接调用 credential.Manager，M19.6 必须切换到用户系统独立认证 API，改密仍待 M19.8。
 - `web/portal/self-service/index.html` 是迁移后的自助服务页面，`web/portal/auth/index.html` 是独立上网认证页面；分别由 `/portal/self-service` 与 `/portal/auth` 托管。旧 `/portal` 只重定向至自助服务页面。
