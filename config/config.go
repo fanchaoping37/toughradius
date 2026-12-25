@@ -115,7 +115,7 @@ type WebConfig struct {
 	TlsEnabled     *bool    `yaml:"tls_enabled"`
 	TlsPort        int      `yaml:"tls_port"`
 	Secret         string   `yaml:"secret"`
-	PortalServiceSecret string `yaml:"portal_service_secret" json:"-"
+	PortalServiceSecret string `yaml:"portal_service_secret" json:"-"`
 	SessionHours   int      `yaml:"session_hours" json:"session_hours"`
 	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 }
