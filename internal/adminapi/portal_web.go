@@ -11,6 +11,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"gorm.io/gorm"
 
+	appconfig "github.com/talkincode/toughradius/v9/config"
 	"github.com/talkincode/toughradius/v9/internal/app"
 	"github.com/talkincode/toughradius/v9/internal/billing"
 	"github.com/talkincode/toughradius/v9/internal/credential"
@@ -34,15 +35,16 @@ var (
 	portalWebLimiter = portalweb.NewRateLimiter(60, time.Minute)
 )
 
-var errPortalWebManagerUnavailable = errors.New("Portal Web 签名密钥未配置")
+var errPortalWebManagerUnavailable = errors.New("Portal Web 签名密钥未配置或仍为开发占位值")
 
 func initPortalWeb(appCtx app.AppContext) {
 	cfg := appCtx.Config()
-	if strings.TrimSpace(cfg.Web.Secret) == "" {
+	secret := strings.TrimSpace(cfg.Web.Secret)
+	if secret == "" || secret == appconfig.DefaultWebSecret {
 		portalWebManager = nil
 		return
 	}
-	portalWebManager = portalweb.NewManager(cfg.Web.Secret, time.Duration(cfg.Portal.WebSessionHours)*time.Hour)
+	portalWebManager = portalweb.NewManager(secret, time.Duration(cfg.Portal.WebSessionHours)*time.Hour)
 }
 
 func portalWeb() *portalweb.Manager {
