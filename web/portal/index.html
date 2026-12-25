@@ -3,492 +3,419 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<title>网络认证</title>
+<meta name="color-scheme" content="light">
+<title>用户服务中心</title>
 <style>
-  :root {
-    color-scheme: light;
-    --bg: #f3f6fb;
-    --card: #fff;
-    --ink: #172033;
-    --muted: #667085;
-    --line: #e4e9f2;
-    --brand: #165dff;
-    --brand-dark: #0e4bd4;
-    --ok: #087443;
-    --warn: #a15c00;
-    --bad: #b42318;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    padding: 24px 14px;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    color: var(--ink);
-    background: linear-gradient(160deg, #eaf0ff 0%, var(--bg) 48%, #f8fafc 100%);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  }
-  .page { width: 100%; max-width: 520px; }
-  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 4px 2px 18px; }
-  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
-  .logo {
-    width: 40px; height: 40px; flex: 0 0 40px; border-radius: 12px;
-    display: grid; place-items: center; color: #fff; font-weight: 800;
-    background: linear-gradient(135deg, var(--brand), #6aa7ff);
-    box-shadow: 0 6px 18px rgba(22, 93, 255, .22);
-  }
-  h1 { margin: 0; font-size: 18px; letter-spacing: .2px; }
-  .subtitle { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
-  .badge { flex: 0 0 auto; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font-size: 12px; }
-  .badge.ok { color: var(--ok); border-color: #b7e4ca; background: #edf9f1; }
-  .badge.warn { color: var(--warn); border-color: #f1d3a5; background: #fff8eb; }
-  .card { padding: 26px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 0 12px 32px rgba(22, 35, 70, .07); }
-  .card h2 { margin: 0 0 7px; font-size: 21px; }
-  .hint { margin: 0 0 20px; color: var(--muted); font-size: 13px; line-height: 1.7; }
-  label { display: block; margin: 15px 0 7px; font-size: 13px; font-weight: 650; }
-  input {
-    display: block; width: 100%; min-height: 44px; padding: 11px 12px;
-    border: 1px solid #d5dce9; border-radius: 9px; outline: none;
-    color: var(--ink); background: #fff; font-size: 15px;
-  }
-  input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(22, 93, 255, .12); }
-  button {
-    min-height: 42px; padding: 10px 16px; border: 0; border-radius: 9px;
-    background: var(--brand); color: #fff; font-size: 14px; font-weight: 650; cursor: pointer;
-  }
-  button:hover { background: var(--brand-dark); }
-  button:disabled { opacity: .55; cursor: not-allowed; }
-  button.secondary { border: 1px solid #bfd0f5; background: #fff; color: var(--brand); }
-  button.secondary:hover { background: #f2f6ff; }
-  .primary { width: 100%; margin-top: 22px; min-height: 46px; font-size: 15px; }
-  .message { min-height: 22px; margin-top: 13px; font-size: 13px; line-height: 1.65; }
-  .message.error { color: var(--bad); }
-  .message.success { color: var(--ok); }
-  .message.info { color: var(--muted); }
-  .status-mark { display: flex; align-items: center; gap: 10px; margin: 2px 0 20px; }
-  .status-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 5px #e9f7ee; }
-  .status-mark strong { font-size: 16px; }
-  .session-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .item { min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: #fbfcff; }
-  .item .key { color: var(--muted); font-size: 12px; }
-  .item .value { margin-top: 6px; overflow-wrap: anywhere; font-size: 16px; font-weight: 700; }
-  .actions { display: flex; gap: 10px; margin-top: 20px; }
-  .actions button { flex: 1; }
-  .notice { padding: 13px 14px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; color: var(--muted); font-size: 13px; line-height: 1.7; }
-  [hidden] { display: none !important; }
-  footer { margin: 18px 8px 0; color: #98a2b3; text-align: center; font-size: 11px; line-height: 1.7; }
-  @media (max-width: 480px) {
-    body { padding: 15px 11px; }
-    header { align-items: flex-start; }
-    .brand { gap: 9px; }
-    h1 { font-size: 16px; }
-    .card { padding: 20px 17px; border-radius: 14px; }
-    .card h2 { font-size: 19px; }
-    .session-grid { grid-template-columns: 1fr; }
-    .item .value { font-size: 15px; }
-    .actions { flex-direction: column; }
-    .actions button { width: 100%; }
-  }
+:root {
+  --brand:#2457d6; --brand-dark:#1743b5; --ink:#182235; --muted:#6c778b;
+  --line:#e5eaf2; --surface:#fff; --canvas:#f4f7fb; --ok:#16834a;
+  --danger:#c33d42; --shadow:0 12px 32px rgba(27,44,78,.07);
+}
+* { box-sizing:border-box; }
+body { margin:0; color:var(--ink); background:var(--canvas); font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; }
+button,input { font:inherit; }
+button { cursor:pointer; }
+button:disabled { opacity:.55; cursor:not-allowed; }
+[hidden] { display:none !important; }
+.shell { width:min(1080px,calc(100% - 32px)); margin:0 auto; padding:34px 0 48px; }
+.topbar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:24px; }
+.brand { display:flex; align-items:center; gap:12px; }
+.logo { width:42px; height:42px; display:grid; place-items:center; border-radius:13px; color:#fff; font-weight:800; background:linear-gradient(135deg,#3169ed,#173eaa); }
+.brand h1 { margin:0; font-size:20px; letter-spacing:.2px; }
+.brand p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+.user-actions { display:flex; align-items:center; gap:12px; color:var(--muted); font-size:13px; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:24px; box-shadow:var(--shadow); }
+.login-wrap { width:min(440px,100%); margin:7vh auto 0; }
+.login-wrap .card { padding:32px; }
+h2 { margin:0 0 8px; font-size:21px; }
+h3 { margin:0 0 14px; font-size:16px; }
+.hint { color:var(--muted); font-size:13px; line-height:1.7; margin:0 0 22px; }
+label { display:block; margin:15px 0 7px; font-size:13px; font-weight:650; }
+input { width:100%; min-height:44px; padding:10px 12px; border:1px solid #d7deea; border-radius:9px; outline:none; background:#fff; color:var(--ink); }
+input:focus { border-color:var(--brand); box-shadow:0 0 0 3px rgba(36,87,214,.12); }
+.btn { min-height:40px; border:0; border-radius:9px; padding:9px 15px; color:#fff; background:var(--brand); font-weight:650; }
+.btn:hover { background:var(--brand-dark); }
+.btn.block { width:100%; margin-top:20px; min-height:46px; }
+.btn.light { color:var(--brand); border:1px solid #cad7f5; background:#f7f9ff; }
+.btn.light:hover { background:#edf2ff; }
+.btn.danger { background:#b83d43; }
+.message { min-height:22px; margin-top:12px; font-size:13px; line-height:1.6; color:var(--muted); }
+.message.error { color:var(--danger); }
+.message.success { color:var(--ok); }
+.message.info { color:var(--brand); }
+.nav { display:flex; gap:8px; flex-wrap:wrap; padding:8px; border:1px solid var(--line); border-radius:12px; background:#fff; margin-bottom:18px; }
+.nav button { border:0; border-radius:8px; padding:10px 15px; color:var(--muted); background:transparent; font-size:13px; font-weight:650; }
+.nav button.active { color:var(--brand); background:#edf2ff; }
+.grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-bottom:16px; }
+.metric { padding:17px; border:1px solid var(--line); border-radius:12px; background:#fff; min-width:0; }
+.metric .k { color:var(--muted); font-size:12px; margin-bottom:9px; }
+.metric .v { font-size:22px; font-weight:750; overflow-wrap:anywhere; }
+.metric .sub { color:var(--muted); font-size:11px; margin-top:5px; }
+.columns { display:grid; grid-template-columns:1.1fr .9fr; gap:16px; }
+.profile-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.profile-item { padding:12px; border:1px solid var(--line); border-radius:10px; min-width:0; }
+.profile-item .k { color:var(--muted); font-size:12px; margin-bottom:5px; }
+.profile-item .v { font-size:14px; overflow-wrap:anywhere; }
+.table-wrap { width:100%; overflow:auto; }
+table { width:100%; border-collapse:collapse; min-width:560px; font-size:13px; }
+th,td { padding:12px 10px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+th { color:var(--muted); font-weight:650; background:#fafbfd; }
+.empty { color:var(--muted); font-size:13px; padding:22px 8px; text-align:center; }
+.plan-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+.plan { border:1px solid var(--line); border-radius:12px; padding:18px; background:#fff; }
+.plan h3 { margin-bottom:8px; }
+.price { font-size:24px; font-weight:800; margin:12px 0; }
+.plan p { color:var(--muted); font-size:12px; line-height:1.7; min-height:38px; }
+.form-card { max-width:520px; }
+.section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:15px; }
+.section-head h2 { font-size:18px; margin:0; }
+.badge { display:inline-flex; align-items:center; border-radius:999px; padding:5px 9px; color:var(--ok); background:#eaf7ef; font-size:11px; font-weight:700; }
+footer { text-align:center; color:#98a2b3; font-size:12px; margin-top:26px; }
+@media (max-width:760px) {
+  .shell { width:min(100% - 22px,600px); padding:20px 0 34px; }
+  .topbar { align-items:flex-start; }
+  .user-actions { flex-direction:column; align-items:flex-end; gap:7px; }
+  .card { padding:18px; }
+  .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+  .metric { padding:13px; }
+  .metric .v { font-size:19px; }
+  .columns { grid-template-columns:1fr; }
+  .plan-grid { grid-template-columns:1fr; }
+  .login-wrap { margin-top:5vh; }
+  .login-wrap .card { padding:24px 19px; }
+  .nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .nav button { text-align:center; }
+}
 </style>
 </head>
 <body>
-<div class="page">
-  <header>
-    <div class="brand">
-      <div class="logo" aria-hidden="true">TR</div>
-      <div>
-        <h1>网络认证</h1>
-        <p class="subtitle">请登录后使用当前网络</p>
+<div class="shell">
+  <section id="loginView" class="login-wrap" hidden>
+    <div class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">TR</div>
+        <div><h1>用户服务中心</h1><p>账户与自助服务</p></div>
       </div>
     </div>
-    <span class="badge" id="stateBadge">正在检查</span>
-  </header>
-
-  <section class="card" id="loginCard" hidden>
-    <h2>登录网络</h2>
-    <p class="hint">请输入网络账号和密码。登录结果由接入设备确认。</p>
-    <form id="loginForm" autocomplete="on">
-      <label for="username">用户名</label>
-      <input id="username" name="username" autocomplete="username" maxlength="128" placeholder="请输入用户名" required>
-      <label for="password">密码</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" placeholder="请输入密码" required>
-      <button class="primary" id="loginBtn" type="submit">登录</button>
-    </form>
-    <div class="message" id="loginMessage" role="status" aria-live="polite"></div>
-  </section>
-
-  <section class="card" id="onlineCard" hidden>
-    <div class="status-mark">
-      <span class="status-dot" aria-hidden="true"></span>
-      <strong>当前终端已在线</strong>
-    </div>
-    <p class="hint">以下信息来自 RADIUS Accounting 当前在线记录。</p>
-    <div class="session-grid" id="sessionGrid"></div>
-    <div class="message" id="onlineMessage" role="status" aria-live="polite"></div>
-    <div class="actions">
-      <button class="secondary" id="refreshBtn" type="button">刷新状态</button>
-      <button id="logoutBtn" type="button">当前终端下线</button>
+    <div class="card">
+      <h2>登录</h2>
+      <p class="hint">请输入您的账号和密码，登录后可查看账户信息并使用自助服务。</p>
+      <form id="loginForm" autocomplete="on">
+        <label for="username">用户名</label>
+        <input id="username" name="username" autocomplete="username" maxlength="128" placeholder="请输入用户名" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" placeholder="请输入密码" required>
+        <button class="btn block" id="loginBtn" type="submit">登录</button>
+      </form>
+      <div class="message" id="loginMessage" role="status" aria-live="polite"></div>
     </div>
   </section>
 
-  <section class="card" id="noticeCard" hidden>
-    <h2 id="noticeTitle">正在检查网络状态</h2>
-    <p class="hint" id="noticeText" role="status" aria-live="polite"></p>
-    <button class="secondary" id="retryBtn" type="button">重新检查</button>
-  </section>
+  <section id="appView" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">TR</div>
+        <div><h1>用户服务中心</h1><p>账户管理与自助服务</p></div>
+      </div>
+      <div class="user-actions">
+        <span id="welcomeText">欢迎</span>
+        <button class="btn light" id="logoutBtn" type="button">退出登录</button>
+      </div>
+    </header>
 
-  <footer>
-    登录页面由 ToughRADIUS 托管。在线状态以 RADIUS Accounting 记录为准。
-  </footer>
+    <nav class="nav" aria-label="自助服务导航">
+      <button type="button" class="active" data-tab="overview">账户总览</button>
+      <button type="button" data-tab="usage">用量与账单</button>
+      <button type="button" data-tab="plans">套餐与充值</button>
+      <button type="button" data-tab="security">账户安全</button>
+    </nav>
+
+    <section data-panel="overview">
+      <div class="grid">
+        <div class="metric"><div class="k">现金余额</div><div class="v" id="cashBalance">—</div><div class="sub">账户可用余额</div></div>
+        <div class="metric"><div class="k">剩余时长</div><div class="v" id="timeBalance">—</div><div class="sub">含赠送时长</div></div>
+        <div class="metric"><div class="k">剩余流量</div><div class="v" id="dataBalance">—</div><div class="sub">含赠送流量</div></div>
+        <div class="metric"><div class="k">账户状态</div><div class="v" id="accountStatus">—</div><div class="sub" id="accountExpiry">有效期 —</div></div>
+      </div>
+      <div class="columns">
+        <div class="card">
+          <div class="section-head"><h2>个人资料</h2><span class="badge">已登录</span></div>
+          <div class="profile-list" id="profileList"></div>
+        </div>
+        <div class="card">
+          <h2>账户信息</h2>
+          <p class="hint">以下信息来自您的订户账户和账务账户。</p>
+          <div class="profile-list" id="accountList"></div>
+        </div>
+      </div>
+    </section>
+
+    <section data-panel="usage" hidden>
+      <div class="card" style="margin-bottom:16px">
+        <div class="section-head"><h2>资产流水</h2><button class="btn light" id="refreshUsageBtn" type="button">刷新</button></div>
+        <div class="table-wrap" id="flowsTable"></div>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <h2>账单记录</h2><div class="table-wrap" id="chargesTable"></div>
+      </div>
+      <div class="card">
+        <h2>订单记录</h2><div class="table-wrap" id="ordersTable"></div>
+      </div>
+    </section>
+
+    <section data-panel="plans" hidden>
+      <div class="card" style="margin-bottom:16px">
+        <div class="section-head"><h2>可选套餐</h2><button class="btn light" id="refreshPlansBtn" type="button">刷新</button></div>
+        <div class="plan-grid" id="planList"></div>
+        <div class="message" id="orderMessage" role="status" aria-live="polite"></div>
+      </div>
+      <div class="card form-card">
+        <h2>充值卡兑换</h2>
+        <p class="hint">请输入充值卡号和兑换码，充值结果将计入当前登录账户。</p>
+        <form id="cardForm">
+          <label for="cardNo">充值卡号</label><input id="cardNo" maxlength="100" required>
+          <label for="cardCode">兑换码</label><input id="cardCode" type="password" maxlength="200" required>
+          <button class="btn" id="cardBtn" type="submit">立即兑换</button>
+        </form>
+        <div class="message" id="cardMessage" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section data-panel="security" hidden>
+      <div class="card form-card">
+        <h2>修改登录密码</h2>
+        <p class="hint">为保护账户安全，请先输入当前密码。修改成功后需要重新登录。</p>
+        <form id="passwordForm">
+          <label for="currentPassword">当前密码</label><input id="currentPassword" type="password" autocomplete="current-password" required>
+          <label for="newPassword">新密码</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required>
+          <button class="btn" id="passwordBtn" type="submit">修改密码</button>
+        </form>
+        <div class="message" id="passwordMessage" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+  </section>
+  <footer>Portal Web 用户服务中心 · 由 ToughRADIUS 提供</footer>
 </div>
 
 <script>
 (function () {
   'use strict';
-
   var BASE = '/api/v1/portal/web';
-  var bindingToken = '';
-  var terminalToken = '';
-  var pollTimer = null;
-  var pollCount = 0;
-  var maxPolls = 20;
-  var disconnectPending = false;
+  var token = '';
+  var currentAccount = null;
 
   function $(id) { return document.getElementById(id); }
-
-  function setBadge(text, kind) {
-    $('stateBadge').textContent = text;
-    $('stateBadge').className = 'badge' + (kind ? ' ' + kind : '');
-  }
-
-  function showView(name) {
-    $('loginCard').hidden = name !== 'login';
-    $('onlineCard').hidden = name !== 'online';
-    $('noticeCard').hidden = name !== 'notice';
-  }
-
   function setMessage(id, text, kind) {
-    var el = $(id);
-    el.textContent = text || '';
+    var el = $(id); el.textContent = text || '';
     el.className = 'message' + (kind ? ' ' + kind : '');
   }
-
   function request(path, options) {
     options = options || {};
     var headers = { 'Content-Type': 'application/json' };
-    if (terminalToken) headers.Authorization = 'Bearer ' + terminalToken;
-    if (options.headers) {
-      Object.keys(options.headers).forEach(function (key) { headers[key] = options.headers[key]; });
-    }
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (options.headers) Object.keys(options.headers).forEach(function (k) { headers[k] = options.headers[k]; });
     return fetch(BASE + path, {
-      method: options.method || 'GET',
-      headers: headers,
+      method: options.method || 'GET', headers: headers,
       body: options.body ? JSON.stringify(options.body) : undefined,
       cache: 'no-store'
     }).then(function (response) {
-      return response.json().catch(function () {
-        return { code: 'BAD_RESPONSE', message: '服务返回格式错误' };
-      }).then(function (payload) {
-        if (!response.ok || payload.error) {
-          var error = new Error(payload.message || '请求失败（' + response.status + '）');
-          error.code = payload.error || payload.code || '';
-          throw error;
-        }
-        return payload.data || {};
-      });
+      return response.json().catch(function () { return { code: 'BAD_RESPONSE', message: '服务返回格式错误' }; })
+        .then(function (payload) {
+          if (!response.ok || payload.error) {
+            var error = new Error(payload.message || '请求失败（' + response.status + '）');
+            error.code = payload.error || payload.code || '';
+            throw error;
+          }
+          return payload.data || {};
+        });
     });
   }
-
-  function bootstrapURL() {
-    var params = new URLSearchParams(window.location.search);
-    params.set('profile', window.location.pathname);
-    var query = params.toString();
-    return '/bootstrap' + (query ? '?' + query : '');
+  function showLogin(message) {
+    $('appView').hidden = true; $('loginView').hidden = false;
+    if (message) setMessage('loginMessage', message, 'error');
   }
-
-  function formatTime(value) {
-    if (!value) return '—';
-    var date = new Date(value);
-    if (isNaN(date.getTime())) return String(value);
-    return date.toLocaleString();
+  function showApp() {
+    $('loginView').hidden = true; $('appView').hidden = false;
   }
-
-  function formatDuration(value) {
-    var seconds = Math.max(0, Number(value || 0));
-    var hours = Math.floor(seconds / 3600);
-    var minutes = Math.floor((seconds % 3600) / 60);
-    var remain = seconds % 60;
-    if (hours > 0) return hours + ' 小时 ' + minutes + ' 分钟';
-    if (minutes > 0) return minutes + ' 分钟';
-    return remain + ' 秒';
+  function money(fen) {
+    var n = Number(fen || 0);
+    return '¥' + (n / 100).toFixed(2);
   }
-
-  function formatBytes(value) {
-    var bytes = Math.max(0, Number(value || 0));
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
-    if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
-    return (bytes / 1073741824).toFixed(2) + ' GB';
+  function bytes(value) {
+    var n = Math.max(0, Number(value || 0));
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
   }
-
-  function addSessionItem(label, value) {
-    var item = document.createElement('div');
-    item.className = 'item';
-    var key = document.createElement('div');
-    key.className = 'key';
-    key.textContent = label;
-    var val = document.createElement('div');
-    val.className = 'value';
-    val.textContent = value == null || value === '' ? '—' : String(value);
-    item.appendChild(key);
-    item.appendChild(val);
-    $('sessionGrid').appendChild(item);
+  function duration(value) {
+    var n = Math.max(0, Number(value || 0));
+    var days = Math.floor(n / 86400); n %= 86400;
+    var hours = Math.floor(n / 3600); n %= 3600;
+    var mins = Math.floor(n / 60);
+    if (days) return days + ' 天 ' + hours + ' 小时';
+    if (hours) return hours + ' 小时 ' + mins + ' 分钟';
+    return mins + ' 分钟';
   }
-
-  function renderOnline(session) {
-    session = session || {};
-    $('sessionGrid').textContent = '';
-    addSessionItem('账号', session.username);
-    addSessionItem('终端 IP', session.terminal_ip);
-    if (session.mac) addSessionItem('终端 MAC', session.mac);
-    addSessionItem('上线时间', formatTime(session.acct_start_time));
-    addSessionItem('在线时长', formatDuration(session.acct_session_time));
-    if (session.acct_input_total != null) addSessionItem('累计上行', formatBytes(session.acct_input_total));
-    if (session.acct_output_total != null) addSessionItem('累计下行', formatBytes(session.acct_output_total));
-    showView('online');
-    setBadge('已在线', 'ok');
-    if (disconnectPending) {
-      setMessage('onlineMessage', '接入设备已确认下线请求，正在等待 RADIUS Accounting-Stop。', 'info');
-      $('logoutBtn').disabled = true;
-    } else {
-      setMessage('onlineMessage', '', '');
-      $('logoutBtn').disabled = false;
+  function date(value) {
+    if (!value || value === '0001-01-01T00:00:00Z') return '—';
+    var d = new Date(value); return isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+  }
+  function textItem(parent, label, value) {
+    var item = document.createElement('div'); item.className = 'profile-item';
+    var k = document.createElement('div'); k.className = 'k'; k.textContent = label;
+    var v = document.createElement('div'); v.className = 'v'; v.textContent = value == null || value === '' ? '—' : String(value);
+    item.appendChild(k); item.appendChild(v); parent.appendChild(item);
+  }
+  function table(containerID, columns, rows, emptyText) {
+    var root = $(containerID); root.textContent = '';
+    if (!rows || !rows.length) {
+      var empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = emptyText || '暂无记录';
+      root.appendChild(empty); return;
     }
+    var t = document.createElement('table'), thead = document.createElement('thead'), tr = document.createElement('tr');
+    columns.forEach(function (col) { var th = document.createElement('th'); th.textContent = col.label; tr.appendChild(th); });
+    thead.appendChild(tr); t.appendChild(thead);
+    var tbody = document.createElement('tbody');
+    rows.forEach(function (row) {
+      var line = document.createElement('tr');
+      columns.forEach(function (col) { var td = document.createElement('td'); td.textContent = col.value(row); line.appendChild(td); });
+      tbody.appendChild(line);
+    });
+    t.appendChild(tbody); root.appendChild(t);
   }
-
-  function showNotice(title, message, badgeText) {
-    $('noticeTitle').textContent = title || '网络状态';
-    $('noticeText').textContent = message || '';
-    showView('notice');
-    setBadge(badgeText || '状态待确认', 'warn');
+  function renderAccount(account, profile) {
+    account = account || {}; profile = profile || account.profile || {};
+    currentAccount = account;
+    $('welcomeText').textContent = '欢迎，' + (profile.realname || profile.username || '用户');
+    $('cashBalance').textContent = money(account.cash_fen);
+    $('timeBalance').textContent = duration(Number(account.time_seconds || 0) + Number(account.gift_time_seconds || 0));
+    $('dataBalance').textContent = bytes(Number(account.bytes_quota || 0) + Number(account.gift_bytes || 0));
+    $('accountStatus').textContent = account.status === 'unbound' ? '未开通账务' : (account.status || '—');
+    $('accountExpiry').textContent = '有效期 ' + date(account.expire_at || profile.expire_time);
+    var p = $('profileList'); p.textContent = '';
+    textItem(p, '用户名', profile.username);
+    textItem(p, '姓名', profile.realname);
+    textItem(p, '手机号', profile.mobile);
+    textItem(p, '电子邮箱', profile.email);
+    var a = $('accountList'); a.textContent = '';
+    textItem(a, '账户状态', account.status === 'unbound' ? '尚未绑定账务账户' : account.status);
+    textItem(a, '现金余额', money(account.cash_fen));
+    textItem(a, '冻结金额', money(account.frozen_fen));
+    textItem(a, '信用额度', money(account.credit_limit_fen));
   }
-
-  function clearPolling() {
-    if (pollTimer) window.clearTimeout(pollTimer);
-    pollTimer = null;
-  }
-
-  function handleBootstrap(data) {
-    if (data.state === 'online') {
-      clearPolling();
-      terminalToken = data.terminal_token || '';
-      if (!terminalToken) {
-        showNotice('无法读取当前会话', '服务未返回当前终端会话凭据，请重新检查。', '状态异常');
-        return;
-      }
-      renderOnline(data.session);
-      if (disconnectPending) pollAccounting();
-      return;
-    }
-    if (data.state === 'offline') {
-      clearPolling();
-      disconnectPending = false;
-      terminalToken = '';
-      bindingToken = data.binding_token || '';
-      if (!bindingToken) {
-        showNotice('暂时无法登录', '服务未能建立终端登录绑定，请稍后重试。', '服务异常');
-        return;
-      }
-      showView('login');
-      setBadge('未在线', 'warn');
-      setMessage('loginMessage', '', '');
-      $('loginBtn').disabled = false;
-      return;
-    }
-    if (data.state === 'ambiguous') {
-      clearPolling();
-      disconnectPending = false;
-      terminalToken = '';
-      bindingToken = '';
-      showNotice('无法唯一识别当前终端', data.message || '当前网络地址对应多个在线终端，无法安全确定当前会话。请联系网络管理员。', '需要处理');
-      return;
-    }
-    showNotice('网络状态暂不可用', data.message || '请稍后重新检查。', '服务异常');
-  }
-
-  function checkBootstrap() {
-    return request(bootstrapURL()).then(handleBootstrap).catch(function (error) {
-      clearPolling();
-      terminalToken = '';
-      bindingToken = '';
-      var message = error.message || '网络状态检查失败，请稍后重试。';
-      if (error.code === 'NAS_AMBIGUOUS' || error.code === 'NAS_NOT_FOUND') {
-        message = '当前接入环境尚未完成服务端映射，请联系网络管理员。';
-      } else if (error.code === 'CLIENT_IDENTITY_UNRESOLVED') {
-        message = '无法可靠识别当前终端地址，请检查网络或代理配置。';
-      }
-      showNotice('网络状态暂不可用', message, '服务异常');
+  function loadSession() {
+    return request('/session').then(function (data) {
+      if (!data.authenticated) throw new Error('登录状态已失效');
+      renderAccount(data.account, data.profile); showApp();
+      return Promise.all([loadUsage(), loadPlans()]);
     });
   }
-
-  function pollAccounting() {
-    clearPolling();
-    pollCount += 1;
-    if (pollCount > maxPolls) {
-      if (disconnectPending) {
-        setMessage('onlineMessage', '下线请求已确认，但尚未收到 Accounting-Stop。当前状态仍按在线处理，请稍后刷新。', 'info');
-        $('logoutBtn').disabled = true;
-      } else {
-        showNotice('等待网络上线确认超时', '认证请求已被接入设备接受，但暂未收到对应的 RADIUS Accounting 在线记录。请稍后重新检查，不要重复提交登录。', '等待确认');
-      }
-      return;
-    }
-    pollTimer = window.setTimeout(function () {
-      request(bootstrapURL()).then(function (data) {
-        if (data.state === 'online') {
-          if (disconnectPending) {
-            terminalToken = data.terminal_token || terminalToken;
-            renderOnline(data.session);
-            pollAccounting();
-          } else {
-            handleBootstrap(data);
-          }
-          return;
-        }
-        if (data.state === 'ambiguous') {
-          handleBootstrap(data);
-          return;
-        }
-        if (data.state === 'offline') {
-          if (disconnectPending) {
-            disconnectPending = false;
-            handleBootstrap(data);
-          } else {
-            pollAccounting();
-          }
-          return;
-        }
-        if (disconnectPending) {
-          setMessage('onlineMessage', '正在等待 Accounting-Stop，当前状态仍按在线处理。', 'info');
-        } else {
-          showNotice('等待网络上线确认', data.message || '正在等待接入设备上报在线记录…', '等待确认');
-        }
-        pollAccounting();
-      }).catch(function () {
-        if (disconnectPending) {
-          setMessage('onlineMessage', '正在等待 Accounting-Stop，当前状态仍按在线处理。', 'info');
-        } else {
-          showNotice('等待网络上线确认', '正在等待接入设备上报在线记录…', '等待确认');
-        }
-        pollAccounting();
+  function loadUsage() {
+    return request('/usage').then(function (data) {
+      table('flowsTable', [
+        {label:'时间',value:function(x){return date(x.created_at);}},
+        {label:'类型',value:function(x){return x.biz_type || '—';}},
+        {label:'资产',value:function(x){return x.asset_type || '—';}},
+        {label:'方向',value:function(x){return x.direction || '—';}},
+        {label:'金额/数量',value:function(x){return x.amount == null ? '—' : String(x.amount);}},
+        {label:'余额',value:function(x){return x.balance_after == null ? '—' : String(x.balance_after);}}
+      ], data.flows, '暂无资产流水');
+      table('chargesTable', [
+        {label:'账单号',value:function(x){return x.bill_no;}},
+        {label:'账期',value:function(x){return x.period;}},
+        {label:'金额',value:function(x){return money(x.amount_fen);}},
+        {label:'状态',value:function(x){return x.status;}},
+        {label:'创建时间',value:function(x){return date(x.created_at);}}
+      ], data.charges, '暂无账单');
+      table('ordersTable', [
+        {label:'订单号',value:function(x){return x.order_no;}},
+        {label:'金额',value:function(x){return money(x.amount_fen);}},
+        {label:'状态',value:function(x){return x.status;}},
+        {label:'渠道',value:function(x){return x.channel;}},
+        {label:'创建时间',value:function(x){return date(x.created_at);}}
+      ], data.orders, '暂无订单');
+      if (data.account) renderAccount(data.account, data.account.profile);
+    });
+  }
+  function loadPlans() {
+    return request('/plans').then(function (data) {
+      var root = $('planList'); root.textContent = '';
+      (data.plans || []).forEach(function (plan) {
+        var card = document.createElement('article'); card.className = 'plan';
+        var title = document.createElement('h3'); title.textContent = plan.name || '套餐'; card.appendChild(title);
+        var price = document.createElement('div'); price.className = 'price'; price.textContent = money(plan.price_fen); card.appendChild(price);
+        var detail = document.createElement('p');
+        detail.textContent = [plan.charge_type, plan.valid_days ? plan.valid_days + ' 天有效' : '', plan.quota_seconds ? duration(plan.quota_seconds) : '', plan.quota_bytes ? bytes(plan.quota_bytes) : ''].filter(Boolean).join(' · ');
+        card.appendChild(detail);
+        var buy = document.createElement('button'); buy.className = 'btn'; buy.type = 'button'; buy.textContent = '创建订单';
+        buy.addEventListener('click', function () { createOrder(plan); }); card.appendChild(buy);
+        root.appendChild(card);
       });
-    }, 1500);
+      if (!root.children.length) { var empty = document.createElement('div'); empty.className = 'empty'; empty.textContent = '暂无可购买套餐'; root.appendChild(empty); }
+    });
+  }
+  function createOrder(plan) {
+    var key = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : ('portal-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+    setMessage('orderMessage', '正在创建订单…', 'info');
+    request('/orders', {method:'POST',headers:{'Idempotency-Key':key},body:{plan_id:String(plan.id)}})
+      .then(function (data) {
+        setMessage('orderMessage', '订单已创建：' + data.order_no + '，金额 ' + money(data.amount_fen) + '。支付状态以订单记录和支付回调为准。', 'success');
+        return loadUsage();
+      }).catch(function (err) { setMessage('orderMessage', err.message || '订单创建失败', 'error'); });
   }
 
   $('loginForm').addEventListener('submit', function (event) {
     event.preventDefault();
-    if (!bindingToken) {
-      setMessage('loginMessage', '登录绑定已失效，请刷新页面。', 'error');
-      return;
-    }
-    var username = $('username').value.trim();
-    var password = $('password').value;
-    if (!username || !password) {
-      setMessage('loginMessage', '请输入用户名和密码。', 'error');
-      return;
-    }
-    $('loginBtn').disabled = true;
-    setMessage('loginMessage', '正在提交认证请求…', 'info');
-    request('/login', {
-      method: 'POST',
-      body: { username: username, password: password, binding_token: bindingToken }
-    }).then(function (data) {
-      if (!data.authenticated) {
-        $('loginBtn').disabled = false;
-        setMessage('loginMessage', data.message || '认证失败，请检查用户名和密码。', 'error');
-        return;
-      }
-      bindingToken = '';
-      $('password').value = '';
-      pollCount = 0;
-      showNotice('认证已通过', '接入设备已接受认证请求，正在等待 RADIUS Accounting 确认终端上线…', '等待确认');
-      pollAccounting();
-    }).catch(function (error) {
-      if (error.code === 'ALREADY_ONLINE' ||
-          error.code === 'CURRENT_TERMINAL_AMBIGUOUS' ||
-          error.code === 'CLIENT_IDENTITY_CHANGED' ||
-          error.code === 'INVALID_BINDING') {
-        bindingToken = '';
-        checkBootstrap();
-        return;
-      }
-      $('loginBtn').disabled = false;
-      setMessage('loginMessage', error.message || '登录失败，请稍后重试。', 'error');
-    });
+    var username = $('username').value.trim(), password = $('password').value;
+    if (!username || !password) { setMessage('loginMessage','请输入用户名和密码。','error'); return; }
+    $('loginBtn').disabled = true; setMessage('loginMessage','正在登录…','info');
+    request('/login',{method:'POST',body:{username:username,password:password}})
+      .then(function (data) {
+        token = data.token || '';
+        if (!token) throw new Error('登录服务未返回会话凭据');
+        sessionStorage.setItem('portalWebToken',token);
+        $('password').value = '';
+        renderAccount(data.account,data.profile); showApp();
+        return Promise.all([loadUsage(),loadPlans()]);
+      }).then(function () { setMessage('loginMessage','',''); })
+      .catch(function (err) { token=''; sessionStorage.removeItem('portalWebToken'); setMessage('loginMessage',err.message || '登录失败','error'); })
+      .finally(function () { $('loginBtn').disabled = false; });
   });
-
-  $('refreshBtn').addEventListener('click', function () {
-    $('refreshBtn').disabled = true;
-    if (!terminalToken) {
-      checkBootstrap().finally(function () { $('refreshBtn').disabled = false; });
-      return;
-    }
-    request('/session').then(function (data) {
-      if (data.state === 'online') {
-        renderOnline(data.session);
-        if (disconnectPending) {
-          pollCount = 0;
-          pollAccounting();
-        }
-      } else if (data.state === 'ambiguous') handleBootstrap(data);
-      else checkBootstrap();
-    }).catch(checkBootstrap).finally(function () {
-      $('refreshBtn').disabled = false;
-    });
-  });
-
   $('logoutBtn').addEventListener('click', function () {
-    if (!terminalToken) {
-      checkBootstrap();
-      return;
-    }
     $('logoutBtn').disabled = true;
-    setMessage('onlineMessage', '正在向接入设备发送当前终端下线请求…', 'info');
-    request('/logout', { method: 'POST' }).then(function (data) {
-      if (!data.success) {
-        disconnectPending = false;
-        setMessage('onlineMessage', data.message || '接入设备尚未确认下线，请稍后刷新状态。', 'error');
-        $('logoutBtn').disabled = false;
-        return;
-      }
-      disconnectPending = true;
-      setMessage('onlineMessage', data.message || '接入设备已确认下线请求，正在等待 Accounting-Stop。', 'info');
-      $('logoutBtn').disabled = true;
-      pollCount = 0;
-      pollAccounting();
-    }).catch(function (error) {
-      disconnectPending = false;
-      if (error.code === 'CURRENT_TERMINAL_AMBIGUOUS' ||
-          error.code === 'PORTAL_SESSION_REQUIRED' ||
-          error.code === 'CLIENT_IDENTITY_CHANGED') {
-        terminalToken = '';
-        checkBootstrap();
-        return;
-      }
-      setMessage('onlineMessage', error.message || '下线请求失败，请稍后重试。', 'error');
-      $('logoutBtn').disabled = false;
+    request('/logout',{method:'POST'}).catch(function(){})
+      .finally(function () { token=''; sessionStorage.removeItem('portalWebToken'); $('logoutBtn').disabled=false; showLogin('您已退出登录。'); });
+  });
+  $('refreshUsageBtn').addEventListener('click', function () { loadUsage().catch(function(e){setMessage('orderMessage',e.message,'error');}); });
+  $('refreshPlansBtn').addEventListener('click', function () { loadPlans().catch(function(e){setMessage('orderMessage',e.message,'error');}); });
+  document.querySelectorAll('[data-tab]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      document.querySelectorAll('[data-tab]').forEach(function (b) { b.classList.toggle('active',b===button); });
+      document.querySelectorAll('[data-panel]').forEach(function (panel) { panel.hidden = panel.getAttribute('data-panel') !== button.getAttribute('data-tab'); });
     });
   });
-
-  $('retryBtn').addEventListener('click', function () {
-    pollCount = 0;
-    checkBootstrap();
+  $('cardForm').addEventListener('submit', function (event) {
+    event.preventDefault(); $('cardBtn').disabled = true; setMessage('cardMessage','正在兑换…','info');
+    request('/card',{method:'POST',body:{card_no:$('cardNo').value.trim(),code:$('cardCode').value}})
+      .then(function(data){$('cardCode').value='';setMessage('cardMessage',data.message || '兑换成功','success');return loadUsage();})
+      .catch(function(err){setMessage('cardMessage',err.message || '兑换失败','error');})
+      .finally(function(){$('cardBtn').disabled=false;});
+  });
+  $('passwordForm').addEventListener('submit', function (event) {
+    event.preventDefault(); $('passwordBtn').disabled = true; setMessage('passwordMessage','正在修改密码…','info');
+    request('/password',{method:'POST',body:{current_password:$('currentPassword').value,new_password:$('newPassword').value}})
+      .then(function(data){
+        $('currentPassword').value='';$('newPassword').value='';
+        if(data.reauth_required){token='';sessionStorage.removeItem('portalWebToken');showLogin(data.message || '密码已修改，请重新登录。');}
+        else setMessage('passwordMessage',data.message || '密码修改成功','success');
+      }).catch(function(err){setMessage('passwordMessage',err.message || '密码修改失败','error');})
+      .finally(function(){$('passwordBtn').disabled=false;});
   });
 
-  checkBootstrap();
+  token = sessionStorage.getItem('portalWebToken') || '';
+  if (!token) { showLogin(); return; }
+  loadSession().catch(function () { token=''; sessionStorage.removeItem('portalWebToken'); showLogin('登录状态已失效，请重新登录。'); });
 })();
 </script>
 </body>
