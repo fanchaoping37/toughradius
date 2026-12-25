@@ -1,0 +1,94 @@
+package adminapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/talkincode/toughradius/v9/internal/portalweb"
+	"github.com/talkincode/toughradius/v9/internal/subscriberauth"
+	"github.com/talkincode/toughradius/v9/internal/webserver"
+)
+
+const subscriberAuthVerifyPath = "/api/v1/internal/subscriber-auth/verify"
+
+var subscriberAuthAPILimiter = portalweb.NewRateLimiter(30, time.Minute)
+
+type subscriberAuthVerifyRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// registerSubscriberAuthRoutes registers the private user-system authentication API.
+func registerSubscriberAuthRoutes() {
+	webserver.ApiPOST("/internal/subscriber-auth/verify", verifySubscriberCredentials)
+}
+
+// verifySubscriberCredentials authenticates a subscriber for trusted server-side callers.
+// It returns only minimal identity metadata and never exposes credential material.
+func verifySubscriberCredentials(c echo.Context) error {
+	clientIP, err := portalWebClientIP(c)
+	if err != nil {
+		clientIP, _ = portalweb.RemoteIP(c.Request().RemoteAddr)
+	}
+	if clientIP == "" {
+		clientIP = "unresolved:" + c.Request().RemoteAddr
+	}
+	if !subscriberAuthAPILimiter.Allow("ip:" + clientIP) {
+		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试", nil)
+	}
+
+	secret := strings.TrimSpace(GetAppContext(c).Config().Web.PortalServiceSecret)
+	if secret == "" {
+		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_API_DISABLED", "用户认证服务接口未配置", nil)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(c.Request().Body, 8193))
+	if err != nil || len(body) > 8192 {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	timestamp := c.Request().Header.Get("X-TR-Service-Timestamp")
+	signature := c.Request().Header.Get("X-TR-Service-Signature")
+	if err := subscriberauth.VerifyRequest(secret, http.MethodPost, subscriberAuthVerifyPath, timestamp, signature, body, time.Now()); err != nil {
+		return fail(c, http.StatusUnauthorized, "SERVICE_AUTH_FAILED", "服务身份验证失败", nil)
+	}
+
+	var payload subscriberAuthVerifyRequest
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "请求参数无法解析", nil)
+	}
+	payload.Username = strings.TrimSpace(payload.Username)
+	if payload.Username == "" || payload.Password == "" || len(payload.Username) > 128 || len(payload.Password) > 128 {
+		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "账号或密码格式无效", nil)
+	}
+	if !subscriberAuthAPILimiter.Allow("username:" + strings.ToLower(payload.Username)) {
+		return fail(c, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试", nil)
+	}
+
+	service, err := subscriberauth.New(GetDB(c))
+	if err != nil {
+		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用", nil)
+	}
+	identity, err := service.VerifyPassword(c.Request().Context(), payload.Username, payload.Password)
+	if errors.Is(err, subscriberauth.ErrInvalidCredentials) {
+		portalWebAudit(c, payload.Username, "subscriber_auth_api:verify", "status=rejected")
+		return fail(c, http.StatusUnauthorized, "LOGIN_FAILED", "用户名或密码不正确，或账号不可用", nil)
+	}
+	if err != nil {
+		return fail(c, http.StatusServiceUnavailable, "SUBSCRIBER_AUTH_UNAVAILABLE", "用户认证服务暂不可用", nil)
+	}
+
+	portalWebAudit(c, identity.Username, "subscriber_auth_api:verify", "status=success")
+	return ok(c, map[string]interface{}{
+		"authenticated": true,
+		"subject": map[string]interface{}{
+			"user_id": identity.UserID,
+			"username": identity.Username,
+			"status": identity.Status,
+		},
+	})
+}
