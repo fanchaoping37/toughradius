@@ -290,6 +290,19 @@ const portalNasIndex = makeResource({
   fields: portalNasIndexFields,
   editable: portalNasIndexForm,
   creatable: portalNasIndexForm,
+  showActions: (
+    <TopToolbar>
+      <ListButton />
+      <ActionButton
+        label="删除入口映射"
+        path="/portal-nas-indexes/:id"
+        method="DELETE"
+        useRecord
+        color="error"
+        confirmText="只删除此认证入口索引，不会删除 Portal NAS 设备。正在使用该入口的终端将无法继续通过此 URL 认证。"
+      />
+    </TopToolbar>
+  ),
 });
 export const PortalNasIndexList = portalNasIndex.List;
 export const PortalNasIndexEdit = portalNasIndex.Edit;
