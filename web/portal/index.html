@@ -4,644 +4,429 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>网络认证与自助服务</title>
+<title>网络认证</title>
 <style>
   :root {
+    color-scheme: light;
     --bg: #f3f6fb;
-    --card: #ffffff;
+    --card: #fff;
     --ink: #172033;
     --muted: #667085;
     --line: #e4e9f2;
     --brand: #165dff;
     --brand-dark: #0e4bd4;
-    --ok: #0f9d58;
-    --warn: #d97706;
-    --bad: #d93025;
+    --ok: #087443;
+    --warn: #a15c00;
+    --bad: #b42318;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     min-height: 100vh;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 24px 14px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
     color: var(--ink);
-    background: linear-gradient(160deg, #eaf0ff 0%, var(--bg) 45%, #f8fafc 100%);
+    background: linear-gradient(160deg, #eaf0ff 0%, var(--bg) 48%, #f8fafc 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 30px 16px 40px; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
-  .brand { display: flex; align-items: center; gap: 12px; }
+  .page { width: 100%; max-width: 520px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 4px 2px 18px; }
+  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
   .logo {
-    width: 40px; height: 40px; border-radius: 11px;
+    width: 40px; height: 40px; flex: 0 0 40px; border-radius: 12px;
+    display: grid; place-items: center; color: #fff; font-weight: 800;
     background: linear-gradient(135deg, var(--brand), #6aa7ff);
-    color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 18px;
-    box-shadow: 0 6px 18px rgba(22, 93, 255, .28);
+    box-shadow: 0 6px 18px rgba(22, 93, 255, .22);
   }
-  .brand h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
-  .brand p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
-  .badge { font-size: 12px; color: var(--ok); background: #e8f7ee; border: 1px solid #bfe6cd; padding: 5px 10px; border-radius: 999px; }
-  .card {
-    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
-    box-shadow: 0 12px 32px rgba(22, 35, 70, .07); padding: 26px;
+  h1 { margin: 0; font-size: 18px; letter-spacing: .2px; }
+  .subtitle { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+  .badge { flex: 0 0 auto; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); font-size: 12px; }
+  .badge.ok { color: var(--ok); border-color: #b7e4ca; background: #edf9f1; }
+  .badge.warn { color: var(--warn); border-color: #f1d3a5; background: #fff8eb; }
+  .card { padding: 26px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: 0 12px 32px rgba(22, 35, 70, .07); }
+  .card h2 { margin: 0 0 7px; font-size: 21px; }
+  .hint { margin: 0 0 20px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+  label { display: block; margin: 15px 0 7px; font-size: 13px; font-weight: 650; }
+  input {
+    display: block; width: 100%; min-height: 44px; padding: 11px 12px;
+    border: 1px solid #d5dce9; border-radius: 9px; outline: none;
+    color: var(--ink); background: #fff; font-size: 15px;
   }
-  .auth { max-width: 430px; margin: 0 auto; }
-  .auth h2 { margin: 0 0 6px; font-size: 22px; }
-  .auth .sub { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
-  .netinfo {
-    border-radius: 10px; background: #f7f9fd; border: 1px solid var(--line);
-    padding: 12px 14px; margin-bottom: 18px; font-size: 12px; color: var(--muted); line-height: 1.8;
-  }
-  .netinfo b { color: var(--ink); font-weight: 600; }
-  label { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 7px; }
-  input, select {
-    width: 100%; padding: 11px 12px; border: 1px solid #d5dce9; border-radius: 9px;
-    font-size: 14px; background: #fff; color: var(--ink); outline: none;
-  }
-  input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(22,93,255,.12); }
+  input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(22, 93, 255, .12); }
   button {
-    border: 0; border-radius: 9px; cursor: pointer; font-size: 14px;
-    padding: 10px 16px; background: var(--brand); color: #fff; font-weight: 600;
+    min-height: 42px; padding: 10px 16px; border: 0; border-radius: 9px;
+    background: var(--brand); color: #fff; font-size: 14px; font-weight: 650; cursor: pointer;
   }
   button:hover { background: var(--brand-dark); }
   button:disabled { opacity: .55; cursor: not-allowed; }
-  button.ghost { background: #fff; color: var(--brand); border: 1px solid #bfd0f5; }
-  button.ghost:hover { background: #f2f6ff; }
-  button.small { padding: 6px 12px; font-size: 12px; }
-  .primary { width: 100%; margin-top: 22px; padding: 12px; font-size: 15px; }
-  .msg { min-height: 20px; margin-top: 12px; font-size: 13px; line-height: 1.6; }
-  .msg.err { color: var(--bad); }
-  .msg.ok { color: var(--ok); }
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
-  .tabs button { background: transparent; color: var(--muted); border-radius: 8px 8px 0 0; padding: 10px 14px; }
-  .tabs button.active { color: var(--brand); background: #f2f6ff; font-weight: 700; }
-  .panel[hidden] { display: none; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-  .stat { border: 1px solid var(--line); border-radius: 11px; padding: 14px; background: #fbfcff; }
-  .stat .k { font-size: 12px; color: var(--muted); }
-  .stat .v { font-size: 20px; font-weight: 700; margin-top: 5px; }
-  .section-title { font-size: 14px; font-weight: 700; margin: 22px 0 10px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
-  th { color: var(--muted); font-weight: 600; background: #f8fafc; }
-  .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
-  .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
-  .row > div { flex: 1 1 180px; }
-  .plan { border: 1px solid var(--line); border-radius: 11px; padding: 14px; display: flex; justify-content: space-between; gap: 14px; align-items: center; margin-bottom: 10px; }
-  .plan h4 { margin: 0 0 5px; font-size: 14px; }
-  .plan p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
-  .plan .price { font-size: 17px; font-weight: 700; color: var(--brand); white-space: nowrap; }
-  footer { text-align: center; color: #98a2b3; font-size: 11px; margin-top: 22px; line-height: 1.8; }
-  @media (max-width: 600px) { .card { padding: 18px; } header { flex-direction: column; align-items: flex-start; } }
+  button.secondary { border: 1px solid #bfd0f5; background: #fff; color: var(--brand); }
+  button.secondary:hover { background: #f2f6ff; }
+  .primary { width: 100%; margin-top: 22px; min-height: 46px; font-size: 15px; }
+  .message { min-height: 22px; margin-top: 13px; font-size: 13px; line-height: 1.65; }
+  .message.error { color: var(--bad); }
+  .message.success { color: var(--ok); }
+  .message.info { color: var(--muted); }
+  .status-mark { display: flex; align-items: center; gap: 10px; margin: 2px 0 20px; }
+  .status-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 5px #e9f7ee; }
+  .status-mark strong { font-size: 16px; }
+  .session-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .item { min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: #fbfcff; }
+  .item .key { color: var(--muted); font-size: 12px; }
+  .item .value { margin-top: 6px; overflow-wrap: anywhere; font-size: 16px; font-weight: 700; }
+  .actions { display: flex; gap: 10px; margin-top: 20px; }
+  .actions button { flex: 1; }
+  .notice { padding: 13px 14px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; color: var(--muted); font-size: 13px; line-height: 1.7; }
+  [hidden] { display: none !important; }
+  footer { margin: 18px 8px 0; color: #98a2b3; text-align: center; font-size: 11px; line-height: 1.7; }
+  @media (max-width: 480px) {
+    body { padding: 15px 11px; }
+    header { align-items: flex-start; }
+    .brand { gap: 9px; }
+    h1 { font-size: 16px; }
+    .card { padding: 20px 17px; border-radius: 14px; }
+    .card h2 { font-size: 19px; }
+    .session-grid { grid-template-columns: 1fr; }
+    .item .value { font-size: 15px; }
+    .actions { flex-direction: column; }
+    .actions button { width: 100%; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="page">
   <header>
     <div class="brand">
-      <div class="logo">TR</div>
+      <div class="logo" aria-hidden="true">TR</div>
       <div>
-        <h1>网络认证与自助服务</h1>
-        <p>账号密码 → Portal 协议 → NAS → RADIUS 认证，结果由接入设备返回</p>
+        <h1>网络认证</h1>
+        <p class="subtitle">请登录后使用当前网络</p>
       </div>
     </div>
-    <span class="badge" id="portalBadge">Portal 服务检测中</span>
+    <span class="badge" id="stateBadge">正在检查</span>
   </header>
 
-  <section class="card auth" id="loginCard">
+  <section class="card" id="loginCard" hidden>
     <h2>登录网络</h2>
-    <p class="sub">请输入账号与密码，认证结果由接入设备返回。</p>
-    <div class="netinfo" id="netInfo">正在读取接入信息…</div>
-    <div id="nasPicker" hidden style="margin-bottom:16px">
-      <label for="nasSelect">选择接入设备</label>
-      <select id="nasSelect"></select>
-      <div class="msg" id="nasMsg"></div>
-    </div>
-    <form id="loginForm" autocomplete="off">
-      <label for="username">账号</label>
-      <input id="username" name="username" autocomplete="username" placeholder="请输入账号" required>
+    <p class="hint">请输入网络账号和密码。登录结果由接入设备确认。</p>
+    <form id="loginForm" autocomplete="on">
+      <label for="username">用户名</label>
+      <input id="username" name="username" autocomplete="username" maxlength="128" placeholder="请输入用户名" required>
       <label for="password">密码</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
-      <label for="authMode">认证方式</label>
-      <select id="authMode">
-        <option value="chap">CHAP（推荐）</option>
-        <option value="pap">PAP</option>
-      </select>
-      <button class="primary" type="submit" id="loginBtn">登录并认证</button>
+      <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" placeholder="请输入密码" required>
+      <button class="primary" id="loginBtn" type="submit">登录</button>
     </form>
-    <div class="msg" id="loginMsg"></div>
+    <div class="message" id="loginMessage" role="status" aria-live="polite"></div>
   </section>
 
-  <section class="card app" id="appCard" hidden>
-    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px">
-      <div>
-        <h2 style="margin:0;font-size:19px">自助服务</h2>
-        <div class="sub" id="accountLine" style="color:var(--muted);font-size:12px;margin-top:4px"></div>
-      </div>
-      <div class="row" style="flex:0 0 auto">
-        <a id="returnLink" href="/" hidden><button class="ghost small" type="button">返回原网页</button></a>
-        <button class="ghost small" id="refreshBtn" type="button">刷新</button>
-        <button class="ghost small" id="logoutBtn" type="button">下线</button>
-      </div>
+  <section class="card" id="onlineCard" hidden>
+    <div class="status-mark">
+      <span class="status-dot" aria-hidden="true"></span>
+      <strong>当前终端已在线</strong>
     </div>
-    <div class="tabs">
-      <button type="button" data-tab="status" class="active">在线状态</button>
-      <button type="button" data-tab="usage">账单与用量</button>
-      <button type="button" data-tab="plans">套餐与充值</button>
-      <button type="button" data-tab="password">修改密码</button>
-      <button type="button" data-tab="device">设备管理</button>
+    <p class="hint">以下信息来自 RADIUS Accounting 当前在线记录。</p>
+    <div class="session-grid" id="sessionGrid"></div>
+    <div class="message" id="onlineMessage" role="status" aria-live="polite"></div>
+    <div class="actions">
+      <button class="secondary" id="refreshBtn" type="button">刷新状态</button>
+      <button id="logoutBtn" type="button">当前终端下线</button>
     </div>
+  </section>
 
-    <div class="panel" id="panel-status">
-      <div class="grid" id="statGrid"></div>
-      <div class="section-title">当前在线会话</div>
-      <div id="onlineList"></div>
-      <div class="msg" id="statusMsg"></div>
-    </div>
-
-    <div class="panel" id="panel-usage" hidden>
-      <div class="section-title">账户信息</div>
-      <div id="usageAccountInfo" class="netinfo"></div>
-      <div class="section-title">充值记录</div>
-      <div id="rechargeList"></div>
-      <div class="section-title">资产流水</div>
-      <div id="flowList"></div>
-      <div class="section-title">账单</div>
-      <div id="chargeList"></div>
-      <div class="section-title">订单记录</div>
-      <div id="orderList"></div>
-      <div class="msg" id="usageMsg"></div>
-    </div>
-
-    <div class="panel" id="panel-plans" hidden>
-      <div class="section-title">可选套餐</div>
-      <div id="planList"></div>
-      <div class="section-title">充值卡充值</div>
-      <div class="row">
-        <div><label for="cardNo">卡号</label><input id="cardNo" placeholder="充值卡号"></div>
-        <div><label for="cardCode">卡密</label><input id="cardCode" placeholder="充值卡密码"></div>
-        <div style="flex:0 0 auto"><button id="cardBtn" type="button">充值</button></div>
-      </div>
-      <div class="msg" id="planMsg"></div>
-    </div>
-
-    <div class="panel" id="panel-device" hidden>
-      <div class="section-title">当前登录设备</div>
-      <div id="deviceInfo" class="netinfo">正在读取设备绑定信息…</div>
-      <div class="section-title">设备列表</div>
-      <div id="deviceList"></div>
-      <button class="ghost" id="deviceRefreshBtn" type="button">刷新设备信息</button>
-      <button id="deviceUnbindBtn" type="button" disabled>解绑当前设备 MAC</button>
-      <div class="msg" id="deviceMsg"></div>
-      <p class="empty">解绑只会清除当前账号的 MAC 绑定，不会代替 NAS 下线，也不会结束 RADIUS 在线会话。</p>
-    </div>
-
-    <div class="panel" id="panel-password" hidden>
-      <div class="row">
-        <div><label for="oldPassword">当前密码</label><input id="oldPassword" type="password" autocomplete="current-password"></div>
-        <div><label for="newPassword">新密码（至少 6 位）</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6"></div>
-        <div><label for="confirmPassword">确认新密码</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="6"></div>
-        <div style="flex:0 0 auto"><button id="passwordBtn" type="button">确认修改</button></div>
-      </div>
-      <div class="msg" id="passwordMsg"></div>
-      <p class="empty">修改后新密码用于后续 Portal / RADIUS 认证；当前在线连接不会自动断开。请使用 HTTPS 访问本页面，不要在公共网络中提交密码。</p>
-    </div>
+  <section class="card" id="noticeCard" hidden>
+    <h2 id="noticeTitle">正在检查网络状态</h2>
+    <p class="hint" id="noticeText" role="status" aria-live="polite"></p>
+    <button class="secondary" id="retryBtn" type="button">重新检查</button>
   </section>
 
   <footer>
-    登录页由 ToughRADIUS 托管；NAS 只负责把用户重定向到本页 URL，并接收 Portal 协议报文完成 RADIUS 认证。<br>
-    NAS 推送时 URL 携带终端信息；主动访问时终端 IP 取自请求源地址，目标 NAS 由本页路径（index / indexv1 / indexv2 …）识别。<br>
-    认证成功后由 NAS 放行网络，本页的“下线”通过 Portal 协议通知 NAS。
+    登录页面由 ToughRADIUS 托管。在线状态以 NAS 上报的 RADIUS Accounting 记录为准。
   </footer>
 </div>
 
 <script>
 (function () {
   'use strict';
+
   var BASE = '/api/v1/portal/web';
-  var TOKEN_KEY = 'tr_portal_session';
-  var sessionToken = sessionStorage.getItem(TOKEN_KEY) || '';
-  var binding = null;
-  var currentTab = 'status';
+  var bindingToken = '';
+  var terminalToken = '';
+  var pollTimer = null;
+  var pollCount = 0;
+  var maxPolls = 20;
 
   function $(id) { return document.getElementById(id); }
-  function esc(value) {
-    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
+
+  function setBadge(text, kind) {
+    $('stateBadge').textContent = text;
+    $('stateBadge').className = 'badge' + (kind ? ' ' + kind : '');
   }
-  function money(fen) { return '¥' + (Number(fen || 0) / 100).toFixed(2); }
-  function bytes(value) {
-    var n = Number(value || 0);
-    if (n < 1024) return n + ' B';
-    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
-    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
-    return (n / 1073741824).toFixed(2) + ' GB';
+
+  function showView(name) {
+    $('loginCard').hidden = name !== 'login';
+    $('onlineCard').hidden = name !== 'online';
+    $('noticeCard').hidden = name !== 'notice';
   }
-  function duration(seconds) {
-    var n = Number(seconds || 0);
-    if (n <= 0) return '不限';
-    if (n < 3600) return Math.ceil(n / 60) + ' 分钟';
-    if (n < 86400) return (n / 3600).toFixed(1) + ' 小时';
-    return (n / 86400).toFixed(1) + ' 天';
-  }
-  function setMsg(id, text, kind) {
+
+  function setMessage(id, text, kind) {
     var el = $(id);
     el.textContent = text || '';
-    el.className = 'msg ' + (kind || '');
+    el.className = 'message' + (kind ? ' ' + kind : '');
   }
 
   function request(path, options) {
     options = options || {};
     var headers = { 'Content-Type': 'application/json' };
-    if (sessionToken) headers.Authorization = 'Bearer ' + sessionToken;
-    if (options.headers) Object.keys(options.headers).forEach(function (k) { headers[k] = options.headers[k]; });
+    if (terminalToken) headers.Authorization = 'Bearer ' + terminalToken;
+    if (options.headers) {
+      Object.keys(options.headers).forEach(function (key) { headers[key] = options.headers[key]; });
+    }
     return fetch(BASE + path, {
       method: options.method || 'GET',
       headers: headers,
-      body: options.body ? JSON.stringify(options.body) : undefined
-    }).then(function (resp) {
-      return resp.json().catch(function () { return { error: 'BAD_RESPONSE', message: '服务返回格式错误' }; })
-        .then(function (payload) {
-          if (!resp.ok || payload.error) throw new Error(payload.message || ('请求失败 ' + resp.status));
-          return payload.data || {};
-        });
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store'
+    }).then(function (response) {
+      return response.json().catch(function () {
+        return { code: 'BAD_RESPONSE', message: '服务返回格式错误' };
+      }).then(function (payload) {
+        if (!response.ok || payload.error || (payload.code && payload.code !== 0 && payload.code !== '0')) {
+          var error = new Error(payload.message || '请求失败（' + response.status + '）');
+          error.code = payload.error || payload.code || '';
+          throw error;
+        }
+        return payload.data || {};
+      });
     });
   }
 
-  // Only /index and /indexvN are valid NAS-selecting page paths.
-  function pageProfile() {
-    var p = window.location.pathname.replace(/\/+$/, '');
-    return /^\/index(v[0-9]{1,3})?$/.test(p) ? p : '';
-  }
-
-  function bootstrapUrl() {
+  function bootstrapURL() {
     var params = new URLSearchParams(window.location.search);
-    var profile = pageProfile();
-    if (profile) params.set('profile', profile);
-    else params.delete('profile');
-    var q = params.toString();
-    return '/bootstrap' + (q ? '?' + q : '');
+    params.set('profile', window.location.pathname);
+    var query = params.toString();
+    return '/bootstrap' + (query ? '?' + query : '');
   }
 
-  function renderNetInfo() {
-    if (!binding) return;
-    var mode = binding.pushed ? 'NAS 推送（URL 携带终端信息）' : '主动访问（无 NAS 参数）';
-    var ipSource = binding.ip_from_url ? 'URL 参数 wlanuserip' : '请求源 IP';
-    $('netInfo').innerHTML =
-      '接入方式：<b>' + esc(mode) + '</b><br>' +
-      '终端 IP：<b>' + esc(binding.user_ip) + '</b>（来源：' + esc(ipSource) + '）<br>' +
-      '接入设备：<b>' + esc(binding.nas_addr || '待选择') + '</b>' +
-      (binding.profile ? '　页面：<b>' + esc(binding.profile) + '</b>' : '') +
-      (binding.ssid ? '<br>SSID：<b>' + esc(binding.ssid) + '</b>' : '') +
-      (binding.mac ? '　MAC：<b>' + esc(binding.mac) + '</b>' : '') +
-      (binding.bound_username ? '<br>MAC 绑定账号：<b>' + esc(binding.bound_username) + '</b>' : '');
-    $('portalBadge').textContent = binding.need_selection ? '请选择接入设备' : 'Portal 服务正常';
-    var link = $('returnLink');
-    if (binding.return_url) { link.href = binding.return_url; link.hidden = false; }
+  function formatTime(value) {
+    if (!value) return '—';
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    return date.toLocaleString();
   }
 
-  // A direct visitor may have typed an indexvN path that does not match the
-  // NAS they are actually behind. Offer an explicit device switch; the choice
-  // replaces the path so a refresh keeps the selection.
-  function renderNasSelector(data) {
-    var box = $('nasPicker'), sel = $('nasSelect');
-    var opts = data.nas_options || [];
-    if (data.pushed || opts.length < 2) { box.hidden = true; return; }
-    box.hidden = false;
-    sel.innerHTML = opts.map(function (o) {
-      return '<option value="' + esc(o.profile) + '">' +
-        esc(o.name || o.addr) + '（' + esc(o.profile) + '）</option>';
-    }).join('');
-    var current = data.profile || pageProfile();
-    if (current) sel.value = current;
+  function formatDuration(value) {
+    var seconds = Math.max(0, Number(value || 0));
+    var hours = Math.floor(seconds / 3600);
+    var minutes = Math.floor((seconds % 3600) / 60);
+    var remain = seconds % 60;
+    if (hours > 0) return hours + ' 小时 ' + minutes + ' 分钟';
+    if (minutes > 0) return minutes + ' 分钟';
+    return remain + ' 秒';
   }
 
-  function doBootstrap() {
-    return request(bootstrapUrl()).then(function (data) {
-      binding = data;
-      if (data.bound_username) {
-        $('username').value = data.bound_username;
-        $('username').readOnly = true;
-        $('username').title = '当前终端 MAC 已绑定此账号';
-      } else {
-        if ($('username').readOnly) $('username').value = '';
-        $('username').readOnly = false;
-        $('username').title = '';
+  function formatBytes(value) {
+    var bytes = Math.max(0, Number(value || 0));
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+    if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+    return (bytes / 1073741824).toFixed(2) + ' GB';
+  }
+
+  function addSessionItem(label, value) {
+    var item = document.createElement('div');
+    item.className = 'item';
+    var key = document.createElement('div');
+    key.className = 'key';
+    key.textContent = label;
+    var val = document.createElement('div');
+    val.className = 'value';
+    val.textContent = value == null || value === '' ? '—' : String(value);
+    item.appendChild(key);
+    item.appendChild(val);
+    $('sessionGrid').appendChild(item);
+  }
+
+  function renderOnline(session) {
+    session = session || {};
+    $('sessionGrid').textContent = '';
+    addSessionItem('账号', session.username);
+    addSessionItem('终端 IP', session.terminal_ip);
+    if (session.mac) addSessionItem('终端 MAC', session.mac);
+    addSessionItem('上线时间', formatTime(session.acct_start_time));
+    addSessionItem('在线时长', formatDuration(session.acct_session_time));
+    if (session.acct_input_total != null) addSessionItem('累计上行', formatBytes(session.acct_input_total));
+    if (session.acct_output_total != null) addSessionItem('累计下行', formatBytes(session.acct_output_total));
+    showView('online');
+    setBadge('已在线', 'ok');
+    setMessage('onlineMessage', '', '');
+    $('logoutBtn').disabled = false;
+  }
+
+  function showNotice(title, message, badgeText) {
+    $('noticeTitle').textContent = title || '网络状态';
+    $('noticeText').textContent = message || '';
+    showView('notice');
+    setBadge(badgeText || '状态待确认', 'warn');
+  }
+
+  function clearPolling() {
+    if (pollTimer) window.clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+
+  function handleBootstrap(data) {
+    if (data.state === 'online') {
+      clearPolling();
+      terminalToken = data.terminal_token || '';
+      if (!terminalToken) {
+        showNotice('无法读取当前会话', '服务未返回当前终端会话凭据，请重新检查。', '状态异常');
+        return;
       }
-      renderNetInfo();
-      renderNasSelector(data);
-      if (data.need_selection || !data.binding_token) {
-        $('loginBtn').disabled = true;
-        setMsg('loginMsg', data.message || '请先选择接入设备。', 'err');
-      } else {
-        $('loginBtn').disabled = false;
-        setMsg('loginMsg', '', '');
+      renderOnline(data.session);
+      return;
+    }
+    if (data.state === 'offline') {
+      clearPolling();
+      terminalToken = '';
+      bindingToken = data.binding_token || '';
+      if (!bindingToken) {
+        showNotice('暂时无法登录', '服务未能建立终端登录绑定，请稍后重试。', '服务异常');
+        return;
       }
-      if (sessionToken && data.binding_token) {
-        return request('/session').then(function () { showApp(true); loadTab('status'); })
-          .catch(function () { sessionStorage.removeItem(TOKEN_KEY); sessionToken = ''; });
+      showView('login');
+      setBadge('未在线', 'warn');
+      setMessage('loginMessage', '', '');
+      $('loginBtn').disabled = false;
+      return;
+    }
+    if (data.state === 'ambiguous') {
+      clearPolling();
+      terminalToken = '';
+      bindingToken = '';
+      showNotice('无法唯一识别当前终端', data.message || '当前网络地址对应多个在线终端，无法安全确定当前会话。请联系网络管理员。', '需要处理');
+      return;
+    }
+    showNotice('网络状态暂不可用', data.message || '请稍后重新检查。', '服务异常');
+  }
+
+  function checkBootstrap() {
+    return request(bootstrapURL()).then(handleBootstrap).catch(function (error) {
+      clearPolling();
+      terminalToken = '';
+      bindingToken = '';
+      var message = error.message || '网络状态检查失败，请稍后重试。';
+      if (error.code === 'NAS_AMBIGUOUS' || error.code === 'NAS_NOT_FOUND') {
+        message = '当前接入环境尚未完成服务端映射，请联系网络管理员。';
+      } else if (error.code === 'CLIENT_IDENTITY_UNRESOLVED') {
+        message = '无法可靠识别当前终端地址，请检查网络或代理配置。';
       }
-      return data;
+      showNotice('网络状态暂不可用', message, '服务异常');
     });
   }
 
-  function showApp(show) {
-    $('loginCard').hidden = show;
-    $('appCard').hidden = !show;
-  }
-
-  function loadStatus() {
-    return request('/session').then(function (data) {
-      var account = data.account || {};
-      var session = data.session || {};
-      var profile = account.profile || {};
-      $('accountLine').textContent = '账号：' + (data.username || '') +
-        (profile.realname ? '　姓名：' + profile.realname : '') +
-        (account.status ? '　账户状态：' + account.status : '');
-      var cards = [
-        ['认证状态', session.online ? '已上线' : '未上线'],
-        ['余额', money(account.cash_fen)],
-        ['剩余时长', duration((Number(account.time_seconds || 0) + Number(account.gift_time_seconds || 0)))],
-        ['剩余流量', bytes((Number(account.bytes_quota || 0) + Number(account.gift_bytes || 0)))]
-      ];
-      window.portalAccountProfile = profile;
-      $('statGrid').innerHTML = cards.map(function (c) {
-        return '<div class="stat"><div class="k">' + esc(c[0]) + '</div><div class="v">' + esc(c[1]) + '</div></div>';
-      }).join('');
-      var rows = data.online_sessions || [];
-      $('onlineList').innerHTML = rows.length
-        ? '<table><thead><tr><th>上线时间</th><th>NAS</th><th>终端 IP</th><th>时长</th></tr></thead><tbody>' +
-          rows.map(function (r) {
-            return '<tr><td>' + esc(r.acct_start_time) + '</td><td>' + esc(r.nas_addr) + '</td><td>' +
-              esc(r.framed_ipaddr) + '</td><td>' + duration(r.acct_session_time) + '</td></tr>';
-          }).join('') + '</tbody></table>'
-        : '<div class="empty">当前没有在线会话。</div>';
-      setMsg('statusMsg', '', '');
-    }).catch(function (err) { setMsg('statusMsg', err.message, 'err'); });
-  }
-
-  function loadUsage() {
-    return request('/usage').then(function (data) {
-      var accountInfo = $('usageAccountInfo');
-      var profile = ((data.account || {}).profile || window.portalAccountProfile || {});
-      if (accountInfo) {
-        var account = data.account || {};
-        accountInfo.textContent = [
-          '账户状态：' + (account.status || profile.status || '未知'),
-          '姓名：' + (profile.realname || '-'),
-          '联系电话：' + (profile.mobile || '-'),
-          '邮箱：' + (profile.email || '-'),
-          '余额：' + money(account.cash_fen),
-          '剩余时长：' + duration(Number(account.time_seconds || 0) + Number(account.gift_time_seconds || 0)),
-          '剩余流量：' + bytes(Number(account.bytes_quota || 0) + Number(account.gift_bytes || 0)),
-          '到期时间：' + (account.expire_at || profile.expire_time || '不限')
-        ].join('　');
-      }
-      var flows = data.flows || [];
-      var rechargeRows = flows.filter(function (r) {
-        var type = String(r.biz_type || '').toLowerCase();
-        return type === 'recharge' || type === 'card_redeem';
+  function pollAccounting() {
+    clearPolling();
+    pollCount += 1;
+    if (pollCount > maxPolls) {
+      showNotice('等待网络上线确认超时', '认证请求已被接入设备接受，但暂未收到对应的 RADIUS Accounting 在线记录。请稍后重新检查，不要重复提交登录。', '等待确认');
+      return;
+    }
+    pollTimer = window.setTimeout(function () {
+      request(bootstrapURL()).then(function (data) {
+        if (data.state === 'online' || data.state === 'ambiguous') {
+          handleBootstrap(data);
+          return;
+        }
+        if (data.state === 'offline') {
+          pollAccounting();
+          return;
+        }
+        showNotice('等待网络上线确认', data.message || '正在等待接入设备上报在线记录…', '等待确认');
+        pollAccounting();
+      }).catch(function () {
+        showNotice('等待网络上线确认', '正在等待接入设备上报在线记录…', '等待确认');
+        pollAccounting();
       });
-      $('rechargeList').innerHTML = rechargeRows.length
-        ? '<table><thead><tr><th>时间</th><th>资产</th><th>金额</th><th>说明</th></tr></thead><tbody>' +
-          rechargeRows.map(function (r) {
-            return '<tr><td>' + esc(r.created_at) + '</td><td>' + esc(r.asset_type) + '</td><td>' +
-              (r.direction === 'IN' ? '+' : '-') + esc(r.amount) + '</td><td>' + esc(r.remark || r.ref_id) + '</td></tr>';
-          }).join('') + '</tbody></table>'
-        : '<div class="empty">暂无充值记录。</div>';
-      $('flowList').innerHTML = flows.length
-        ? '<table><thead><tr><th>时间</th><th>类型</th><th>说明</th><th>金额</th></tr></thead><tbody>' +
-          flows.map(function (r) {
-            return '<tr><td>' + esc(r.created_at) + '</td><td>' + esc(r.biz_type) + '</td><td>' +
-              esc(r.remark || r.ref_id) + '</td><td>' + (r.direction === 'IN' ? '+' : '-') + money(r.amount) + '</td></tr>';
-          }).join('') + '</tbody></table>'
-        : '<div class="empty">暂无资产流水。</div>';
-      var charges = data.charges || [];
-      $('chargeList').innerHTML = charges.length
-        ? '<table><thead><tr><th>账单号</th><th>账期</th><th>金额</th><th>状态</th></tr></thead><tbody>' +
-          charges.map(function (r) {
-            return '<tr><td>' + esc(r.bill_no) + '</td><td>' + esc(r.period) + '</td><td>' +
-              money(r.amount_fen) + '</td><td>' + esc(r.status) + '</td></tr>';
-          }).join('') + '</tbody></table>'
-        : '<div class="empty">暂无账单。</div>';
-      var orders = data.orders || [];
-      $('orderList').innerHTML = orders.length
-        ? '<table><thead><tr><th>订单号</th><th>金额</th><th>渠道</th><th>状态</th><th>创建时间</th></tr></thead><tbody>' +
-          orders.map(function (r) {
-            return '<tr><td>' + esc(r.order_no) + '</td><td>' + money(r.amount_fen) + '</td><td>' +
-              esc(r.channel) + '</td><td>' + esc(r.status) + '</td><td>' + esc(r.created_at) + '</td></tr>';
-          }).join('') + '</tbody></table>'
-        : '<div class="empty">暂无订单记录。</div>';
-    }).catch(function (err) { setMsg('usageMsg', err.message, 'err'); });
-  }
-
-  function loadPlans() {
-    return request('/plans').then(function (data) {
-      var plans = data.plans || [];
-      $('planList').innerHTML = plans.length ? plans.map(function (p) {
-        return '<div class="plan"><div><h4>' + esc(p.name) + '</h4><p>' +
-          esc(p.charge_type || '') + '　时长 ' + duration(p.quota_seconds) + '　流量 ' + bytes(p.quota_bytes) +
-          '<br>上行 ' + (Number(p.up_bps || 0) / 1000000).toFixed(1) + ' Mbps / 下行 ' +
-          (Number(p.down_bps || 0) / 1000000).toFixed(1) + ' Mbps</p></div><div>' +
-          '<div class="price">' + money(p.price_fen) + '</div>' +
-          '<button class="small" type="button" data-plan-id="' + esc(p.id) + '">下单</button></div></div>';
-      }).join('') : '<div class="empty">当前没有可订购的套餐。</div>';
-      Array.prototype.forEach.call($('planList').querySelectorAll('button[data-plan-id]'), function (btn) {
-        btn.addEventListener('click', function () { createOrder(btn.getAttribute('data-plan-id')); });
-      });
-    }).catch(function (err) { setMsg('planMsg', err.message, 'err'); });
-  }
-
-  function createOrder(planId) {
-    setMsg('planMsg', '正在创建订单…', '');
-    var key = (crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();
-    request('/orders', {
-      method: 'POST',
-      headers: { 'Idempotency-Key': key },
-      body: { plan_id: planId, channel: 'portal' }
-    }).then(function (data) {
-      setMsg('planMsg', '订单已创建：' + data.order_no + '，状态 ' + data.status + '。当前页面仅创建并展示订单，尚未提供支付跳转；支付完成后状态由支付回调更新。', 'ok');
-      loadStatus();
-      loadUsage();
-    }).catch(function (err) { setMsg('planMsg', err.message, 'err'); });
-  }
-
-  function loadDevice() {
-    $('deviceUnbindBtn').disabled = true;
-    $('deviceInfo').textContent = '正在读取设备绑定信息…';
-    return request('/device').then(function (data) {
-      var bound = data.bound && data.mac_addr;
-      $('deviceInfo').innerHTML =
-        '账号：<b>' + esc(data.username || '') + '</b><br>' +
-        '账号绑定 MAC：<b>' + esc(data.mac_addr || '未绑定') + '</b><br>' +
-        '当前会话 MAC：<b>' + esc(data.current_session_mac || '会话未携带 MAC') + '</b><br>' +
-        'NAS Accounting MAC：<b>' + esc(data.nas_session_mac || '尚未确认') + '</b><br>' +
-        'NAS 会话核验：<b>' + (data.session_mac_verified ? '已确认' : '未确认') + '</b><br>' +
-        '绑定状态：<b>' + (bound ? '已绑定' : '未绑定') + '</b>';
-      var devices = data.devices || [];
-      $('deviceList').innerHTML = devices.length
-        ? '<table><thead><tr><th>MAC</th><th>终端 IP</th><th>NAS</th><th>状态</th><th>最近活动</th></tr></thead><tbody>' +
-          devices.map(function (d) {
-            return '<tr><td>' + esc(d.mac) + (d.current ? '（当前）' : '') + '</td><td>' + esc(d.user_ip || '-') +
-              '</td><td>' + esc(d.nas_addr || '-') + '</td><td>' + (d.online ? '在线' : esc(d.status || '离线')) +
-              '</td><td>' + esc(d.last_seen || '-') + '</td></tr>';
-          }).join('') + '</tbody></table>'
-        : '<div class="empty">暂无设备记录。</div>';
-      $('deviceUnbindBtn').disabled = !data.can_unbind;
-      if (bound && !data.can_unbind) {
-        setMsg('deviceMsg', data.session_mac_verified
-          ? '当前会话 MAC 与账号绑定 MAC 不一致，出于安全考虑不能解绑。'
-          : '尚未从 NAS 的 RADIUS Accounting 在线记录确认当前设备 MAC，暂不能解绑。', 'err');
-      } else {
-        setMsg('deviceMsg', '', '');
-      }
-    }).catch(function (err) {
-      $('deviceInfo').textContent = '设备信息读取失败';
-      setMsg('deviceMsg', err.message, 'err');
-    });
-  }
-
-  function unbindCurrentDevice() {
-    if (!window.confirm('确定解绑当前设备 MAC 吗？解绑后 Type 48 查询和 RADIUS MAC 绑定策略将不再匹配该 MAC。')) return;
-    $('deviceUnbindBtn').disabled = true;
-    setMsg('deviceMsg', '正在校验并解绑当前设备…', '');
-    request('/device/unbind', { method: 'POST', body: {} }).then(function () {
-      return loadDevice().then(function () {
-        setMsg('deviceMsg', '当前设备 MAC 已解绑。', 'ok');
-      });
-    }).catch(function (err) {
-      loadDevice().then(function () {
-        setMsg('deviceMsg', err.message, 'err');
-      });
-    });
-  }
-
-  function loadTab(tab) {
-    currentTab = tab;
-    Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (btn) {
-      btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
-    });
-    ['status', 'usage', 'plans', 'password', 'device'].forEach(function (name) {
-      $('panel-' + name).hidden = name !== tab;
-    });
-    if (tab === 'status') loadStatus();
-    if (tab === 'usage') loadUsage();
-    if (tab === 'plans') loadPlans();
-    if (tab === 'device') loadDevice();
+    }, 1500);
   }
 
   $('loginForm').addEventListener('submit', function (event) {
     event.preventDefault();
-    if (!binding || !binding.binding_token) { setMsg('loginMsg', '请先选择接入设备，或刷新页面重试。', 'err'); return; }
+    if (!bindingToken) {
+      setMessage('loginMessage', '登录绑定已失效，请刷新页面。', 'error');
+      return;
+    }
     var username = $('username').value.trim();
     var password = $('password').value;
-    if (!username || !password) { setMsg('loginMsg', '请输入账号和密码。', 'err'); return; }
+    if (!username || !password) {
+      setMessage('loginMessage', '请输入用户名和密码。', 'error');
+      return;
+    }
     $('loginBtn').disabled = true;
-    setMsg('loginMsg', '正在向接入设备发起认证…', '');
+    setMessage('loginMessage', '正在提交认证请求…', 'info');
     request('/login', {
       method: 'POST',
-      body: {
-        username: username, password: password,
-        binding_token: binding.binding_token, auth_mode: $('authMode').value
-      }
+      body: { username: username, password: password, binding_token: bindingToken }
     }).then(function (data) {
       if (!data.authenticated) {
-        setMsg('loginMsg', '认证失败：' + (data.message || '未知原因') + (data.nas_info ? '（' + data.nas_info + '）' : ''), 'err');
+        $('loginBtn').disabled = false;
+        setMessage('loginMessage', data.message || '认证失败，请检查用户名和密码。', 'error');
         return;
       }
-      sessionToken = data.token;
-      sessionStorage.setItem(TOKEN_KEY, sessionToken);
-      $('password').value = '';
-      setMsg('loginMsg', '认证成功，已上线。', 'ok');
-      showApp(true);
-      loadTab('status');
-    }).catch(function (err) { setMsg('loginMsg', err.message, 'err'); })
-      .then(function () { $('loginBtn').disabled = false; });
+      bindingToken = '';
+      pollCount = 0;
+      showNotice('认证已通过', '接入设备已接受认证请求，正在等待 RADIUS Accounting 确认终端上线…', '等待确认');
+      pollAccounting();
+    }).catch(function (error) {
+      $('loginBtn').disabled = false;
+      setMessage('loginMessage', error.message || '登录失败，请稍后重试。', 'error');
+    });
   });
 
-  function refreshAfterLogout(remaining) {
-    window.setTimeout(function () {
-      loadStatus().then(function () {
-        request('/session').then(function (data) {
-          var online = !!(data.session && data.session.online);
-          if (!online) {
-            setMsg('statusMsg', 'NAS Accounting 已确认当前账号离线。', 'ok');
-          } else if (remaining > 0) {
-            setMsg('statusMsg', '下线请求已发送，等待 NAS Accounting Stop；正在刷新状态…', '');
-            refreshAfterLogout(remaining - 1);
-          } else {
-            setMsg('statusMsg', '下线请求已发送，但 NAS Accounting 尚未确认离线。可稍后手动刷新。', 'err');
-          }
-        }).catch(function (err) { setMsg('statusMsg', err.message, 'err'); });
-      });
-    }, 2000);
-  }
+  $('refreshBtn').addEventListener('click', function () {
+    $('refreshBtn').disabled = true;
+    if (!terminalToken) {
+      checkBootstrap().finally(function () { $('refreshBtn').disabled = false; });
+      return;
+    }
+    request('/session').then(function (data) {
+      if (data.state === 'online') renderOnline(data.session);
+      else if (data.state === 'ambiguous') handleBootstrap(data);
+      else checkBootstrap();
+    }).catch(checkBootstrap).finally(function () {
+      $('refreshBtn').disabled = false;
+    });
+  });
 
   $('logoutBtn').addEventListener('click', function () {
+    if (!terminalToken) {
+      checkBootstrap();
+      return;
+    }
     $('logoutBtn').disabled = true;
-    setMsg('statusMsg', '正在通知 NAS 下线…', '');
-    request('/logout', { method: 'POST', body: {} }).then(function () {
-      setMsg('statusMsg', '下线请求已发送，等待 NAS Accounting 更新…', '');
-      refreshAfterLogout(5);
-    }).catch(function (err) {
-      setMsg('statusMsg', err.message, 'err');
-    }).then(function () { $('logoutBtn').disabled = false; });
+    setMessage('onlineMessage', '正在向接入设备发送当前终端下线请求…', 'info');
+    request('/logout', { method: 'POST' }).then(function (data) {
+      if (!data.success) {
+        setMessage('onlineMessage', data.message || '接入设备尚未确认下线，请稍后刷新状态。', 'error');
+        $('logoutBtn').disabled = false;
+        return;
+      }
+      showNotice('下线请求已确认', data.message || '接入设备已确认下线请求，正在等待 Accounting-Stop。', '等待离线确认');
+      pollCount = 0;
+      pollAccounting();
+    }).catch(function (error) {
+      setMessage('onlineMessage', error.message || '下线请求失败，请稍后重试。', 'error');
+      $('logoutBtn').disabled = false;
+    });
   });
 
-  $('refreshBtn').addEventListener('click', function () { loadTab(currentTab); });
-  $('deviceRefreshBtn').addEventListener('click', loadDevice);
-  $('deviceUnbindBtn').addEventListener('click', unbindCurrentDevice);
-  Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (btn) {
-    btn.addEventListener('click', function () { loadTab(btn.getAttribute('data-tab')); });
+  $('retryBtn').addEventListener('click', function () {
+    pollCount = 0;
+    checkBootstrap();
   });
 
-  $('cardBtn').addEventListener('click', function () {
-    var cardNo = $('cardNo').value.trim(), code = $('cardCode').value.trim();
-    if (!cardNo || !code) { setMsg('planMsg', '请填写卡号与卡密。', 'err'); return; }
-    request('/card', { method: 'POST', body: { card_no: cardNo, code: code } })
-      .then(function () { setMsg('planMsg', '充值成功。', 'ok'); $('cardCode').value = ''; loadUsage(); loadTab('status'); })
-      .catch(function (err) { setMsg('planMsg', err.message, 'err'); });
-  });
-
-  $('passwordBtn').addEventListener('click', function () {
-    var oldPassword = $('oldPassword').value;
-    var newPassword = $('newPassword').value;
-    var confirmPassword = $('confirmPassword').value;
-    if (!oldPassword || !newPassword || !confirmPassword) {
-      setMsg('passwordMsg', '请填写当前密码、新密码和确认密码。', 'err'); return;
-    }
-    if (newPassword.length < 6 || newPassword.length > 128) {
-      setMsg('passwordMsg', '新密码长度必须为 6 到 128 位。', 'err'); return;
-    }
-    if (newPassword !== confirmPassword) {
-      setMsg('passwordMsg', '两次输入的新密码不一致。', 'err'); return;
-    }
-    if (newPassword === oldPassword) {
-      setMsg('passwordMsg', '新密码不能与当前密码相同。', 'err'); return;
-    }
-    $('passwordBtn').disabled = true;
-    request('/password', { method: 'POST', body: { current_password: oldPassword, new_password: newPassword } })
-      .then(function () {
-        setMsg('passwordMsg', '密码修改成功。新密码用于后续 Portal / RADIUS 认证，当前在线连接不会自动下线。', 'ok');
-        $('oldPassword').value = ''; $('newPassword').value = ''; $('confirmPassword').value = '';
-      }).catch(function (err) {
-        setMsg('passwordMsg', err.message, 'err');
-      }).then(function () { $('passwordBtn').disabled = false; });
-  });
-
-  $('nasSelect').addEventListener('change', function () {
-    var p = this.value;
-    if (!p || p === pageProfile()) return;
-    var params = new URLSearchParams(window.location.search);
-    params.delete('profile');
-    var q = params.toString();
-    history.replaceState(null, '', p + (q ? '?' + q : ''));
-    doBootstrap().catch(function (err) { setMsg('nasMsg', err.message, 'err'); });
-  });
-
-  doBootstrap().catch(function (err) {
-    $('netInfo').textContent = err.message;
-    $('portalBadge').textContent = '接入信息不可用';
-    setMsg('loginMsg', err.message, 'err');
-  });
+  checkBootstrap();
 })();
 </script>
 </body>
