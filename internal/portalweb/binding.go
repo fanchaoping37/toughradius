@@ -83,6 +83,81 @@ func RemoteIPv4(remote string) (string, error) {
 	return ip.To4().String(), nil
 }
 
+func trustedProxyAddress(ip string, trustedProxies []string) (bool, error) {
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.To4() == nil {
+		return false, errors.New("portal-web: invalid proxy peer address")
+	}
+	for _, raw := range trustedProxies {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			_, network, err := net.ParseCIDR(entry)
+			if err != nil || network.IP.To4() == nil {
+				return false, errors.New("portal-web: trusted proxy CIDR must be valid IPv4")
+			}
+			if network.Contains(parsed) {
+				return true, nil
+			}
+			continue
+		}
+		proxyIP := net.ParseIP(entry)
+		if proxyIP == nil || proxyIP.To4() == nil {
+			return false, errors.New("portal-web: trusted proxy address must be valid IPv4")
+		}
+		if proxyIP.To4().Equal(parsed.To4()) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ResolveClientIPv4 resolves the browser's IPv4 address from the TCP peer.
+// X-Forwarded-For is considered only when the immediate TCP peer matches an
+// explicitly configured trusted proxy. The chain is walked right-to-left so
+// untrusted client-supplied prefixes cannot override the address appended by
+// the trusted proxy. A trusted proxy request without a valid chain fails closed.
+func ResolveClientIPv4(remoteAddr, forwardedFor string, trustedProxies []string) (string, error) {
+	peerIP, err := RemoteIPv4(remoteAddr)
+	if err != nil {
+		return "", err
+	}
+	trusted, err := trustedProxyAddress(peerIP, trustedProxies)
+	if err != nil {
+		return "", err
+	}
+	if !trusted {
+		return peerIP, nil
+	}
+	if strings.TrimSpace(forwardedFor) == "" {
+		return "", errors.New("portal-web: trusted proxy request is missing X-Forwarded-For")
+	}
+
+	chain := strings.Split(forwardedFor, ",")
+	forwarded := make([]string, 0, len(chain))
+	for _, item := range chain {
+		ip, err := RemoteIPv4(strings.TrimSpace(item))
+		if err != nil {
+			return "", errors.New("portal-web: invalid X-Forwarded-For chain")
+		}
+		forwarded = append(forwarded, ip)
+	}
+	current := peerIP
+	for i := len(forwarded) - 1; i >= 0; i-- {
+		isTrusted, err := trustedProxyAddress(current, trustedProxies)
+		if err != nil {
+			return "", err
+		}
+		if !isTrusted {
+			return current, nil
+		}
+		current = forwarded[i]
+	}
+	return current, nil
+}
+
 // safeReturnURL accepts same-site relative URLs and ordinary http(s)
 // absolute URLs pushed by the NAS (the original page the user wanted). It is
 // returned to the browser for a client-side jump only — the server never
