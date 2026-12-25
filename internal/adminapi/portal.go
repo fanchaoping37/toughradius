@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -100,7 +101,7 @@ func CreatePortalNAS(c echo.Context) error {
 	}
 	if item.Status == "enabled" {
 		if svc := portal.GetActiveService(); svc != nil {
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr})
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: net.JoinHostPort(item.Addr, strconv.Itoa(item.Port))})
 		}
 	}
 	return ok(c, item)
@@ -116,6 +117,11 @@ func UpdatePortalNAS(c echo.Context) error {
 	if err := GetDB(c).First(&item, id).Error; err != nil {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Portal NAS not found", nil)
 	}
+	oldPort := item.Port
+	if oldPort <= 0 {
+		oldPort = 2000
+	}
+	oldNASAddr := net.JoinHostPort(item.Addr, strconv.Itoa(oldPort))
 	var payload portalNasUpdatePayload
 	if err := c.Bind(&payload); err != nil {
 		return fail(c, http.StatusBadRequest, "INVALID_REQUEST", "Unable to parse request parameters", err.Error())
@@ -142,10 +148,13 @@ func UpdatePortalNAS(c echo.Context) error {
 		return fail(c, http.StatusInternalServerError, "UPDATE_FAILED", "Failed to update Portal NAS", err.Error())
 	}
 	if svc := portal.GetActiveService(); svc != nil {
+		svc.Server.UnregisterNAS(oldNASAddr)
 		if item.Status == "enabled" {
-			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: item.Addr})
-		} else {
-			svc.Server.UnregisterNAS(item.Addr)
+			port := item.Port
+			if port <= 0 {
+				port = 2000
+			}
+			_ = svc.Server.RegisterNAS(&portal.NAS{Addr: net.JoinHostPort(item.Addr, strconv.Itoa(port))})
 		}
 	}
 	return ok(c, item)
@@ -161,8 +170,13 @@ func DeletePortalNAS(c echo.Context) error {
 	if err := GetDB(c).First(&item, id).Error; err != nil {
 		return fail(c, http.StatusNotFound, "NOT_FOUND", "Portal NAS not found", nil)
 	}
-	if err := GetDB(c).Delete(&item).Error; err != nil {
-		return fail(c, http.StatusInternalServerError, "DELETE_FAILED", "Failed to delete Portal NAS", err.Error())
+	if err := GetDB(c).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("nas_id = ?", item.ID).Delete(&domain.PortalNasIndex{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&item).Error
+	}); err != nil {
+		return fail(c, http.StatusInternalServerError, "DELETE_FAILED", "Failed to delete Portal NAS and its path mappings", err.Error())
 	}
 	if svc := portal.GetActiveService(); svc != nil {
 		svc.Server.UnregisterNAS(item.Addr)

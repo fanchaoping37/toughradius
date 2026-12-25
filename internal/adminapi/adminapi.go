@@ -42,6 +42,7 @@ func Init(appCtx app.AppContext) {
 	registerNASRoutes()
 	registerProxyRoutes()
 	registerPortalRoutes()
+	registerPortalNasIndexRoutes()
 	registerSelfServiceRoutes()
 	registerAuthPortalRoutes()
 	registerSubscriberAuthRoutes()

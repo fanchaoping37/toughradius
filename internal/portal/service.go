@@ -156,7 +156,7 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		if session, ok := s.Server.SessionByIP(req.UserIP); ok && serial != session.SerialNo {
+		if session, ok := s.Server.SessionByNASIP(req.NASAddr, req.UserIP); ok && serial != session.SerialNo {
 			return nil, errors.New("portal: auth_ticket does not match the active challenge")
 		}
 	}
@@ -187,7 +187,7 @@ func (s *Service) Authenticate(req AuthRequest) (*AuthResult, error) {
 	if success {
 		result.Code = "ACCEPT"
 	}
-	if session, ok := s.Server.SessionByIP(req.UserIP); ok {
+	if session, ok := s.Server.SessionByNASIP(req.NASAddr, req.UserIP); ok {
 		result.Serial = session.SerialNo
 	}
 	return result, nil
