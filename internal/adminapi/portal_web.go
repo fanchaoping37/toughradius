@@ -93,11 +93,17 @@ func selfServiceAudit(c echo.Context, username, action, description string) {
 func selfServiceAuthAPIClient(c echo.Context) (*subscriberauth.APIClient, error) {
 	cfg := GetAppContext(c).Config().Web
 	host := strings.TrimSpace(cfg.Host)
-	if host == "" || host == "0.0.0.0" || host == "::" {
+	if host == "" || host == "0.0.0.0" {
 		host = "127.0.0.1"
+	} else if host == "::" {
+		host = "::1"
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		host = "127.0.0.1"
+		if ip.To4() != nil {
+			host = "127.0.0.1"
+		} else {
+			host = "::1"
+		}
 	}
 	if cfg.Port <= 0 {
 		return nil, errors.New("Self-Service Portal user authentication API port is unavailable")
