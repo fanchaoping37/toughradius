@@ -71,6 +71,10 @@ func CreatePortalNASIndex(c echo.Context) error {
 	if err := GetDB(c).First(&nas, payload.PortalNasID).Error; err != nil {
 		return fail(c, http.StatusNotFound, "PORTAL_NAS_NOT_FOUND", "Portal NAS 不存在", nil)
 	}
+	nasIP := net.ParseIP(strings.TrimSpace(nas.Addr))
+	if nasIP == nil || nasIP.To4() == nil {
+		return fail(c, http.StatusBadRequest, "INVALID_PORTAL_NAS_IP", "Auth Portal 路径映射要求 Portal NAS 配置有效 IPv4 地址", nil)
+	}
 	status := payload.Status
 	if status == "" {
 		status = "enabled"
@@ -113,6 +117,10 @@ func UpdatePortalNASIndex(c echo.Context) error {
 		var nas domain.PortalNas
 		if err := GetDB(c).First(&nas, *payload.PortalNasID).Error; err != nil {
 			return fail(c, http.StatusNotFound, "PORTAL_NAS_NOT_FOUND", "Portal NAS 不存在", nil)
+		}
+		nasIP := net.ParseIP(strings.TrimSpace(nas.Addr))
+		if nasIP == nil || nasIP.To4() == nil {
+			return fail(c, http.StatusBadRequest, "INVALID_PORTAL_NAS_IP", "Auth Portal 路径映射要求 Portal NAS 配置有效 IPv4 地址", nil)
 		}
 		item.PortalNasID = *payload.PortalNasID
 	}
