@@ -88,7 +88,7 @@ footer{margin-top:18px;text-align:center;color:#98a2b3;font-size:12px}
   function refresh(){
     return request('/session').then(showState).catch(function(error){
       if(error.status===401||error.status===404){showLogin();status('当前没有可恢复的认证会话，请输入账号和密码。');return;}
-      status('认证状态暂时不可用，请稍后重试。','error');
+      status(error.message||'认证状态暂时不可用，请稍后重试。','error');
     });
   }
   el('loginForm').addEventListener('submit',function(event){
