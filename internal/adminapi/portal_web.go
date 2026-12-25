@@ -27,6 +27,8 @@ import (
 // password changes remain on the existing credential service until the M19.8 migration.
 // These handlers must never be called by Auth Portal or invoke Portal V2 / NAS operations.
 
+const selfServiceRateLimitNamespace = "self-service"
+
 var (
 	selfServiceManager *portalweb.Manager
 	selfServiceLimiter = portalweb.NewRateLimiter(60, time.Minute)
@@ -65,7 +67,7 @@ func selfServiceAllow(c echo.Context, action string) bool {
 	if ip == "" {
 		ip = "unresolved:" + c.Request().RemoteAddr
 	}
-	return selfServiceLimiter.Allow(ip + ":" + action)
+	return selfServiceLimiter.Allow(selfServiceRateLimitNamespace + ":" + ip + ":" + action)
 }
 
 func selfServiceRateLimited(c echo.Context) error {
