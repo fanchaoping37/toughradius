@@ -35,7 +35,7 @@ Self-Service Portal 浏览器 ─HTTP/HTTPS→ Self-Service Portal 后端
     └─ 用户系统独立认证 API → Credential / SecretVault
 ```
 
-详细设计与接口契约以 [架构基线](../../../docs/ARCHITECTURE-BASELINE.md) 和 [Portal Web API 契约](../../../docs/portal-web-api.md) 为准。现有单一 Portal 页面和直接凭据校验实现仍需按双 Portal 架构重构，不能视为已完成。
+当前静态页面入口分别为 `/portal/auth` 与 `/portal/self-service`，API 命名空间分别为 `/api/v1/auth-portal/*` 与 `/api/v1/self-service/*`；旧 `/portal` 仅重定向到自助服务页面。Auth Portal API 已注册但在 Portal V2 编排完成前显式返回 `503 AUTH_PORTAL_NOT_READY`。Self-Service 页面与 API 已拆分，但登录仍待切换为用户系统认证 API，改密接口也待迁移；本阶段代码未经过浏览器或设备验收。详细设计以 [架构基线](../../../docs/ARCHITECTURE-BASELINE.md) 和 [Portal Web API 契约](../../../docs/portal-web-api.md) 为准。
 
 ## 仍属外部的边界
 
