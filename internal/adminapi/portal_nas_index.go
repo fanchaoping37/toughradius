@@ -44,10 +44,14 @@ func ListPortalNASIndexes(c echo.Context) error {
 	if status := strings.TrimSpace(c.QueryParam("status")); status != "" {
 		query = query.Where("status = ?", status)
 	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询 Portal NAS 路径映射失败", nil)
+	}
 	if err := query.Order("id DESC").Find(&items).Error; err != nil {
 		return fail(c, http.StatusInternalServerError, "DATABASE_ERROR", "查询 Portal NAS 路径映射失败", nil)
 	}
-	return ok(c, map[string]interface{}{"items": items})
+	return c.JSON(http.StatusOK, map[string]interface{}{"data": items, "total": total})
 }
 
 // CreatePortalNASIndex creates a globally unique path index for a registered NAS.
